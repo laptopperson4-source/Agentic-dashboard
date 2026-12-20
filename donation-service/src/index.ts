@@ -3,7 +3,13 @@ export interface Env {
 }
 
 const ALLOWED_CURRENCIES = new Set(["NGN", "USD", "GHS", "ZAR", "KES"]);
-const MIN_AMOUNT = 100;
+const MIN_AMOUNT: Record<string, number> = {
+  NGN: 100,
+  USD: 1,
+  GHS: 5,
+  ZAR: 10,
+  KES: 50,
+};
 const MAX_AMOUNT = 10_000_000;
 const JSON_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
@@ -100,13 +106,14 @@ export default {
       const amount = input.amount;
       const currency = typeof input.currency === "string" ? input.currency.toUpperCase() : "";
       const email = input.email;
-      if (typeof amount !== "number" || !Number.isFinite(amount) ||
-          amount < MIN_AMOUNT || amount > MAX_AMOUNT ||
-          Math.round(amount * 100) !== amount * 100) {
-        return json({ error: `Donation amount must be between ${MIN_AMOUNT} and ${MAX_AMOUNT} with at most two decimal places.` }, 400, origin);
-      }
       if (!ALLOWED_CURRENCIES.has(currency)) {
         return json({ error: "Unsupported donation currency." }, 400, origin);
+      }
+      const minimum = MIN_AMOUNT[currency];
+      if (typeof amount !== "number" || !Number.isFinite(amount) ||
+          amount < minimum || amount > MAX_AMOUNT ||
+          Math.round(amount * 100) !== amount * 100) {
+        return json({ error: `Donation amount must be between ${minimum} and ${MAX_AMOUNT} with at most two decimal places for ${currency}.` }, 400, origin);
       }
       if (!validEmail(email)) {
         return json({ error: "A valid receipt email is required." }, 400, origin);
