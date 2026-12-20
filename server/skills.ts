@@ -185,3 +185,41 @@ export async function runAgentSkillScript(name: string, relativePath: string, ar
     child.on('close', code => { clearTimeout(timer); resolve({ script: normalized, exitCode: code ?? 1, stdout, stderr, durationMs: Date.now() - started }); });
   });
 }
+
+export async function installAgentSkillDependencies(name: string): Promise<{ skill: string; steps: Array<{ label: string; exitCode: number; stdout: string; stderr: string }> }> {
+  if (!store.getState().settings.projectPermissions.allowDependencyInstall) throw new Error('Skill dependency installation is disabled in Settings.');
+  const skill = (await listAgentSkills()).find(item => item.name === name);
+  if (!skill) throw new Error('Skill not found.');
+  const root = await fs.realpath(skill.directory);
+  const exists = async (file: string) => fs.access(path.join(root, file)).then(() => true).catch(() => false);
+  const commands: Array<{ command: string; args: string[]; label: string }> = [];
+  if (await exists('package.json')) commands.push({ command: 'npm', args: ['install', '--no-audit', '--no-fund'], label: 'install skill Node dependencies' });
+  if (await exists('pyproject.toml') && await new Promise<boolean>(resolve => {
+    const child = spawn('uv', ['--version'], { shell: false, windowsHide: true, stdio: 'ignore' });
+    child.on('error', () => resolve(false)); child.on('close', code => resolve(code === 0));
+  })) commands.push({ command: 'uv', args: ['sync'], label: 'install skill Python dependencies with uv' });
+  else if (await exists('requirements.txt') || await exists('pyproject.toml')) {
+    const venvPython = process.platform === 'win32' ? path.join(root, '.venv', 'Scripts', 'python.exe') : path.join(root, '.venv', 'bin', 'python');
+    if (!(await fs.access(venvPython).then(() => true).catch(() => false))) commands.push({ command: process.platform === 'win32' ? 'py' : 'python3', args: ['-m','venv','.venv'], label: 'create skill-local Python environment' });
+    commands.push({ command: venvPython, args: await exists('requirements.txt') ? ['-m','pip','install','-r','requirements.txt'] : ['-m','pip','install','-e','.'], label: 'install skill Python dependencies' });
+  }
+  if (!commands.length) return { skill: name, steps: [] };
+  const results: Array<{ label: string; exitCode: number; stdout: string; stderr: string }> = [];
+  for (const item of commands) {
+    const windowsNpm = process.platform === 'win32' && item.command === 'npm';
+    const executable = windowsNpm ? (process.env.ComSpec || 'cmd.exe') : item.command;
+    const args = windowsNpm ? ['/d','/s','/c',['npm',...item.args].join(' ')] : item.args;
+    const result = await new Promise<{ exitCode: number; stdout: string; stderr: string }>((resolve,reject) => {
+      const child = spawn(executable,args,{cwd:root,shell:false,windowsHide:true,stdio:['ignore','pipe','pipe']});
+      let stdout=''; let stderr='';
+      child.stdout.on('data',chunk=>{stdout=(stdout+String(chunk)).slice(-12000);});
+      child.stderr.on('data',chunk=>{stderr=(stderr+String(chunk)).slice(-12000);});
+      const timer=setTimeout(()=>{child.kill();reject(new Error(item.label+' timed out.'));},600_000);
+      child.on('error',error=>{clearTimeout(timer);reject(new Error('Could not start '+item.label+': '+error.message));});
+      child.on('close',code=>{clearTimeout(timer);resolve({exitCode:code??1,stdout,stderr});});
+    });
+    results.push({label:item.label,...result});
+    if(result.exitCode!==0) break;
+  }
+  return {skill:name,steps:results};
+}
