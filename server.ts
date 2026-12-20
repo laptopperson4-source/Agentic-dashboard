@@ -1408,8 +1408,14 @@ async function startServer(): Promise<void> {
     res.status(201).json({ pricing: record, snapshot: store.getSnapshot() });
   });
 
+  const isLocalProjectRequest = (req: Request): boolean => {
+    const address = req.socket.remoteAddress ?? '';
+    return address === '127.0.0.1' || address === '::1' || address.startsWith('::ffff:127.');
+  };
+
   // Scoped project workspace tools
   app.get('/api/project/files', async (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Project tools are restricted to local requests.' }); return; }
     try {
       const entries = await listProjectFiles(typeof req.query.path === 'string' ? req.query.path : '');
       res.json({ root: store.getState().settings.projectRootPath, entries });
@@ -1419,6 +1425,7 @@ async function startServer(): Promise<void> {
   });
 
   app.get('/api/project/file', async (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Project tools are restricted to local requests.' }); return; }
     try {
       if (typeof req.query.path !== 'string') {
         res.status(400).json({ error: 'A relative path is required.' });
@@ -1431,6 +1438,7 @@ async function startServer(): Promise<void> {
   });
 
   app.put('/api/project/file', async (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Project tools are restricted to local requests.' }); return; }
     const parsed = z.object({ path: z.string().trim().min(1).max(500), content: z.string().max(1_000_000) }).safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid project file payload.' });
@@ -1447,6 +1455,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/project/commands', async (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Project tools are restricted to local requests.' }); return; }
     const parsed = z.object({ command: z.enum(['node-version', 'npm-version', 'project-build', 'project-lint', 'install-dependencies', 'git-status', 'git-diff']) }).safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Select a command from the approved command catalogue.' });
