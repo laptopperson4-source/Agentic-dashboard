@@ -99,7 +99,6 @@ const COMMANDS: Record<string, { executable: string; args: string[]; permission:
   'npm-version': { executable: 'npm', args: ['--version'], permission: 'allowCommandExecution', timeoutMs: 10_000 },
   'project-build': { executable: 'npm', args: ['run', 'build'], permission: 'allowCommandExecution', timeoutMs: 180_000 },
   'project-lint': { executable: 'npm', args: ['run', 'lint'], permission: 'allowCommandExecution', timeoutMs: 180_000 },
-  'project-test': { executable: 'npm', args: ['test', '--', '--runInBand'], permission: 'allowCommandExecution', timeoutMs: 180_000 },
   'install-dependencies': { executable: 'npm', args: ['install', '--no-audit', '--no-fund'], permission: 'allowDependencyInstall', timeoutMs: 600_000 },
   'git-status': { executable: 'git', args: ['status', '--short'], permission: 'allowGitOperations', timeoutMs: 20_000 },
   'git-diff': { executable: 'git', args: ['diff', '--'], permission: 'allowGitOperations', timeoutMs: 20_000 },
@@ -113,7 +112,10 @@ export async function runProjectCommand(commandId: string): Promise<{ command: s
   const cwd = await getRoot();
   const started = Date.now();
   return await new Promise((resolve, reject) => {
-    const child = spawn(command.executable, command.args, { cwd, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const isWindowsNpm = process.platform === 'win32' && command.executable === 'npm';
+    const executable = isWindowsNpm ? (process.env.ComSpec || 'cmd.exe') : command.executable;
+    const args = isWindowsNpm ? ['/d', '/s', '/c', ['npm', ...command.args].join(' ')] : command.args;
+    const child = spawn(executable, args, { cwd, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     let settled = false;
