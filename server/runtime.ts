@@ -3,7 +3,7 @@ import { store } from './store.ts';
 import { getSecret } from './vault.ts';
 import { runAgentCompletionCall, type ProviderMessagePart } from './providers.ts';
 import { prepareProjectMedia } from './media-perception.ts';
-import { listAgentSkills, readAgentSkill, readAgentSkillResource, installSkillFromGitHub, runAgentSkillScript } from './skills.ts';
+import { listAgentSkills, readAgentSkill, readAgentSkillResource, installSkillFromGitHub, installAgentSkillDependencies, runAgentSkillScript } from './skills.ts';
 import { calculateUsageCost } from '../src/shared/logic.ts';
 import type { AgentInstance, AgentRole, ModelRecord, TaskRecord } from '../src/shared/types.ts';
 import { installProjectDependencies, listProjectFiles, readProjectFile, runProjectCommand, writeProjectFile } from './project-executor.ts';
@@ -27,7 +27,7 @@ function parseToolRequest(raw: string): { name: string; path?: string; content?:
   if (value.type !== 'tool' || typeof value.name !== 'string') return null;
   if (value.name === 'list_files' || value.name === 'read_file' || value.name === 'inspect_media' || value.name === 'read_skill_resource') return { name: value.name, path: typeof value.path === 'string' ? value.path : '', skill: typeof value.skill === 'string' ? value.skill : '' };
   if (value.name === 'list_skills' || value.name === 'install_dependencies') return { name: value.name };
-  if (value.name === 'read_skill') return { name: value.name, skill: typeof value.skill === 'string' ? value.skill : '' };
+  if (value.name === 'read_skill' || value.name === 'install_skill_dependencies') return { name: value.name, skill: typeof value.skill === 'string' ? value.skill : '' };
   if (value.name === 'run_skill_script' && typeof value.skill === 'string' && typeof value.path === 'string') return { name: value.name, skill: value.skill, path: value.path, args: Array.isArray(value.args) && value.args.every(a => typeof a === 'string') ? value.args as string[] : [] };
   if (value.name === 'install_skill' && typeof value.url === 'string') return { name: value.name, url: value.url, path: typeof value.path === 'string' ? value.path : '' };
   if (value.name === 'write_file' && typeof value.path === 'string' && typeof value.content === 'string') return { name: value.name, path: value.path, content: value.content };
@@ -63,6 +63,7 @@ async function executeAgentTurn(params: {
    if (!['inspect_media','list_skills','read_skill','read_skill_resource','install_skill','install_dependencies'].includes(request.name) && !canUseTools) throw new Error('This agent role is not authorized to use project editing, installation or command tools.');
    if (request.name === 'list_skills') toolResult = await listAgentSkills();
    else if (request.name === 'read_skill') toolResult = await readAgentSkill(request.skill ?? '');
+   else if (request.name === 'install_skill_dependencies') toolResult = await installAgentSkillDependencies(request.skill ?? '');
    else if (request.name === 'read_skill_resource') toolResult = await readAgentSkillResource(request.skill ?? '', request.path ?? '');
    else if (request.name === 'install_skill') toolResult = await installSkillFromGitHub(request.url ?? '', request.path ?? '');
    else if (request.name === 'run_skill_script') toolResult = await runAgentSkillScript(request.skill ?? '', request.path ?? '', request.args ?? []);
