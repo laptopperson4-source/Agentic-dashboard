@@ -80,6 +80,16 @@ export async function readProjectFile(relativePath: string): Promise<{ path: str
   return { path: relativePath, content, size: stat.size };
 }
 
+
+export async function readProjectMedia(relativePath: string, maxBytes = 24 * 1024 * 1024): Promise<{ path: string; data: Buffer; size: number }> {
+  if (!store.getState().settings.projectPermissions.allowFileReads) throw new Error('Project file reads are disabled in Settings.');
+  const target = await resolveTarget(relativePath);
+  const stat = await fs.stat(target);
+  if (!stat.isFile() || stat.size > maxBytes) throw new Error('Media files must be regular files no larger than 24 MB.');
+  const data = await fs.readFile(target);
+  return { path: relativePath, data, size: stat.size };
+}
+
 export async function writeProjectFile(relativePath: string, content: string): Promise<{ path: string; bytes: number }> {
   if (!store.getState().settings.projectPermissions.allowFileWrites) throw new Error('Project file writes are disabled in Settings.');
   const bytes = Buffer.byteLength(content, 'utf8');
