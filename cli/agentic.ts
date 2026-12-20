@@ -231,7 +231,7 @@ function printUsage(): void {
 Usage: agentic [--url <url>] [--json] <command> [options]
 
 Environment:
-  AGENTIC_URL   Runtime base URL (default: http://127.0.0.1:3000)
+  AGENTIC_URL   Runtime base URL (default: http://127.0.0.1:7331)
 
 Commands:
   status                               Show overview metrics and runtime health
@@ -290,7 +290,7 @@ async function main(): Promise<void> {
   const { positionals, flags } = parseArgs(process.argv.slice(2));
   const jsonMode = flagBool(flags, 'json');
   const baseUrl = normalizeBaseUrl(
-    flagString(flags, 'url') || process.env.AGENTIC_URL || 'http://127.0.0.1:3000',
+    flagString(flags, 'url') || process.env.AGENTIC_URL || 'http://127.0.0.1:7331',
   );
 
   const cmd = positionals[0];
