@@ -56,6 +56,7 @@ export type ActivityEventType =
   | 'model.discovered'
   | 'model.updated'
   | 'task.created'
+  | 'task.started'
   | 'task.updated'
   | 'task.completed'
   | 'task.failed'
