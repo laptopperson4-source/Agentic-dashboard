@@ -1535,26 +1535,24 @@ async function startServer(): Promise<void> {
     res.json({ snapshot: store.getSnapshot() });
   });
 
-  // Paystack donations (server-side secret handling & strict Paystack URL allowlist)
-  const getPaystackSecretKey = (): string | null => {
-    const raw = (process.env.PAYSTACK_SECRET_KEY || '').trim();
-    if (!raw || raw === 'MY_PAYSTACK_SECRET_KEY') return null;
-    return raw;
-  };
-
-  const getPaystackPaymentUrl = (): string | null => {
-    const raw = (process.env.PAYSTACK_PAYMENT_URL || '').trim();
-    if (!raw || raw === 'MY_PAYSTACK_PAYMENT_URL') return null;
-    const checked = validatePaystackUrl(raw);
-    return checked.valid ? checked.normalized : null;
+  // Donations are processed by the central Cloudflare Worker. No Paystack secret is stored locally.
+  const getDonationServiceUrl = (): string | null => {
+    const raw = (process.env.DONATION_SERVICE_URL || '').trim();
+    if (!raw) return null;
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash) return null;
+      return parsed.toString().replace(/\\/$/, '');
+    } catch {
+      return null;
+    }
   };
 
   app.get('/api/donate/config', (_req, res) => {
-    const secret = getPaystackSecretKey();
-    const paymentUrl = getPaystackPaymentUrl();
+    const serviceUrl = getDonationServiceUrl();
     const config: DonateConfig = {
-      mode: secret ? 'api' : paymentUrl ? 'link' : 'unconfigured',
-      paymentUrl,
+      mode: serviceUrl ? 'api' : 'unconfigured',
+      paymentUrl: null,
       supportedCurrencies: DONATE_CURRENCIES.map((c) => c.code),
     };
     res.json(config);
@@ -1567,84 +1565,94 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const secret = getPaystackSecretKey();
-    if (!secret) {
+    const serviceUrl = getDonationServiceUrl();
+    if (!serviceUrl) {
       res.status(503).json({
-        error: 'Paystack API checkout is not configured on the server yet. Set PAYSTACK_SECRET_KEY or PAYSTACK_PAYMENT_URL.',
+        error: 'The central donation service is not configured. Set DONATION_SERVICE_URL in the local server environment.',
       });
       return;
     }
 
-    const minor = toPaystackMinorUnits(parsed.data.amount, parsed.data.currency);
-    if (!minor.valid) {
-      res.status(400).json({ error: minor.error });
+    const amountCheck = toPaystackMinorUnits(parsed.data.amount, parsed.data.currency);
+    if (!amountCheck.valid) {
+      res.status(400).json({ error: amountCheck.error });
       return;
     }
 
-    const reference = `agentic_don_${crypto.randomUUID().replace(/-/g, '').slice(0, 18)}`;
-    const appUrlRaw = (process.env.APP_URL || '').trim();
-    let callbackUrl: string | undefined;
-    if (appUrlRaw && appUrlRaw !== 'MY_APP_URL') {
-      try {
-        const parsedApp = new URL(appUrlRaw);
-        if (parsedApp.protocol === 'https:' || parsedApp.hostname === 'localhost' || parsedApp.hostname === '127.0.0.1') {
-          callbackUrl = `${parsedApp.origin}/#donate`;
-        }
-      } catch {
-        callbackUrl = undefined;
-      }
-    }
+    const localPort = req.socket.localPort || store.getState().settings.defaultLocalPort;
+    const callbackUrl = `http://127.0.0.1:${localPort}/?donation_return=1#donate`;
 
     try {
-      const bodyPayload: Record<string, unknown> = {
-        email: parsed.data.email,
-        amount: minor.amountMinor,
-        currency: parsed.data.currency,
-        reference,
-        metadata: {
-          source: 'agentic-systems-dashboard',
-          purpose: 'donation',
-        },
-      };
-      if (callbackUrl) {
-        bodyPayload.callback_url = callbackUrl;
-      }
-
-      const upstream = await fetch('https://api.paystack.co/transaction/initialize', {
+      const upstream = await fetch(`${serviceUrl}/v1/donations/initialize`, {
         method: 'POST',
-        headers: {
-          Authorization: `Bearer ${secret}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(bodyPayload),
-        signal: AbortSignal.timeout(10_000),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          amount: parsed.data.amount,
+          currency: parsed.data.currency,
+          email: parsed.data.email,
+          callbackUrl,
+        }),
+        signal: AbortSignal.timeout(15_000),
       });
-
       const data = (await upstream.json().catch(() => null)) as {
-        status?: boolean;
-        message?: string;
-        data?: { authorization_url?: string; reference?: string };
+        error?: string;
+        authorizationUrl?: string;
+        reference?: string;
+        amount?: number;
+        currency?: string;
       } | null;
 
-      if (!upstream.ok || !data?.status || !data?.data?.authorization_url) {
-        res.status(502).json({
-          error: data?.message || 'Unable to initialize Paystack checkout right now.',
+      if (!upstream.ok || !data?.authorizationUrl || !data.reference) {
+        res.status(upstream.status >= 400 && upstream.status < 500 ? upstream.status : 502).json({
+          error: data?.error || 'Unable to initialize Paystack checkout right now.',
         });
         return;
       }
 
-      const urlCheck = validatePaystackUrl(data.data.authorization_url);
+      const urlCheck = validatePaystackUrl(data.authorizationUrl);
       if (!urlCheck.valid) {
-        res.status(502).json({ error: 'Paystack returned an unexpected checkout URL.' });
+        res.status(502).json({ error: 'The donation service returned an unexpected checkout URL.' });
         return;
       }
 
       res.json({
         authorizationUrl: urlCheck.normalized,
-        reference: data.data.reference || reference,
+        reference: data.reference,
+        amount: data.amount ?? parsed.data.amount,
+        currency: data.currency ?? parsed.data.currency,
       });
     } catch {
-      res.status(502).json({ error: 'Could not reach Paystack right now. Please try again.' });
+      res.status(502).json({ error: 'Could not reach the central donation service. Please try again.' });
+    }
+  });
+
+  app.get('/api/donate/paystack/verify', async (req, res) => {
+    const reference = typeof req.query.reference === 'string' ? req.query.reference : '';
+    if (!/^agentic_[a-f0-9]{32}$/i.test(reference)) {
+      res.status(400).json({ error: 'Invalid donation reference.' });
+      return;
+    }
+    const serviceUrl = getDonationServiceUrl();
+    if (!serviceUrl) {
+      res.status(503).json({ error: 'The central donation service is not configured.' });
+      return;
+    }
+    try {
+      const upstream = await fetch(
+        `${serviceUrl}/v1/donations/verify?reference=${encodeURIComponent(reference)}`,
+        { signal: AbortSignal.timeout(15_000) },
+      );
+      const data = await upstream.json().catch(() => null);
+      if (!upstream.ok) {
+        const error = data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
+          ? data.error
+          : 'Could not verify the donation.';
+        res.status(upstream.status >= 400 && upstream.status < 500 ? upstream.status : 502).json({ error });
+        return;
+      }
+      res.json(data);
+    } catch {
+      res.status(502).json({ error: 'Could not reach the central donation service to verify payment.' });
     }
   });
 
