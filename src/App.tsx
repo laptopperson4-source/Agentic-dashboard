@@ -83,6 +83,15 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
+  // Paystack may return to the local root URL with a transaction reference.
+  // Switch to Donate before the view reads and verifies that reference.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('reference') || params.has('trxref')) {
+      setActiveSection('donate');
+    }
+  }, []);
+
   if (loadError && !snapshot) {
     return (
       <div className="min-h-screen bg-canvas text-ink-primary flex items-center justify-center p-6">
