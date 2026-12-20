@@ -60,7 +60,7 @@ async function executeAgentTurn(params: {
   messages.push({ role: 'assistant', content: last.text });
   let toolResult: unknown;
   try {
-   if (!['inspect_media','list_skills','read_skill','read_skill_resource','install_skill','install_dependencies'].includes(request.name) && !canUseTools) throw new Error('This agent role is not authorized to use project editing, installation or command tools.');
+   if (!['inspect_media','list_skills','read_skill','read_skill_resource','install_skill','install_dependencies','install_skill_dependencies'].includes(request.name) && !canUseTools) throw new Error('This agent role is not authorized to use project editing, installation or command tools.');
    if (request.name === 'list_skills') toolResult = await listAgentSkills();
    else if (request.name === 'read_skill') toolResult = await readAgentSkill(request.skill ?? '');
    else if (request.name === 'install_skill_dependencies') toolResult = await installAgentSkillDependencies(request.skill ?? '');
