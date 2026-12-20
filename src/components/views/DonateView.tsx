@@ -15,6 +15,14 @@ export const DonateView: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
   const [checkoutRef, setCheckoutRef] = useState<string | null>(null);
+  const [verificationState, setVerificationState] = useState<'idle' | 'checking' | 'success' | 'not-paid' | 'error'>('idle');
+  const [verifiedDonation, setVerifiedDonation] = useState<{
+    amount: number;
+    currency: DonateCurrency;
+    paidAt?: string | null;
+    channel?: string | null;
+  } | null>(null);
+  const [verificationMessage, setVerificationMessage] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -32,6 +40,47 @@ export const DonateView: React.FC = () => {
     return () => {
       active = false;
     };
+  }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const reference = params.get('reference') || params.get('trxref');
+    if (!reference) return;
+
+    let active = true;
+    setVerificationState('checking');
+    setVerificationMessage(null);
+    api.verifyPaystackDonation(reference)
+      .then((result) => {
+        if (!active) return;
+        if (result.verified && result.amount !== undefined && result.currency) {
+          setVerifiedDonation({
+            amount: result.amount,
+            currency: result.currency,
+            paidAt: result.paidAt,
+            channel: result.channel,
+          });
+          setVerificationState('success');
+        } else {
+          setVerificationState('not-paid');
+          setVerificationMessage('Paystack has not confirmed this donation as successful. If you completed payment, wait a moment and try refreshing this page.');
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setVerificationState('error');
+        setVerificationMessage(err instanceof Error ? err.message : 'Could not verify your donation yet.');
+      })
+      .finally(() => {
+        if (!active) return;
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete('reference');
+        cleanUrl.searchParams.delete('trxref');
+        cleanUrl.searchParams.delete('donation_return');
+        window.history.replaceState(null, '', `${cleanUrl.pathname}${cleanUrl.search}#donate`);
+      });
+
+    return () => { active = false; };
   }, []);
 
   const currencyMeta = useMemo(
@@ -136,6 +185,38 @@ export const DonateView: React.FC = () => {
           Donate to encourage us to do more. Every contribution goes directly through Paystack and helps fund ongoing development of Agentic Systems and the <span className="font-mono text-ink-primary">agentic</span> CLI.
         </p>
       </div>
+
+      {verificationState === 'checking' && (
+        <div role="status" aria-live="polite" className="p-4 rounded-md bg-surface border border-border-strong space-y-1">
+          <div className="text-sm font-semibold text-ink-primary">Verifying your donation</div>
+          <p className="text-xs text-ink-secondary">Checking the transaction directly with Paystack. This may take a moment.</p>
+        </div>
+      )}
+
+      {verificationState === 'success' && verifiedDonation && (
+        <div role="status" aria-live="polite" className="p-4 rounded-md border border-[#276749] bg-[#10251D] space-y-2">
+          <div className="flex items-center gap-2 text-sm font-semibold text-[#86EFAC]">
+            <ShieldCheck className="w-4 h-4" />
+            Donation confirmed
+          </div>
+          <p className="text-sm text-[#D1FAE5]">
+            Thank you for supporting Agentic Systems. Paystack confirmed your donation of{' '}
+            <strong>{formatDonateAmount(verifiedDonation.amount, verifiedDonation.currency)}</strong>.
+          </p>
+          {verifiedDonation.paidAt && (
+            <p className="text-[11px] text-[#A7F3D0]">Paid at: {new Date(verifiedDonation.paidAt).toLocaleString()}</p>
+          )}
+          {verifiedDonation.channel && (
+            <p className="text-[11px] text-[#A7F3D0]">Payment channel: {verifiedDonation.channel}</p>
+          )}
+        </div>
+      )}
+
+      {(verificationState === 'not-paid' || verificationState === 'error') && verificationMessage && (
+        <div role="status" aria-live="polite" className="p-4 rounded-md bg-[#2A1417] border border-[#59242B] text-xs text-[#FCA5A5]">
+          {verificationMessage}
+        </div>
+      )}
 
       <Panel className="p-6 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -317,9 +398,9 @@ export const DonateView: React.FC = () => {
                 Paystack destination not connected yet
               </div>
               <p className="text-xs text-ink-secondary leading-relaxed">
-                To accept donations directly in your Paystack account, set either{' '}
-                <span className="font-mono text-ink-primary">PAYSTACK_SECRET_KEY</span> (for exact custom-amount checkout via Paystack&apos;s API) or{' '}
-                <span className="font-mono text-ink-primary">PAYSTACK_PAYMENT_URL</span> (your hosted Paystack payment page link) in the server environment, then restart.
+                To accept donations into the central Agentic Systems Paystack account, deploy the Cloudflare donation service and set{' '}
+                <span className="font-mono text-ink-primary">DONATION_SERVICE_URL</span>{' '}
+                in the local server environment, then restart Agentic Systems. The Paystack secret belongs only in the Cloudflare Worker secret store.
               </p>
               <div className="pt-1">
                 <Button type="button" variant="primary" disabled>
