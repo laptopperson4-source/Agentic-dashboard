@@ -149,3 +149,39 @@ export async function readAgentSkillResource(name: string, relativePath: string)
   if (!stat.isFile() || stat.size > MAX_SKILL_FILE) throw new Error('Skill resources must be regular files up to 256 KB.');
   return { path: normalized, content: await fs.readFile(target, 'utf8') };
 }
+
+export async function runAgentSkillScript(name: string, relativePath: string, args: string[] = []): Promise<{ script: string; exitCode: number; stdout: string; stderr: string; durationMs: number }> {
+  if (!store.getState().settings.projectPermissions.allowCommandExecution) throw new Error('Skill script execution is disabled in Settings.');
+  if (args.length > 30 || args.some(arg => typeof arg !== 'string' || arg.length > 1000)) throw new Error('Skill script arguments exceed the allowed limits.');
+  const skill = (await listAgentSkills()).find(item => item.name === name);
+  if (!skill) throw new Error('Skill not found.');
+  const normalized = relativePath.replace(/\\/g, '/');
+  if (!normalized.startsWith('scripts/') || normalized.split('/').some(part => !part || part === '.' || part === '..')) throw new Error('Only files inside a skill scripts/ directory can be executed.');
+  const root = await fs.realpath(skill.directory);
+  const script = await fs.realpath(path.resolve(root, normalized));
+  if (!script.startsWith(root + path.sep)) throw new Error('Skill script escaped its skill directory.');
+  const stat = await fs.stat(script);
+  if (!stat.isFile() || stat.size > 2_000_000) throw new Error('Skill script must be a regular file up to 2 MB.');
+  const ext = path.extname(script).toLowerCase();
+  const interpreters: Record<string, { command: string; prefix: string[] }> = {
+    '.py': { command: process.platform === 'win32' ? 'python' : 'python3', prefix: [script] },
+    '.js': { command: 'node', prefix: [script] },
+    '.mjs': { command: 'node', prefix: [script] },
+    '.cjs': { command: 'node', prefix: [script] },
+    '.ps1': { command: 'powershell.exe', prefix: ['-NoProfile', '-NonInteractive', '-File', script] },
+    '.sh': { command: 'bash', prefix: [script] },
+  };
+  const interpreter = interpreters[ext];
+  if (!interpreter) throw new Error('Unsupported skill script type. Supported: .py, .js, .mjs, .cjs, .ps1 and .sh.');
+  const started = Date.now();
+  return await new Promise((resolve, reject) => {
+    const safeEnv: NodeJS.ProcessEnv = { PATH: process.env.PATH ?? '', SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR, TEMP: process.env.TEMP, TMP: process.env.TMP, LANG: process.env.LANG };
+    const child = spawn(interpreter.command, [...interpreter.prefix, ...args], { cwd: skill.directory, shell: false, windowsHide: true, env: safeEnv, stdio: ['ignore','pipe','pipe'] });
+    let stdout = ''; let stderr = '';
+    child.stdout.on('data', chunk => { stdout = (stdout + String(chunk)).slice(-20000); });
+    child.stderr.on('data', chunk => { stderr = (stderr + String(chunk)).slice(-20000); });
+    const timer = setTimeout(() => { child.kill(); reject(new Error('Skill script timed out after 120 seconds.')); }, 120_000);
+    child.on('error', error => { clearTimeout(timer); reject(new Error('Could not start skill script: ' + error.message)); });
+    child.on('close', code => { clearTimeout(timer); resolve({ script: normalized, exitCode: code ?? 1, stdout, stderr, durationMs: Date.now() - started }); });
+  });
+}
