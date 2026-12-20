@@ -80,7 +80,33 @@ export type NavSection =
   | 'tasks'
   | 'usage'
   | 'activity'
-  | 'settings';
+  | 'settings'
+  | 'donate';
+
+export type DonateCurrency = 'NGN' | 'USD' | 'GHS' | 'ZAR' | 'KES';
+
+export interface DonateCurrencyMeta {
+  code: DonateCurrency;
+  symbol: string;
+  label: string;
+  minAmount: number;
+  presets: number[];
+}
+
+export const DONATE_CURRENCIES: DonateCurrencyMeta[] = [
+  { code: 'NGN', symbol: '₦', label: 'NGN — Nigerian Naira', minAmount: 100, presets: [1000, 2500, 5000, 10000] },
+  { code: 'USD', symbol: '$', label: 'USD — US Dollar', minAmount: 1, presets: [5, 10, 25, 50] },
+  { code: 'GHS', symbol: '₵', label: 'GHS — Ghanaian Cedi', minAmount: 5, presets: [20, 50, 100, 250] },
+  { code: 'ZAR', symbol: 'R', label: 'ZAR — South African Rand', minAmount: 10, presets: [50, 100, 250, 500] },
+  { code: 'KES', symbol: 'KSh', label: 'KES — Kenyan Shilling', minAmount: 50, presets: [250, 500, 1000, 2500] },
+];
+
+export interface DonateConfig {
+  mode: 'api' | 'link' | 'unconfigured';
+  paymentUrl: string | null;
+  supportedCurrencies: DonateCurrency[];
+}
+
 
 export interface ProviderMeta {
   kind: ProviderKind;

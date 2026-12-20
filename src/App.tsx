@@ -12,6 +12,7 @@ import { TasksView } from './components/views/TasksView';
 import { UsageView } from './components/views/UsageView';
 import { ActivityView } from './components/views/ActivityView';
 import { SettingsView } from './components/views/SettingsView';
+import { DonateView } from './components/views/DonateView';
 import { Button } from './components/ui/Primitives';
 
 const VALID_SECTIONS: NavSection[] = [
@@ -23,6 +24,7 @@ const VALID_SECTIONS: NavSection[] = [
   'usage',
   'activity',
   'settings',
+  'donate',
 ];
 
 function getInitialSection(): NavSection {
@@ -166,6 +168,7 @@ export default function App() {
           onOpenSetup={() => setBypassSetupPreview(false)}
         />
       )}
+      {activeSection === 'donate' && <DonateView />}
     </AppShell>
   );
 }

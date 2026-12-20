@@ -1,17 +1,19 @@
-import type {
-  ActivityEvent,
-  ActivityEventType,
-  AgentInstance,
-  AgentLogEntry,
-  AgentLogKind,
-  DashboardSnapshot,
-  ModelRecord,
-  PricingVersion,
-  ProviderCredential,
-  ProviderKind,
-  SpendingLimits,
-  TaskRecord,
-  UsageRecord,
+import {
+  DONATE_CURRENCIES,
+  type ActivityEvent,
+  type ActivityEventType,
+  type AgentInstance,
+  type AgentLogEntry,
+  type AgentLogKind,
+  type DashboardSnapshot,
+  type DonateCurrency,
+  type ModelRecord,
+  type PricingVersion,
+  type ProviderCredential,
+  type ProviderKind,
+  type SpendingLimits,
+  type TaskRecord,
+  type UsageRecord,
 } from './types.ts';
 
 export interface OverviewMetrics {
@@ -495,3 +497,64 @@ export function buildUsageByBucket(usage: UsageRecord[], days = 14): {
     costUsd: Math.round(val.costUsd * 1_000_000) / 1_000_000,
   }));
 }
+
+const PAYSTACK_ALLOWED_DOMAINS = ['paystack.com', 'paystack.co', 'paystack.shop'];
+
+export function validatePaystackUrl(rawUrl: string): { valid: true; normalized: string } | { valid: false; error: string } {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return { valid: false, error: 'Paystack URL is empty.' };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { valid: false, error: 'Paystack URL is not a valid URL.' };
+  }
+  if (parsed.protocol !== 'https:') {
+    return { valid: false, error: 'Paystack URL must use HTTPS.' };
+  }
+  if (parsed.username || parsed.password) {
+    return { valid: false, error: 'Paystack URL must not contain credentials.' };
+  }
+  const hostname = parsed.hostname.toLowerCase();
+  const isPaystackHost = PAYSTACK_ALLOWED_DOMAINS.some(
+    (domain) => hostname === domain || hostname.endsWith(`.${domain}`),
+  );
+  if (!isPaystackHost) {
+    return { valid: false, error: 'Paystack URL must point to a paystack.com, paystack.co, or paystack.shop domain.' };
+  }
+  return { valid: true, normalized: parsed.toString() };
+}
+
+export function toPaystackMinorUnits(amountMajor: number, currency: DonateCurrency): { valid: true; amountMinor: number } | { valid: false; error: string } {
+  const meta = DONATE_CURRENCIES.find((c) => c.code === currency);
+  if (!meta) {
+    return { valid: false, error: 'Unsupported currency.' };
+  }
+  if (!Number.isFinite(amountMajor) || amountMajor <= 0) {
+    return { valid: false, error: 'Enter a valid donation amount.' };
+  }
+  if (amountMajor < meta.minAmount) {
+    return { valid: false, error: `Minimum donation for ${currency} is ${formatDonateAmount(meta.minAmount, currency)}.` };
+  }
+  if (amountMajor > 100_000_000) {
+    return { valid: false, error: 'Donation amount exceeds the supported limit.' };
+  }
+  const amountMinor = Math.round(amountMajor * 100);
+  if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0) {
+    return { valid: false, error: 'Enter a valid donation amount.' };
+  }
+  return { valid: true, amountMinor };
+}
+
+export function formatDonateAmount(amount: number, currency: DonateCurrency): string {
+  const meta = DONATE_CURRENCIES.find((c) => c.code === currency);
+  const symbol = meta?.symbol ?? '';
+  const hasDecimals = Math.abs(amount - Math.round(amount)) > 0.001;
+  return `${symbol}${amount.toLocaleString(undefined, {
+    minimumFractionDigits: hasDecimals ? 2 : 0,
+    maximumFractionDigits: 2,
+  })}`;
+}
+

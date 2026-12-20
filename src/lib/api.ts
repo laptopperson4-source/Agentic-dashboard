@@ -6,6 +6,8 @@ import type {
   AgentStatus,
   AppSettings,
   DashboardSnapshot,
+  DonateConfig,
+  DonateCurrency,
   ModelCapability,
   ModelRecord,
   ObjectiveRecord,
@@ -280,6 +282,14 @@ export const api = {
   clearAllAgentLogs: () =>
     requestJson<{ snapshot: DashboardSnapshot }>('/api/agent-logs/clear', {
       method: 'POST',
+    }),
+
+  getDonateConfig: () => requestJson<DonateConfig>('/api/donate/config'),
+
+  initPaystackDonation: (payload: { amount: number; currency: DonateCurrency; email: string }) =>
+    requestJson<{ authorizationUrl: string; reference: string }>('/api/donate/paystack/initialize', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 };
 

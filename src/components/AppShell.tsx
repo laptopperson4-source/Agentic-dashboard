@@ -3,6 +3,7 @@ import {
   Activity,
   BarChart3,
   Cpu,
+  Heart,
   KeyRound,
   LayoutGrid,
   ListChecks,
@@ -46,6 +47,12 @@ export const AppShell: React.FC<AppShellProps> = ({
   children,
 }) => {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const donateActive = activeSection === 'donate';
+
+  const navigateToDonate = () => {
+    onSelectSection('donate');
+    setMobileOpen(false);
+  };
 
   const renderSidebarContent = () => (
     <div className="flex flex-col h-full">
@@ -79,17 +86,33 @@ export const AppShell: React.FC<AppShellProps> = ({
         })}
       </nav>
 
-      {connectionState !== 'connected' && (
-        <div className="px-5 py-3 text-[11px] text-ink-muted">
-          {connectionState === 'reconnecting' ? 'Reconnecting...' : 'Connecting...'}
-        </div>
-      )}
+      <div className="px-3 py-3 border-t border-border-subtle space-y-1">
+        <button
+          type="button"
+          onClick={navigateToDonate}
+          aria-current={donateActive ? 'page' : undefined}
+          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium border transition-colors whitespace-nowrap cursor-pointer ${
+            donateActive
+              ? 'bg-accent border-accent text-white'
+              : 'bg-panel border-border-strong text-ink-primary hover:bg-panel-hover'
+          }`}
+        >
+          <Heart className={`w-4 h-4 shrink-0 ${donateActive ? 'text-white' : 'text-accent-hover'}`} />
+          <span>Donate</span>
+        </button>
+
+        {connectionState !== 'connected' && (
+          <div className="px-3 pt-1 text-[11px] text-ink-muted">
+            {connectionState === 'reconnecting' ? 'Reconnecting...' : 'Connecting...'}
+          </div>
+        )}
+      </div>
     </div>
   );
 
   return (
     <div className="min-h-screen bg-canvas text-ink-primary flex">
-      {/* Desktop sidebar — no header bar */}
+      {/* Desktop sidebar */}
       <aside className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col bg-surface border-r border-border-subtle sticky top-0 h-screen">
         {renderSidebarContent()}
       </aside>
@@ -119,18 +142,49 @@ export const AppShell: React.FC<AppShellProps> = ({
         </div>
       )}
 
-      {/* Main headerless workspace */}
+      {/* Main workspace with persistent top donate banner */}
       <div className="flex-1 min-w-0 flex flex-col">
+        <header
+          aria-label="Support Agentic Systems"
+          className="sticky top-0 z-30 bg-surface border-b border-border-subtle"
+        >
+          <div className="px-4 sm:px-8 lg:px-10 py-2.5 max-w-[1440px] w-full mx-auto flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                aria-label="Open navigation"
+                onClick={() => setMobileOpen(true)}
+                className="lg:hidden inline-flex items-center justify-center p-1.5 rounded-md text-ink-secondary bg-panel border border-border-subtle hover:text-ink-primary cursor-pointer shrink-0"
+              >
+                <Menu className="w-4 h-4" />
+              </button>
+              <Heart className="w-3.5 h-3.5 text-accent-hover shrink-0" />
+              <p className="text-xs sm:text-[13px] text-ink-secondary truncate">
+                <span className="hidden sm:inline">
+                  <span className="text-ink-primary font-medium">Are you enjoying Agentic Systems?</span>{' '}
+                  Donate pls to encourage us to do more.
+                </span>
+                <span className="sm:hidden text-ink-primary font-medium">
+                  Donate pls — support Agentic
+                </span>
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={navigateToDonate}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                donateActive
+                  ? 'bg-panel-hover border-border-strong text-ink-primary'
+                  : 'bg-accent border-accent text-white hover:bg-accent-pressed'
+              }`}
+            >
+              <Heart className="w-3.5 h-3.5 shrink-0" />
+              <span>Donate</span>
+            </button>
+          </div>
+        </header>
+
         <main className="flex-1 px-5 sm:px-8 lg:px-10 py-8 max-w-[1440px] w-full mx-auto">
-          <button
-            type="button"
-            aria-label="Open navigation"
-            onClick={() => setMobileOpen(true)}
-            className="lg:hidden mb-6 inline-flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs text-ink-secondary bg-surface border border-border-subtle hover:text-ink-primary cursor-pointer"
-          >
-            <Menu className="w-4 h-4" />
-            <span>Menu</span>
-          </button>
           {children}
         </main>
       </div>

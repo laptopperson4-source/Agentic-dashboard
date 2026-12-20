@@ -7,9 +7,12 @@ import {
   evaluateSpendingAlerts,
   filterActivityEvents,
   filterAgentLogs,
+  formatDonateAmount,
   formatTimestampWithSeconds,
   maskApiKey,
   sortCredentialsByPriority,
+  toPaystackMinorUnits,
+  validatePaystackUrl,
   validateProviderBaseUrl,
 } from './logic.ts';
 import type { AgentLogEntry, DashboardSnapshot, PricingVersion, ProviderCredential, TaskRecord, UsageRecord } from './types.ts';
@@ -336,3 +339,31 @@ test('filterAgentLogs filters by agent, kind, task, search, order, and limit', (
   );
   assert.ok(formatTimestampWithSeconds('2026-12-20T10:00:05Z').includes('05'));
 });
+
+test('validatePaystackUrl allows only HTTPS Paystack domains without credentials', () => {
+  assert.equal(validatePaystackUrl('https://paystack.shop/pay/agentic-systems').valid, true);
+  assert.equal(validatePaystackUrl('https://checkout.paystack.com/abc123').valid, true);
+  assert.equal(validatePaystackUrl('https://paystack.com/pay/agentic').valid, true);
+
+  assert.equal(validatePaystackUrl('http://paystack.com/pay/agentic').valid, false);
+  assert.equal(validatePaystackUrl('javascript:alert(1)').valid, false);
+  assert.equal(validatePaystackUrl('https://evil-paystack.com/pay/x').valid, false);
+  assert.equal(validatePaystackUrl('https://paystack.com.evil.com/pay/x').valid, false);
+  assert.equal(validatePaystackUrl('https://user:pass@paystack.com/pay/x').valid, false);
+  assert.equal(validatePaystackUrl('').valid, false);
+});
+
+test('toPaystackMinorUnits enforces currency minimums and converts safely', () => {
+  const okNgn = toPaystackMinorUnits(2500.5, 'NGN');
+  assert.deepEqual(okNgn, { valid: true, amountMinor: 250050 });
+  const okUsd = toPaystackMinorUnits(5, 'USD');
+  assert.deepEqual(okUsd, { valid: true, amountMinor: 500 });
+
+  assert.equal(toPaystackMinorUnits(50, 'NGN').valid, false);
+  assert.equal(toPaystackMinorUnits(0, 'USD').valid, false);
+  assert.equal(toPaystackMinorUnits(-10, 'USD').valid, false);
+  assert.equal(toPaystackMinorUnits(Number.NaN, 'USD').valid, false);
+  assert.equal(formatDonateAmount(5000, 'NGN'), '₦5,000');
+  assert.equal(formatDonateAmount(12.5, 'USD'), '$12.50');
+});
+
