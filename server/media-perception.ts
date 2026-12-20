@@ -57,7 +57,17 @@ export async function prepareProjectMedia(relativePath: string): Promise<{ path:
         const data = await fs.readFile(path.join(tempDir, frames[i]));
         parts.push({ kind: 'image', mimeType: 'image/jpeg', data: data.toString('base64'), timestampMs: i * 5000 });
       }
-      return { path: relativePath, mediaType: 'video', parts, note: 'Video sampled at five-second intervals; each frame carries its approximate timestamp. Up to 12 frames are supplied. Audio is not included in this video pass; inspect a separate audio track to analyse sound.' };
+      // Extract a bounded mono audio track when the video contains audio.
+      const audioPath = path.join(tempDir, 'audio.wav');
+      try {
+        await runFfmpeg(['-hide_banner', '-loglevel', 'error', '-i', inputPath, '-vn', '-ac', '1', '-ar', '16000', '-t', '60', '-f', 'wav', audioPath], 90_000);
+        const audio = await fs.readFile(audioPath);
+        if (audio.length <= 12 * 1024 * 1024) parts.push({ kind: 'audio', mimeType: 'audio/wav', data: audio.toString('base64') });
+      } catch {
+        // A video without an audio stream remains a valid visual-inspection input.
+      }
+      const includesAudio = parts.some(part => part.kind === 'audio');
+      return { path: relativePath, mediaType: 'video', parts, note: 'Video sampled at five-second intervals; each frame carries its approximate timestamp. Up to 12 frames and up to 60 seconds of mono audio are supplied when present. ' + (includesAudio ? 'The audio track is included for listening and analysis.' : 'No audio track was extracted; visual frames are still available.') };
     } finally {
       await fs.rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
     }
