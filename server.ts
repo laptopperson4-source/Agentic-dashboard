@@ -33,6 +33,7 @@ import { store } from './server/store.ts';
 import { deleteSecret, getSecret, setSecret } from './server/vault.ts';
 import { runObjectiveDecompositionCall, verifyAndDiscoverProvider } from './server/providers.ts';
 import { agentRuntime } from './server/runtime.ts';
+import { listProjectFiles, readProjectFile, runProjectCommand, writeProjectFile } from './server/project-executor.ts';
 
 const providerKindSchema = z.enum([
   'openai-compatible',
@@ -1405,6 +1406,65 @@ async function startServer(): Promise<void> {
     });
     store.commit();
     res.status(201).json({ pricing: record, snapshot: store.getSnapshot() });
+  });
+
+  // Scoped project workspace tools
+  app.get('/api/project/files', async (req, res) => {
+    try {
+      const entries = await listProjectFiles(typeof req.query.path === 'string' ? req.query.path : '');
+      res.json({ root: store.getState().settings.projectRootPath, entries });
+    } catch (error) {
+      res.status(403).json({ error: error instanceof Error ? error.message : 'Project listing failed.' });
+    }
+  });
+
+  app.get('/api/project/file', async (req, res) => {
+    try {
+      if (typeof req.query.path !== 'string') {
+        res.status(400).json({ error: 'A relative path is required.' });
+        return;
+      }
+      res.json(await readProjectFile(req.query.path));
+    } catch (error) {
+      res.status(403).json({ error: error instanceof Error ? error.message : 'Project file read failed.' });
+    }
+  });
+
+  app.put('/api/project/file', async (req, res) => {
+    const parsed = z.object({ path: z.string().trim().min(1).max(500), content: z.string().max(1_000_000) }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid project file payload.' });
+      return;
+    }
+    try {
+      const result = await writeProjectFile(parsed.data.path, parsed.data.content);
+      store.recordActivity({ type: 'config.updated', summary: 'Project file written: ' + result.path, detail: result.bytes + ' bytes written by an authorized local project tool.' });
+      store.commit();
+      res.json(result);
+    } catch (error) {
+      res.status(403).json({ error: error instanceof Error ? error.message : 'Project file write failed.' });
+    }
+  });
+
+  app.post('/api/project/commands', async (req, res) => {
+    const parsed = z.object({ command: z.enum(['node-version', 'npm-version', 'project-build', 'project-lint', 'project-test', 'install-dependencies', 'git-status', 'git-diff']) }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Select a command from the approved command catalogue.' });
+      return;
+    }
+    try {
+      const result = await runProjectCommand(parsed.data.command);
+      store.recordActivity({
+        type: result.exitCode === 0 ? 'config.updated' : 'provider.error',
+        severity: result.exitCode === 0 ? 'info' : 'warning',
+        summary: 'Project command ' + parsed.data.command + ' exited with code ' + result.exitCode,
+        detail: 'Duration: ' + result.durationMs + 'ms. Output is returned to the caller.',
+      });
+      store.commit();
+      res.status(result.exitCode === 0 ? 200 : 422).json(result);
+    } catch (error) {
+      res.status(403).json({ error: error instanceof Error ? error.message : 'Project command failed.' });
+    }
   });
 
   // Settings
