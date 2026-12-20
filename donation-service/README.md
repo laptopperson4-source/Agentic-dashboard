@@ -19,6 +19,7 @@ This Cloudflare Worker is the central Paystack integration used by every local A
    ```
 
 5. Record the Worker URL, normally `https://agentic-systems-donations.<your-subdomain>.workers.dev`.
+6. In each local Agentic Systems installation, set `DONATION_SERVICE_URL` to that Worker URL in the local server environment, then restart the dashboard. Do not put `PAYSTACK_SECRET_KEY` in the desktop app or its local `.env`.
 
 Use a test key during integration testing. Switch to the live key only after the Paystack account and supported currencies are ready.
 
@@ -47,13 +48,14 @@ Paystack requires an email address to initialize a transaction. Amounts are prov
 
 `GET /v1/donations/verify?reference=<reference>`
 
-The local dashboard must accept the browser return on its root URL, read the Paystack reference query parameter, navigate to its #donate view, and call this endpoint. Display success only when `verified: true`. Never trust a query parameter or a browser redirect as proof of payment.
+The local server proxies this verification request to the Worker. Paystack returns the browser to the local dashboard's `#donate` view with a transaction reference. The Donate page calls the local verification endpoint and displays success only when the Worker verifies `status: success` with Paystack. Never trust a query parameter or a browser redirect as proof of payment.
 
 ## Required local dashboard behavior
 
-- Send the selected amount, currency, donor email, and local callback URL to the initialize endpoint.
+- Send the selected amount, currency, donor email, and loopback callback URL to the local Agentic server.
+- The local server forwards initialization to this Worker; the Worker initializes Paystack using its secret.
 - Open the returned `authorizationUrl` externally.
-- On return, read the Paystack `reference` query parameter and call the verify endpoint.
+- On return, the local Donate page reads the Paystack `reference` (or `trxref`) query parameter and asks the local server to verify it through this Worker.
 - Show the receipt confirmation only after a successful verification response.
 - Keep the reference in the URL until verification finishes; then remove it from browser history.
 - Handle pending, abandoned, failed, and verification-network-error states separately.
