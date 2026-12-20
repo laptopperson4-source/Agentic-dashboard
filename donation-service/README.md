@@ -35,7 +35,7 @@ JSON body:
   "amount": 5000,
   "currency": "NGN",
   "email": "donor@example.com",
-  "callbackUrl": "http://127.0.0.1:7331/#donate"
+  "callbackUrl": "http://127.0.0.1:7331/"
 }
 ```
 
@@ -47,7 +47,7 @@ Paystack requires an email address to initialize a transaction. Amounts are prov
 
 `GET /v1/donations/verify?reference=<reference>`
 
-The local dashboard must call this endpoint after the browser returns to its #donate route with the reference query parameter. Display success only when `verified: true`. Never trust a query parameter or a browser redirect as proof of payment.
+The local dashboard must accept the browser return on its root URL, read the Paystack reference query parameter, navigate to its #donate view, and call this endpoint. Display success only when `verified: true`. Never trust a query parameter or a browser redirect as proof of payment.
 
 ## Required local dashboard behavior
 
