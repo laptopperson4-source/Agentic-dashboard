@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import { store } from './store.ts';
 import { getSecret } from './vault.ts';
-import { runAgentCompletionCall } from './providers.ts';
+import { runAgentCompletionCall, type ProviderMessagePart } from './providers.ts';
+import { prepareProjectMedia } from './media-perception.ts';
 import { calculateUsageCost } from '../src/shared/logic.ts';
 import type { AgentInstance, AgentRole, ModelRecord, TaskRecord } from '../src/shared/types.ts';
 import { listProjectFiles, readProjectFile, runProjectCommand, writeProjectFile } from './project-executor.ts';
@@ -16,14 +17,14 @@ const instructions: Record<AgentRole,string> = {
  coordinator:'You are an independent coordinator. Identify dependencies, sequence work and report blockers.'
 };
 
-type RuntimeMessage = { role: 'system' | 'user' | 'assistant'; content: string };
+type RuntimeMessage = { role: 'system' | 'user' | 'assistant'; content: string | ProviderMessagePart[] };
 
 function parseToolRequest(raw: string): { name: string; path?: string; content?: string; command?: string } | null {
  try {
   const candidate = raw.trim().replace(/^\`\`\`(?:json)?\s*/i, '').replace(/\s*\`\`\`$/, '');
   const value = JSON.parse(candidate) as Record<string, unknown>;
   if (value.type !== 'tool' || typeof value.name !== 'string') return null;
-  if (value.name === 'list_files' || value.name === 'read_file') return { name: value.name, path: typeof value.path === 'string' ? value.path : '' };
+  if (value.name === 'list_files' || value.name === 'read_file' || value.name === 'inspect_media') return { name: value.name, path: typeof value.path === 'string' ? value.path : '' };
   if (value.name === 'write_file' && typeof value.path === 'string' && typeof value.content === 'string') return { name: value.name, path: value.path, content: value.content };
   if (value.name === 'run_command' && typeof value.command === 'string') return { name: value.name, command: value.command };
   return null;
@@ -35,10 +36,12 @@ async function executeAgentTurn(params: {
  role: AgentRole; task: TaskRecord; allowLoopback: boolean; timeoutMs: number;
 }): Promise<Awaited<ReturnType<typeof runAgentCompletionCall>>> {
  const canUseTools = ['developer', 'tester', 'debugger', 'reviewer'].includes(params.role);
+ const canInspectMedia = true;
  const messages: RuntimeMessage[] = [
   { role: 'system', content: instructions[params.role] + (canUseTools
    ? '\n\nYou have a scoped project workspace tool interface. When an actual file or command operation is needed, respond with ONLY one JSON object: {"type":"tool","name":"list_files","path":""}, {"type":"tool","name":"read_file","path":"relative/path"}, {"type":"tool","name":"write_file","path":"relative/path","content":"complete file contents"}, or {"type":"tool","name":"run_command","command":"project-build"}. Approved command IDs are node-version, npm-version, project-build, project-lint, install-dependencies, git-status, git-diff. Paths are relative to the configured project root. Never use absolute paths, parent traversal, secrets, .env files, or hidden credential stores. Tool calls are executed under the user's project permissions. After receiving a tool result, continue with the next tool call or return a concise final answer. Do not claim an operation succeeded unless its tool result confirms success. Limit changes to files required by the task; inspect before editing and verify after editing.'
    : '') },
+  ...(canInspectMedia ? [{ role: 'system' as const, content: 'You can inspect project media using ONLY this tool request: {"type":"tool","name":"inspect_media","path":"relative/path/to/file"}. Use it for images, audio and video. Video is returned as timestamped sampled frames; audio is passed to a provider with native audio input support. Do not claim to have seen or heard media until the tool returns a successful result. Media paths must be relative to the configured project root.' }] : []),
   { role: 'user', content: 'Task: ' + params.task.title + '\n\nContext:\n' + params.task.description + '\n\nPerform the task using the available project tools when necessary. Return a substantive result, assumptions, blockers and verifiable next steps.' }
  ];
  let last = await runAgentCompletionCall({ provider: params.provider, apiKey: params.apiKey, baseUrl: params.baseUrl, modelId: params.modelId, messages, allowLoopback: params.allowLoopback, timeoutMs: params.timeoutMs });
@@ -50,7 +53,15 @@ async function executeAgentTurn(params: {
   messages.push({ role: 'assistant', content: last.text });
   let toolResult: unknown;
   try {
-   if (request.name === 'list_files') toolResult = await listProjectFiles(request.path ?? '');
+   if (request.name === 'inspect_media') {
+    const media = await prepareProjectMedia(request.path ?? '');
+    toolResult = { path: media.path, mediaType: media.mediaType, note: media.note, parts: media.parts.length };
+    messages.push({ role: 'user', content: [
+     { kind: 'text', text: 'MEDIA PERCEPTION INPUT: ' + media.path + ' (' + media.mediaType + '). ' + media.note + ' Analyse the actual media content. For video, preserve the supplied frame timestamps in your observations.' },
+     ...media.parts.flatMap(part => part.kind === 'image' && typeof part.timestampMs === 'number' ? [{ kind: 'text' as const, text: 'VIDEO FRAME TIMESTAMP: ' + (part.timestampMs / 1000).toFixed(1) + ' seconds.' }, { kind: 'image' as const, mimeType: part.mimeType, data: part.data }] : [part]),
+    ] });
+   }
+   else if (request.name === 'list_files') toolResult = await listProjectFiles(request.path ?? '');
    else if (request.name === 'read_file') toolResult = await readProjectFile(request.path ?? '');
    else if (request.name === 'write_file') toolResult = await writeProjectFile(request.path ?? '', request.content ?? '');
    else if (request.name === 'run_command') toolResult = await runProjectCommand(request.command ?? '');
