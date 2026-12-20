@@ -399,7 +399,7 @@ export async function runAgentCompletionCall(params: { provider: ProviderKind; a
  const checked=validateProviderBaseUrl(params.baseUrl,{allowLoopback:params.allowLoopback});
  if(!checked.valid)return {ok:false,text:null,inputTokens:0,outputTokens:0,cachedTokens:0,usageSource:'locally-estimated',latencyMs:0,statusCode:null,rateLimited:false,error:checked.error};
  const started=Date.now();
- const estimateInput=()=>params.messages.reduce((n,m)=>n+(typeof m.content==='string'?estimateTokens(m.content):m.content.reduce((sum,p)=>sum+(p.kind==='text'?estimateTokens(p.text):Math.ceil(p.data.length/4),0)),0);
+ const estimateInput=()=>params.messages.reduce((n,m)=>n+(typeof m.content==='string'?estimateTokens(m.content):m.content.reduce((sum,p)=>sum+(p.kind==='text'?estimateTokens(p.text):Math.ceil(p.data.length/4)),0)),0);
  try {
   if(params.provider==='google-gemini'){
    const contents=params.messages.filter(m=>m.role!=='system').map(m=>({role:m.role==='assistant'?'model':'user',parts:typeof m.content==='string'?[{text:m.content}]:m.content.map(p=>p.kind==='text'?{text:p.text}:p.kind==='image'?{inline_data:{mime_type:p.mimeType,data:p.data}}:{inline_data:{mime_type:p.mimeType,data:p.data}})}));
