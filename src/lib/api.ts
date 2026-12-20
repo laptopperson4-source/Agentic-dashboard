@@ -287,10 +287,21 @@ export const api = {
   getDonateConfig: () => requestJson<DonateConfig>('/api/donate/config'),
 
   initPaystackDonation: (payload: { amount: number; currency: DonateCurrency; email: string }) =>
-    requestJson<{ authorizationUrl: string; reference: string }>('/api/donate/paystack/initialize', {
+    requestJson<{ authorizationUrl: string; reference: string; amount: number; currency: DonateCurrency }>('/api/donate/paystack/initialize', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  verifyPaystackDonation: (reference: string) =>
+    requestJson<{
+      verified: boolean;
+      status: string;
+      reference?: string;
+      amount?: number;
+      currency?: DonateCurrency;
+      paidAt?: string | null;
+      channel?: string | null;
+    }>(`/api/donate/paystack/verify?reference=${encodeURIComponent(reference)}`),
 };
 
 export type ConnectionState = 'connecting' | 'connected' | 'reconnecting';
