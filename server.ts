@@ -32,6 +32,7 @@ import {
 import { store } from './server/store.ts';
 import { deleteSecret, getSecret, setSecret } from './server/vault.ts';
 import { runObjectiveDecompositionCall, verifyAndDiscoverProvider } from './server/providers.ts';
+import { agentRuntime } from './server/runtime.ts';
 
 const providerKindSchema = z.enum([
   'openai-compatible',
@@ -333,7 +334,12 @@ async function startServer(): Promise<void> {
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, serverTime: new Date().toISOString() });
+    res.json({ ok: true, serverTime: new Date().toISOString(), runtime: 'agent-runtime-enabled' });
+  });
+
+  app.get('/api/runtime', (_req, res) => {
+    const state = store.getState();
+    res.json({ running: true, queuedTasks: state.tasks.filter(t => t.status === 'queued').length, activeTasks: state.tasks.filter(t => t.status === 'in-progress').length, activeAgents: state.agents.filter(a => a.status !== 'idle' && a.status !== 'offline' && a.status !== 'retiring').length, settings: state.settings.runtime });
   });
 
   app.get('/api/state', (_req, res) => {
@@ -1480,8 +1486,9 @@ async function startServer(): Promise<void> {
   });
 
   const port = Number(process.env.PORT) || 3000;
-  const host = process.env.HOST || '0.0.0.0';
+  const host = process.env.HOST || (store.getState().settings.security.bindLocalhostOnly ? '127.0.0.1' : '0.0.0.0');
   store.setServerBinding(host, port);
+  agentRuntime.start();
 
   app.listen(port, host, () => {
     console.log(`Agentic Systems server listening on http://${host}:${port} (local target port: 7331)`);
