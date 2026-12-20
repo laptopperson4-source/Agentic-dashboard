@@ -7,6 +7,7 @@ const MAX_READ_BYTES = 1_000_000;
 const MAX_WRITE_BYTES = 1_000_000;
 const MAX_LIST_ENTRIES = 500;
 const BLOCKED_SEGMENTS = new Set(['.git', '.ssh', '.aws', '.azure', '.kube', 'node_modules', '.next', 'dist', 'coverage']);
+const activeWrites = new Set<string>();
 const BLOCKED_NAMES = /^(\.env(?:\..*)?|.*\.(pem|key|p12|pfx|jks)|vault\.enc\.json|\.vault\.key|agentic-state\.json)$/i;
 
 function assertRelativePath(input: string): string {
@@ -84,11 +85,14 @@ export async function writeProjectFile(relativePath: string, content: string): P
   const bytes = Buffer.byteLength(content, 'utf8');
   if (bytes > MAX_WRITE_BYTES) throw new Error('File writes are limited to 1 MB per operation.');
   const target = await resolveTarget(relativePath, true);
+  if (activeWrites.has(target)) throw new Error('Another agent is already writing this file. Retry after that operation finishes.');
+  activeWrites.add(target);
   const temp = target + '.agentic-tmp-' + process.pid;
   try {
     await fs.writeFile(temp, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
     await fs.rename(temp, target);
   } finally {
+    activeWrites.delete(target);
     await fs.rm(temp, { force: true }).catch(() => undefined);
   }
   return { path: relativePath, bytes };
