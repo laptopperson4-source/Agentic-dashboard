@@ -108,6 +108,61 @@ export async function writeProjectFile(relativePath: string, content: string): P
   return { path: relativePath, bytes };
 }
 
+
+type InstallStep = { executable: string; args: string[]; label: string; timeoutMs: number };
+
+export async function installProjectDependencies(): Promise<{ detected: string[]; steps: Array<{ label: string; exitCode: number; stdout: string; stderr: string }> }> {
+  const settings = store.getState().settings;
+  if (!settings.projectPermissions.allowDependencyInstall) throw new Error('Dependency installation is disabled in Settings.');
+  const root = await getRoot();
+  const exists = async (name: string) => fs.access(path.join(root, name)).then(() => true).catch(() => false);
+  const detected: string[] = [];
+  const steps: InstallStep[] = [];
+  if (await exists('package.json')) {
+    detected.push('Node.js');
+    if (await exists('pnpm-lock.yaml')) steps.push({ executable: 'pnpm', args: ['install'], label: 'pnpm install', timeoutMs: 600_000 });
+    else if (await exists('yarn.lock')) steps.push({ executable: 'yarn', args: ['install'], label: 'yarn install', timeoutMs: 600_000 });
+    else if (await exists('bun.lock') || await exists('bun.lockb')) steps.push({ executable: 'bun', args: ['install'], label: 'bun install', timeoutMs: 600_000 });
+    else steps.push({ executable: 'npm', args: ['install', '--no-audit', '--no-fund'], label: 'npm install', timeoutMs: 600_000 });
+  }
+  if (await exists('pyproject.toml') || await exists('requirements.txt')) {
+    detected.push('Python');
+    const python = process.platform === 'win32' ? 'py' : 'python3';
+    const hasUv = await new Promise<boolean>(resolve => {
+      const child = spawn('uv', ['--version'], { shell: false, windowsHide: true, stdio: 'ignore' });
+      child.on('error', () => resolve(false)); child.on('close', code => resolve(code === 0));
+    });
+    if (hasUv && await exists('pyproject.toml')) steps.push({ executable: 'uv', args: ['sync'], label: 'uv sync', timeoutMs: 600_000 });
+    else {
+      steps.push({ executable: python, args: ['-m', 'venv', '.venv'], label: 'create project virtual environment', timeoutMs: 120_000 });
+      const pip = process.platform === 'win32' ? path.join(root, '.venv', 'Scripts', 'python.exe') : path.join(root, '.venv', 'bin', 'python');
+      if (await exists('requirements.txt')) steps.push({ executable: pip, args: ['-m', 'pip', 'install', '-r', 'requirements.txt'], label: 'install Python requirements into .venv', timeoutMs: 600_000 });
+      else steps.push({ executable: pip, args: ['-m', 'pip', 'install', '-e', '.'], label: 'install Python project into .venv', timeoutMs: 600_000 });
+    }
+  }
+  if (await exists('Cargo.toml')) { detected.push('Rust'); steps.push({ executable: 'cargo', args: ['fetch'], label: 'cargo fetch', timeoutMs: 600_000 }); }
+  if (await exists('go.mod')) { detected.push('Go'); steps.push({ executable: 'go', args: ['mod', 'download'], label: 'go mod download', timeoutMs: 600_000 }); }
+  if (!steps.length) throw new Error('No supported dependency manifest was found (package.json, pyproject.toml, requirements.txt, Cargo.toml or go.mod).');
+  const results: Array<{ label: string; exitCode: number; stdout: string; stderr: string }> = [];
+  for (const step of steps) {
+    const result = await new Promise<{ exitCode: number; stdout: string; stderr: string }>((resolve, reject) => {
+      const windowsNpm = process.platform === 'win32' && ['npm','pnpm','yarn','bun'].includes(step.executable);
+      const executable = windowsNpm ? (process.env.ComSpec || 'cmd.exe') : step.executable;
+      const args = windowsNpm ? ['/d','/s','/c',[step.executable,...step.args].join(' ')] : step.args;
+      const child = spawn(executable, args, { cwd: root, shell: false, windowsHide: true, stdio: ['ignore','pipe','pipe'] });
+      let stdout = ''; let stderr = '';
+      child.stdout.on('data', chunk => { stdout = (stdout + String(chunk)).slice(-12000); });
+      child.stderr.on('data', chunk => { stderr = (stderr + String(chunk)).slice(-12000); });
+      const timer = setTimeout(() => { child.kill(); reject(new Error(step.label + ' timed out.')); }, step.timeoutMs);
+      child.on('error', error => { clearTimeout(timer); reject(new Error('Could not start ' + step.label + ': ' + error.message)); });
+      child.on('close', code => { clearTimeout(timer); resolve({ exitCode: code ?? 1, stdout, stderr }); });
+    });
+    results.push({ label: step.label, ...result });
+    if (result.exitCode !== 0) break;
+  }
+  return { detected, steps: results };
+}
+
 const COMMANDS: Record<string, { executable: string; args: string[]; permission: 'allowCommandExecution' | 'allowDependencyInstall' | 'allowGitOperations'; timeoutMs: number }> = {
   'node-version': { executable: 'node', args: ['--version'], permission: 'allowCommandExecution', timeoutMs: 10_000 },
   'npm-version': { executable: 'npm', args: ['--version'], permission: 'allowCommandExecution', timeoutMs: 10_000 },
