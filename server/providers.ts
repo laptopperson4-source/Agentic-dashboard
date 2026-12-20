@@ -387,13 +387,41 @@ export async function runObjectiveDecompositionCall(params: {
 }
 
 
-/** Execute one independent agent turn through the configured provider adapter. */
-export async function runAgentCompletionCall(params: { provider: ProviderKind; apiKey: string; baseUrl: string; modelId: string; messages: Array<{role:'system'|'user'|'assistant';content:string}>; allowLoopback: boolean; timeoutMs?: number }): Promise<ProviderCompletionResult> {
+export type ProviderMessagePart =
+  | { kind: 'text'; text: string }
+  | { kind: 'image'; mimeType: string; data: string; timestampMs?: number }
+  | { kind: 'audio'; mimeType: string; data: string };
+
+export type ProviderMessage = { role: 'system' | 'user' | 'assistant'; content: string | ProviderMessagePart[] };
+
+/** Execute one agent turn, including supported image/audio perception payloads. */
+export async function runAgentCompletionCall(params: { provider: ProviderKind; apiKey: string; baseUrl: string; modelId: string; messages: ProviderMessage[]; allowLoopback: boolean; timeoutMs?: number }): Promise<ProviderCompletionResult> {
  const checked=validateProviderBaseUrl(params.baseUrl,{allowLoopback:params.allowLoopback});
  if(!checked.valid)return {ok:false,text:null,inputTokens:0,outputTokens:0,cachedTokens:0,usageSource:'locally-estimated',latencyMs:0,statusCode:null,rateLimited:false,error:checked.error};
- const started=Date.now();const prompt=params.messages.map(m=>m.role.toUpperCase()+': '+m.content).join('\n\n');
+ const started=Date.now();
+ const estimateInput=()=>params.messages.reduce((n,m)=>n+(typeof m.content==='string'?estimateTokens(m.content):m.content.reduce((sum,p)=>sum+(p.kind==='text'?estimateTokens(p.text):Math.ceil(p.data.length/4),0)),0);
  try {
-  if(params.provider==='google-gemini'){const contents=params.messages.filter(m=>m.role!=='system').map(m=>({role:m.role==='assistant'?'model':'user',parts:[{text:m.content}]}));const system=params.messages.find(m=>m.role==='system')?.content;const res=await fetchWithTimeout(checked.normalized+'/models/'+encodeURIComponent(params.modelId)+':generateContent',{method:'POST',headers:{...buildAuthHeaders(params.provider,params.apiKey),'Content-Type':'application/json'},body:JSON.stringify({systemInstruction:system?{parts:[{text:system}]}:undefined,contents,generationConfig:{temperature:0.2}})},params.timeoutMs??60000);const latencyMs=Date.now()-started;if(!res.ok){const body=await res.text().catch(()=>'');return {ok:false,text:null,inputTokens:0,outputTokens:0,cachedTokens:0,usageSource:'locally-estimated',latencyMs,statusCode:res.status,rateLimited:res.status===429,error:'Provider returned HTTP '+res.status+': '+body.slice(0,300)};}const d=await res.json() as {candidates?:Array<{content?:{parts?:Array<{text?:string}>}}> ;usageMetadata?:{promptTokenCount?:number;candidatesTokenCount?:number;cachedContentTokenCount?:number}};const text=d.candidates?.[0]?.content?.parts?.map(p=>p.text??'').join('')??'';const u=d.usageMetadata;const reported=typeof u?.promptTokenCount==='number'||typeof u?.candidatesTokenCount==='number';return {ok:true,text,inputTokens:reported?(u?.promptTokenCount??0):estimateTokens(prompt),outputTokens:reported?(u?.candidatesTokenCount??0):estimateTokens(text),cachedTokens:u?.cachedContentTokenCount??0,usageSource:reported?'provider-reported':'locally-estimated',latencyMs,statusCode:res.status,rateLimited:false,error:null};}
-  const res=await fetchWithTimeout(checked.normalized+'/chat/completions',{method:'POST',headers:{...buildAuthHeaders(params.provider,params.apiKey),'Content-Type':'application/json'},body:JSON.stringify({model:params.modelId,messages:params.messages,temperature:0.2})},params.timeoutMs??60000);const latencyMs=Date.now()-started;if(!res.ok){const body=await res.text().catch(()=>'');return {ok:false,text:null,inputTokens:0,outputTokens:0,cachedTokens:0,usageSource:'locally-estimated',latencyMs,statusCode:res.status,rateLimited:res.status===429,error:'Provider returned HTTP '+res.status+': '+body.slice(0,300)};}const d=await res.json() as {choices?:Array<{message?:{content?:string|Array<{text?:string}>}}> ;usage?:{prompt_tokens?:number;completion_tokens?:number;prompt_tokens_details?:{cached_tokens?:number}}};const raw=d.choices?.[0]?.message?.content??'';const text=typeof raw==='string'?raw:raw.map(p=>p.text??'').join('');const u=d.usage;const reported=typeof u?.prompt_tokens==='number'||typeof u?.completion_tokens==='number';return {ok:true,text,inputTokens:reported?(u?.prompt_tokens??0):estimateTokens(prompt),outputTokens:reported?(u?.completion_tokens??0):estimateTokens(text),cachedTokens:u?.prompt_tokens_details?.cached_tokens??0,usageSource:reported?'provider-reported':'locally-estimated',latencyMs,statusCode:res.status,rateLimited:false,error:null};
+  if(params.provider==='google-gemini'){
+   const contents=params.messages.filter(m=>m.role!=='system').map(m=>({role:m.role==='assistant'?'model':'user',parts:typeof m.content==='string'?[{text:m.content}]:m.content.map(p=>p.kind==='text'?{text:p.text}:p.kind==='image'?{inline_data:{mime_type:p.mimeType,data:p.data}}:{inline_data:{mime_type:p.mimeType,data:p.data}})}));
+   const system=params.messages.find(m=>m.role==='system')?.content;
+   const systemText=typeof system==='string'?system:system?.map(p=>p.kind==='text'?p.text:'').join('\n')??'';
+   const res=await fetchWithTimeout(checked.normalized+'/models/'+encodeURIComponent(params.modelId)+':generateContent',{method:'POST',headers:{...buildAuthHeaders(params.provider,params.apiKey),'Content-Type':'application/json'},body:JSON.stringify({systemInstruction:systemText?{parts:[{text:systemText}]}:undefined,contents,generationConfig:{temperature:0.2}})},params.timeoutMs??60000);
+   const latencyMs=Date.now()-started;
+   if(!res.ok){const body=await res.text().catch(()=>'');return {ok:false,text:null,inputTokens:0,outputTokens:0,cachedTokens:0,usageSource:'locally-estimated',latencyMs,statusCode:res.status,rateLimited:res.status===429,error:'Provider returned HTTP '+res.status+': '+body.slice(0,300)};}
+   const d=await res.json() as {candidates?:Array<{content?:{parts?:Array<{text?:string}>}}> ;usageMetadata?:{promptTokenCount?:number;candidatesTokenCount?:number;cachedContentTokenCount?:number}};
+   const text=d.candidates?.[0]?.content?.parts?.map(p=>p.text??'').join('')??'';
+   const u=d.usageMetadata;const reported=typeof u?.promptTokenCount==='number'||typeof u?.candidatesTokenCount==='number';
+   return {ok:true,text,inputTokens:reported?(u?.promptTokenCount??0):estimateInput(),outputTokens:reported?(u?.candidatesTokenCount??0):estimateTokens(text),cachedTokens:u?.cachedContentTokenCount??0,usageSource:reported?'provider-reported':'locally-estimated',latencyMs,statusCode:res.status,rateLimited:false,error:null};
+  }
+  const hasAudio=params.messages.some(m=>Array.isArray(m.content)&&m.content.some(p=>p.kind==='audio'));
+  if(hasAudio)return {ok:false,text:null,inputTokens:0,outputTokens:0,cachedTokens:0,usageSource:'locally-estimated',latencyMs:Date.now()-started,statusCode:null,rateLimited:false,error:'This provider adapter does not expose a verified audio-input format. Select a Gemini model for native audio perception.'};
+  const messages=params.messages.map(m=>({role:m.role,content:typeof m.content==='string'?m.content:m.content.map(p=>p.kind==='text'?{type:'text',text:p.text}:p.kind==='image'?{type:'image_url',image_url:{url:'data:'+p.mimeType+';base64,'+p.data}}:{type:'text',text:'Audio input is unsupported by this adapter.'})}));
+  const res=await fetchWithTimeout(checked.normalized+'/chat/completions',{method:'POST',headers:{...buildAuthHeaders(params.provider,params.apiKey),'Content-Type':'application/json'},body:JSON.stringify({model:params.modelId,messages,temperature:0.2})},params.timeoutMs??60000);
+  const latencyMs=Date.now()-started;
+  if(!res.ok){const body=await res.text().catch(()=>'');return {ok:false,text:null,inputTokens:0,outputTokens:0,cachedTokens:0,usageSource:'locally-estimated',latencyMs,statusCode:res.status,rateLimited:res.status===429,error:'Provider returned HTTP '+res.status+': '+body.slice(0,300)};}
+  const d=await res.json() as {choices?:Array<{message?:{content?:string|Array<{text?:string}>}}> ;usage?:{prompt_tokens?:number;completion_tokens?:number;prompt_tokens_details?:{cached_tokens?:number}}};
+  const raw=d.choices?.[0]?.message?.content??'';const text=typeof raw==='string'?raw:raw.map(p=>p.text??'').join('');
+  const u=d.usage;const reported=typeof u?.prompt_tokens==='number'||typeof u?.completion_tokens==='number';
+  return {ok:true,text,inputTokens:reported?(u?.prompt_tokens??0):estimateInput(),outputTokens:reported?(u?.completion_tokens??0):estimateTokens(text),cachedTokens:u?.prompt_tokens_details?.cached_tokens??0,usageSource:reported?'provider-reported':'locally-estimated',latencyMs,statusCode:res.status,rateLimited:false,error:null};
  }catch(err){return {ok:false,text:null,inputTokens:0,outputTokens:0,cachedTokens:0,usageSource:'locally-estimated',latencyMs:Date.now()-started,statusCode:null,rateLimited:false,error:err instanceof Error?err.message:'Provider request failed.'};}
 }
