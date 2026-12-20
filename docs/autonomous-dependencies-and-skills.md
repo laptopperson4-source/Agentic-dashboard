@@ -38,4 +38,4 @@ A skill is third-party code and may contain malicious instructions or scripts. A
 - Skill repositories are currently imported from public GitHub repositories.
 - Supported dependency managers are npm, pnpm, yarn, bun, uv/pip, Cargo and Go modules.
 - System-level tools and platform packages are not automatically installed. Agentic can detect missing tools and report the required installation steps.
-- Package dependencies declared only inside an individual skill are not automatically installed into a separate isolated environment yet; agents can inspect those manifests and request project dependency installation where appropriate.
+- Skill-local package.json, requirements.txt and pyproject.toml manifests can be installed separately through the skill dependency tool. Python skill dependencies use a skill-local .venv; Node dependencies are installed inside the skill directory.
