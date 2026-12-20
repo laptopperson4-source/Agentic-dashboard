@@ -1,0 +1,6 @@
+{
+  "name": "Agentic Systems",
+  "description": "Local control dashboard for Agentic Systems by NexaPulse — an autonomous multi-agent software development and execution platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,1494 @@
+import 'dotenv/config';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import express, { type Request, type Response, type NextFunction } from 'express';
+import { z } from 'zod';
+import {
+  ALL_AGENT_LOG_KINDS,
+  ALL_AGENT_ROLES,
+  ALL_AGENT_STATUSES,
+  ALL_CAPABILITIES,
+  PROVIDER_CATALOG,
+  type AgentInstance,
+  type AgentLogKind,
+  type AgentRole,
+  type AgentStatus,
+  type ModelCapability,
+  type ModelRecord,
+  type ObjectiveRecord,
+  type PricingVersion,
+  type ProviderCredential,
+  type ProviderKind,
+  type TaskRecord,
+  type TaskStatus,
+} from './src/shared/types.ts';
+import {
+  calculateUsageCost,
+  filterAgentLogs,
+  maskApiKey,
+  validateProviderBaseUrl,
+} from './src/shared/logic.ts';
+import { store } from './server/store.ts';
+import { deleteSecret, getSecret, setSecret } from './server/vault.ts';
+import { runObjectiveDecompositionCall, verifyAndDiscoverProvider } from './server/providers.ts';
+
+const providerKindSchema = z.enum([
+  'openai-compatible',
+  'google-gemini',
+  'groq',
+  'openrouter',
+  'nvidia-nim',
+  'cloudflare-ai',
+  'custom',
+]);
+
+const capabilitySchema = z.enum(ALL_CAPABILITIES.map((c) => c.id) as [ModelCapability, ...ModelCapability[]]);
+const roleSchema = z.enum(ALL_AGENT_ROLES.map((r) => r.id) as [AgentRole, ...AgentRole[]]);
+const agentStatusSchema = z.enum(ALL_AGENT_STATUSES.map((s) => s.id) as [AgentStatus, ...AgentStatus[]]);
+const agentLogKindSchema = z.enum(ALL_AGENT_LOG_KINDS.map((k) => k.id) as [AgentLogKind, ...AgentLogKind[]]);
+const taskStatusSchema = z.enum(['queued', 'in-progress', 'blocked', 'completed', 'failed']);
+
+const createCredentialSchema = z.object({
+  provider: providerKindSchema,
+  name: z.string().trim().min(1, 'Credential name is required.').max(100),
+  apiKey: z.string().trim().min(1, 'API key is required.').max(512),
+  baseUrl: z.string().trim().max(512).optional().default(''),
+  priority: z.number().int().min(1).max(1000).optional().default(10),
+  enabled: z.boolean().optional().default(true),
+  verifyNow: z.boolean().optional().default(true),
+});
+
+const updateCredentialSchema = z.object({
+  name: z.string().trim().min(1).max(100).optional(),
+  enabled: z.boolean().optional(),
+  priority: z.number().int().min(1).max(1000).optional(),
+  baseUrl: z.string().trim().max(512).optional(),
+  apiKey: z.string().trim().min(1).max(512).optional(),
+});
+
+const createModelSchema = z.object({
+  modelId: z.string().trim().min(1, 'Model ID is required.').max(200),
+  displayName: z.string().trim().min(1).max(200).optional(),
+  provider: providerKindSchema,
+  credentialId: z.string().trim().min(1, 'Select a credential.'),
+  capabilities: z.array(capabilitySchema).optional().default([]),
+  contextWindow: z.number().int().positive().max(100_000_000).nullable().optional().default(null),
+  preferredRoles: z.array(roleSchema).optional().default([]),
+  priority: z.number().int().min(1).max(1000).optional().default(10),
+  fallbackModelId: z.string().trim().nullable().optional().default(null),
+  enabled: z.boolean().optional().default(true),
+});
+
+const updateModelSchema = z.object({
+  displayName: z.string().trim().min(1).max(200).optional(),
+  enabled: z.boolean().optional(),
+  capabilities: z.array(capabilitySchema).optional(),
+  preferredRoles: z.array(roleSchema).optional(),
+  priority: z.number().int().min(1).max(1000).optional(),
+  fallbackModelId: z.string().trim().nullable().optional(),
+  contextWindow: z.number().int().positive().max(100_000_000).nullable().optional(),
+});
+
+const createAgentSchema = z.object({
+  name: z.string().trim().min(1, 'Agent name is required.').max(80),
+  role: roleSchema,
+  assignedModelId: z.string().trim().nullable().optional().default(null),
+  status: agentStatusSchema.optional().default('idle'),
+  initialAction: z.string().trim().max(200).optional().default('Awaiting objective assignment'),
+});
+
+const updateAgentSchema = z.object({
+  name: z.string().trim().min(1).max(80).optional(),
+  role: roleSchema.optional(),
+  assignedModelId: z.string().trim().nullable().optional(),
+  status: agentStatusSchema.optional(),
+  paused: z.boolean().optional(),
+  lastAction: z.string().trim().max(240).optional(),
+});
+
+const createAgentLogSchema = z.object({
+  kind: agentLogKindSchema,
+  summary: z.string().trim().min(1, 'Log summary is required.').max(240),
+  content: z.string().max(20_000).nullable().optional().default(null),
+  taskId: z.string().trim().nullable().optional().default(null),
+  metadata: z
+    .record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()]))
+    .nullable()
+    .optional()
+    .default(null),
+});
+
+const createTaskSchema = z.object({
+  title: z.string().trim().min(1, 'Task title is required.').max(160),
+  description: z.string().trim().max(2000).optional().default(''),
+  objectiveId: z.string().trim().nullable().optional().default(null),
+  assignedAgentId: z.string().trim().nullable().optional().default(null),
+  dependsOnTaskIds: z.array(z.string().trim()).optional().default([]),
+  requiredRole: roleSchema.nullable().optional().default(null),
+  status: taskStatusSchema.optional().default('queued'),
+});
+
+const updateTaskSchema = z.object({
+  title: z.string().trim().min(1).max(160).optional(),
+  description: z.string().trim().max(2000).optional(),
+  status: taskStatusSchema.optional(),
+  assignedAgentId: z.string().trim().nullable().optional(),
+  dependsOnTaskIds: z.array(z.string().trim()).optional(),
+  requiredRole: roleSchema.nullable().optional(),
+  lastError: z.string().trim().max(500).nullable().optional(),
+});
+
+const createObjectiveSchema = z.object({
+  title: z.string().trim().min(1, 'Objective title is required.').max(180),
+  description: z.string().trim().max(3000).optional().default(''),
+  decomposeWithModelId: z.string().trim().nullable().optional().default(null),
+  manualTasks: z
+    .array(
+      z.object({
+        title: z.string().trim().min(1).max(160),
+        description: z.string().trim().max(1000).optional().default(''),
+        requiredRole: roleSchema.nullable().optional().default(null),
+      }),
+    )
+    .optional()
+    .default([]),
+});
+
+const upsertPricingSchema = z.object({
+  provider: providerKindSchema,
+  modelId: z.string().trim().min(1, 'Model ID is required.').max(200),
+  inputPerMillionUsd: z.number().min(0).max(100_000),
+  outputPerMillionUsd: z.number().min(0).max(100_000),
+  cachedInputPerMillionUsd: z.number().min(0).max(100_000).nullable().optional().default(null),
+  sourceNote: z.string().trim().min(1, 'Source note is required.').max(240),
+});
+
+const runtimeSettingsSchema = z.object({
+  maxConcurrentAgents: z.number().int().min(1).max(256),
+  maxInstancesPerModel: z.number().int().min(1).max(128),
+  autoSpawn: z.boolean(),
+  autoRoleSwitch: z.boolean(),
+  persistentRecovery: z.boolean(),
+  idleRetirement: z.boolean(),
+  idleTimeoutMinutes: z.number().int().min(1).max(1440).optional().default(15),
+  requestTimeoutSeconds: z.number().int().min(5).max(600).optional().default(60),
+  retryMaxAttempts: z.number().int().min(0).max(10).optional().default(3),
+});
+
+const appSettingsPatchSchema = z.object({
+  workspaceName: z.string().trim().min(1).max(100).optional(),
+  projectRootPath: z.string().trim().min(1).max(500).optional(),
+  defaultLocalPort: z.number().int().min(1024).max(65535).optional(),
+  runtime: runtimeSettingsSchema.partial().optional(),
+  spendingLimits: z
+    .object({
+      dailyUsd: z.number().min(0).max(1_000_000).nullable().optional(),
+      monthlyUsd: z.number().min(0).max(10_000_000).nullable().optional(),
+      dailyTokens: z.number().int().min(0).max(100_000_000_000).nullable().optional(),
+      alertThresholdPercent: z.number().int().min(1).max(100).optional(),
+    })
+    .optional(),
+  security: z
+    .object({
+      bindLocalhostOnly: z.boolean().optional(),
+      requireConfirmOnDelete: z.boolean().optional(),
+      allowCustomLoopbackEndpoints: z.boolean().optional(),
+    })
+    .optional(),
+  projectPermissions: z
+    .object({
+      allowFileReads: z.boolean().optional(),
+      allowFileWrites: z.boolean().optional(),
+      allowCommandExecution: z.boolean().optional(),
+      allowDependencyInstall: z.boolean().optional(),
+      allowGitOperations: z.boolean().optional(),
+    })
+    .optional(),
+  startup: z
+    .object({
+      startWithWindows: z.boolean().optional(),
+      autoOpenBrowser: z.boolean().optional(),
+      resumeTasksOnLaunch: z.boolean().optional(),
+    })
+    .optional(),
+  logging: z
+    .object({
+      level: z.enum(['error', 'warn', 'info', 'debug']).optional(),
+      retainDays: z.number().int().min(1).max(365).optional(),
+      includeProviderMetadata: z.boolean().optional(),
+    })
+    .optional(),
+  dashboard: z
+    .object({
+      compactDensity: z.boolean().optional(),
+      relativeTimestamps: z.boolean().optional(),
+      pauseLiveStreamWhenHidden: z.boolean().optional(),
+    })
+    .optional(),
+  updates: z
+    .object({
+      channel: z.enum(['stable', 'beta']).optional(),
+      autoCheck: z.boolean().optional(),
+    })
+    .optional(),
+});
+
+function resolveProviderBaseUrl(provider: ProviderKind, provided: string): string {
+  if (provided.trim()) return provided.trim();
+  const meta = PROVIDER_CATALOG.find((p) => p.kind === provider);
+  return meta?.defaultBaseUrl ?? '';
+}
+
+function getParamId(req: Request): string {
+  const raw = req.params.id;
+  return Array.isArray(raw) ? raw[0] : raw;
+}
+
+function mergeDiscoveredModels(
+  credential: ProviderCredential,
+  discovered: Awaited<ReturnType<typeof verifyAndDiscoverProvider>>['models'],
+): number {
+  const state = store.getState();
+  const now = new Date().toISOString();
+  let added = 0;
+
+  for (const item of discovered) {
+    const existing = state.models.find(
+      (m) => m.credentialId === credential.id && m.modelId === item.modelId,
+    );
+    if (existing) {
+      existing.available = true;
+      existing.displayName = item.displayName || existing.displayName;
+      if (item.contextWindow !== null) existing.contextWindow = item.contextWindow;
+      if (existing.capabilitiesSource !== 'user-configured' && item.capabilities.length > 0) {
+        existing.capabilities = item.capabilities;
+        existing.capabilitiesSource = item.capabilitiesSource;
+      }
+      existing.healthStatus = 'healthy';
+      existing.lastCheckedAt = now;
+      existing.lastError = null;
+      existing.updatedAt = now;
+    } else {
+      const record: ModelRecord = {
+        id: `mdl_${crypto.randomUUID().slice(0, 12)}`,
+        modelId: item.modelId,
+        displayName: item.displayName || item.modelId,
+        provider: credential.provider,
+        credentialId: credential.id,
+        enabled: true,
+        isCustom: false,
+        available: true,
+        capabilities: item.capabilities,
+        capabilitiesSource: item.capabilitiesSource,
+        contextWindow: item.contextWindow,
+        preferredRoles: [],
+        priority: 10,
+        fallbackModelId: null,
+        healthStatus: 'healthy',
+        lastCheckedAt: now,
+        lastError: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      state.models.push(record);
+      added += 1;
+    }
+  }
+  return added;
+}
+
+function parseDecomposedTasks(text: string): Array<{
+  title: string;
+  description: string;
+  requiredRole: AgentRole | null;
+  dependsOnIndexes: number[];
+}> {
+  const trimmed = text.trim();
+  const fenceMatch = /```(?:json)?\s*([\s\S]*?)```/.exec(trimmed);
+  const candidate = fenceMatch ? fenceMatch[1].trim() : trimmed;
+  const parsed = JSON.parse(candidate) as unknown;
+  if (!Array.isArray(parsed)) return [];
+  const validRoles = new Set<string>(ALL_AGENT_ROLES.map((r) => r.id));
+  return parsed
+    .filter((row): row is Record<string, unknown> => Boolean(row && typeof row === 'object'))
+    .map((row) => ({
+      title: typeof row.title === 'string' ? row.title.trim().slice(0, 160) : '',
+      description: typeof row.description === 'string' ? row.description.trim().slice(0, 1500) : '',
+      requiredRole:
+        typeof row.requiredRole === 'string' && validRoles.has(row.requiredRole)
+          ? (row.requiredRole as AgentRole)
+          : null,
+      dependsOnIndexes: Array.isArray(row.dependsOnIndexes)
+        ? row.dependsOnIndexes.filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0)
+        : [],
+    }))
+    .filter((row) => row.title.length > 0)
+    .slice(0, 8);
+}
+
+async function startServer(): Promise<void> {
+  const app = express();
+  app.disable('x-powered-by');
+  app.use(express.json({ limit: '1mb' }));
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, serverTime: new Date().toISOString() });
+  });
+
+  app.get('/api/state', (_req, res) => {
+    res.json(store.getSnapshot());
+  });
+
+  app.get('/api/events', (_req, res) => {
+    store.attachSseClient(res);
+  });
+
+  // Onboarding
+  app.post('/api/onboarding/complete', (req, res) => {
+    const parsed = runtimeSettingsSchema.safeParse(req.body?.runtime);
+    const state = store.getState();
+    if (parsed.success) {
+      state.settings.runtime = {
+        ...state.settings.runtime,
+        ...parsed.data,
+      };
+    }
+    state.onboardingCompleted = true;
+    state.onboardingCompletedAt = new Date().toISOString();
+    store.recordActivity({
+      type: 'onboarding.completed',
+      summary: 'Completed initial Agentic Systems setup',
+      detail: `Runtime configured for up to ${state.settings.runtime.maxConcurrentAgents} concurrent agents and ${state.settings.runtime.maxInstancesPerModel} instances per model.`,
+    });
+    store.commit();
+    res.json(store.getSnapshot());
+  });
+
+  app.post('/api/onboarding/reset', (_req, res) => {
+    const state = store.getState();
+    state.onboardingCompleted = false;
+    store.recordActivity({
+      type: 'config.updated',
+      summary: 'Re-opened setup wizard from Settings',
+    });
+    store.commit();
+    res.json(store.getSnapshot());
+  });
+
+  // Credentials
+  app.post('/api/credentials', async (req, res) => {
+    const parsed = createCredentialSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid credential payload.' });
+      return;
+    }
+    const { provider, name, apiKey, priority, enabled, verifyNow } = parsed.data;
+    const state = store.getState();
+    const rawBaseUrl = resolveProviderBaseUrl(provider, parsed.data.baseUrl);
+    const checkedUrl = validateProviderBaseUrl(rawBaseUrl, {
+      allowLoopback: state.settings.security.allowCustomLoopbackEndpoints,
+    });
+    if (!checkedUrl.valid) {
+      res.status(400).json({ error: checkedUrl.error });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const id = `cred_${crypto.randomUUID().slice(0, 12)}`;
+    setSecret(id, apiKey);
+
+    const credential: ProviderCredential = {
+      id,
+      provider,
+      name,
+      maskedKey: maskApiKey(apiKey),
+      baseUrl: checkedUrl.normalized,
+      enabled,
+      priority,
+      status: enabled ? 'unverified' : 'disabled',
+      lastVerifiedAt: null,
+      lastSuccessAt: null,
+      lastError: null,
+      rateLimitHits: 0,
+      failedRequests: 0,
+      requestCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    state.credentials.push(credential);
+    store.recordActivity({
+      type: 'credential.created',
+      summary: `Added credential "${name}"`,
+      detail: `Provider: ${provider} · Key masked as ${credential.maskedKey}`,
+      provider,
+      credentialId: id,
+    });
+
+    let verification: { ok: boolean; error: string | null; modelsAdded: number; latencyMs: number } | null = null;
+    if (verifyNow && enabled) {
+      const result = await verifyAndDiscoverProvider({
+        provider,
+        apiKey,
+        baseUrl: checkedUrl.normalized,
+        allowLoopback: state.settings.security.allowCustomLoopbackEndpoints,
+      });
+      credential.lastVerifiedAt = new Date().toISOString();
+      credential.requestCount += 1;
+      let modelsAdded = 0;
+      if (result.ok) {
+        credential.status = 'connected';
+        credential.lastSuccessAt = credential.lastVerifiedAt;
+        credential.lastError = null;
+        modelsAdded = mergeDiscoveredModels(credential, result.models);
+        store.recordActivity({
+          type: 'credential.verified',
+          summary: `Verified "${name}" (${result.latencyMs}ms)`,
+          detail: `${result.models.length} models returned · ${modelsAdded} new added.`,
+          provider,
+          credentialId: id,
+        });
+      } else {
+        credential.status = result.rateLimited ? 'rate-limited' : 'error';
+        credential.lastError = result.error;
+        if (result.rateLimited) credential.rateLimitHits += 1;
+        else credential.failedRequests += 1;
+        store.recordActivity({
+          type: result.rateLimited ? 'provider.rate-limit' : 'provider.error',
+          severity: result.rateLimited ? 'warning' : 'error',
+          summary: `Verification failed for "${name}"`,
+          detail: result.error,
+          provider,
+          credentialId: id,
+        });
+      }
+      verification = { ok: result.ok, error: result.error, modelsAdded, latencyMs: result.latencyMs };
+    }
+
+    store.commit();
+    res.status(201).json({ credential, verification, snapshot: store.getSnapshot() });
+  });
+
+  app.patch('/api/credentials/:id', (req, res) => {
+    const parsed = updateCredentialSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid update payload.' });
+      return;
+    }
+    const state = store.getState();
+    const credential = state.credentials.find((c) => c.id === getParamId(req));
+    if (!credential) {
+      res.status(404).json({ error: 'Credential not found.' });
+      return;
+    }
+
+    if (parsed.data.baseUrl !== undefined) {
+      const checked = validateProviderBaseUrl(parsed.data.baseUrl, {
+        allowLoopback: state.settings.security.allowCustomLoopbackEndpoints,
+      });
+      if (!checked.valid) {
+        res.status(400).json({ error: checked.error });
+        return;
+      }
+      credential.baseUrl = checked.normalized;
+    }
+    if (parsed.data.name !== undefined) credential.name = parsed.data.name;
+    if (parsed.data.priority !== undefined) credential.priority = parsed.data.priority;
+    if (parsed.data.enabled !== undefined) {
+      credential.enabled = parsed.data.enabled;
+      if (!parsed.data.enabled) credential.status = 'disabled';
+      else if (credential.status === 'disabled') credential.status = credential.lastSuccessAt ? 'connected' : 'unverified';
+    }
+    if (parsed.data.apiKey !== undefined) {
+      setSecret(credential.id, parsed.data.apiKey);
+      credential.maskedKey = maskApiKey(parsed.data.apiKey);
+      credential.status = 'unverified';
+      credential.lastError = null;
+    }
+    credential.updatedAt = new Date().toISOString();
+
+    store.recordActivity({
+      type: 'credential.updated',
+      summary: `Updated credential "${credential.name}"`,
+      provider: credential.provider,
+      credentialId: credential.id,
+    });
+    store.commit();
+    res.json({ credential, snapshot: store.getSnapshot() });
+  });
+
+  app.post('/api/credentials/:id/verify', async (req, res) => {
+    const state = store.getState();
+    const credential = state.credentials.find((c) => c.id === getParamId(req));
+    if (!credential) {
+      res.status(404).json({ error: 'Credential not found.' });
+      return;
+    }
+    const apiKey = getSecret(credential.id);
+    if (!apiKey) {
+      credential.status = 'error';
+      credential.lastError = 'Stored secret could not be retrieved from the local vault.';
+      credential.updatedAt = new Date().toISOString();
+      store.recordActivity({
+        type: 'provider.error',
+        severity: 'error',
+        summary: `Vault read failed for "${credential.name}"`,
+        detail: credential.lastError,
+        provider: credential.provider,
+        credentialId: credential.id,
+      });
+      store.commit();
+      res.status(500).json({ error: credential.lastError });
+      return;
+    }
+
+    const result = await verifyAndDiscoverProvider({
+      provider: credential.provider,
+      apiKey,
+      baseUrl: credential.baseUrl,
+      allowLoopback: state.settings.security.allowCustomLoopbackEndpoints,
+    });
+    const now = new Date().toISOString();
+    credential.lastVerifiedAt = now;
+    credential.updatedAt = now;
+    credential.requestCount += 1;
+
+    let modelsAdded = 0;
+    if (result.ok) {
+      credential.status = credential.enabled ? 'connected' : 'disabled';
+      credential.lastSuccessAt = now;
+      credential.lastError = null;
+      modelsAdded = mergeDiscoveredModels(credential, result.models);
+      store.recordActivity({
+        type: 'credential.verified',
+        summary: `Verified "${credential.name}" (${result.latencyMs}ms)`,
+        detail: `${result.models.length} models returned · ${modelsAdded} new added.`,
+        provider: credential.provider,
+        credentialId: credential.id,
+      });
+    } else {
+      credential.status = result.rateLimited ? 'rate-limited' : 'error';
+      credential.lastError = result.error;
+      if (result.rateLimited) credential.rateLimitHits += 1;
+      else credential.failedRequests += 1;
+      store.recordActivity({
+        type: result.rateLimited ? 'provider.rate-limit' : 'provider.error',
+        severity: result.rateLimited ? 'warning' : 'error',
+        summary: `Verification failed for "${credential.name}"`,
+        detail: result.error,
+        provider: credential.provider,
+        credentialId: credential.id,
+      });
+    }
+    store.commit();
+    res.json({
+      ok: result.ok,
+      error: result.error,
+      latencyMs: result.latencyMs,
+      modelsReturned: result.models.length,
+      modelsAdded,
+      snapshot: store.getSnapshot(),
+    });
+  });
+
+  app.delete('/api/credentials/:id', (req, res) => {
+    const state = store.getState();
+    const id = getParamId(req);
+    const idx = state.credentials.findIndex((c) => c.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Credential not found.' });
+      return;
+    }
+    const [removed] = state.credentials.splice(idx, 1);
+    deleteSecret(id);
+    // Detach associated models from deleted credential (keep usage history intact for accounting)
+    state.models = state.models.filter((m) => m.credentialId !== id);
+    for (const agent of state.agents) {
+      if (agent.assignedCredentialId === id) {
+        agent.assignedCredentialId = null;
+        agent.assignedModelId = null;
+        agent.updatedAt = new Date().toISOString();
+      }
+    }
+    store.recordActivity({
+      type: 'credential.deleted',
+      summary: `Deleted credential "${removed.name}"`,
+      detail: 'Secret removed from local vault.',
+      provider: removed.provider,
+      credentialId: removed.id,
+    });
+    store.commit();
+    res.json({ snapshot: store.getSnapshot() });
+  });
+
+  // Models
+  app.post('/api/models', (req, res) => {
+    const parsed = createModelSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid model payload.' });
+      return;
+    }
+    const state = store.getState();
+    const cred = state.credentials.find((c) => c.id === parsed.data.credentialId);
+    if (!cred) {
+      res.status(400).json({ error: 'Selected credential does not exist.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const record: ModelRecord = {
+      id: `mdl_${crypto.randomUUID().slice(0, 12)}`,
+      modelId: parsed.data.modelId,
+      displayName: parsed.data.displayName || parsed.data.modelId,
+      provider: parsed.data.provider,
+      credentialId: parsed.data.credentialId,
+      enabled: parsed.data.enabled,
+      isCustom: true,
+      available: cred.status === 'connected',
+      capabilities: parsed.data.capabilities,
+      capabilitiesSource: parsed.data.capabilities.length > 0 ? 'user-configured' : 'unknown',
+      contextWindow: parsed.data.contextWindow,
+      preferredRoles: parsed.data.preferredRoles,
+      priority: parsed.data.priority,
+      fallbackModelId: parsed.data.fallbackModelId,
+      healthStatus: 'unknown',
+      lastCheckedAt: null,
+      lastError: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    state.models.push(record);
+    store.recordActivity({
+      type: 'model.updated',
+      summary: `Added custom model "${record.displayName}"`,
+      provider: record.provider,
+      modelId: record.modelId,
+      credentialId: record.credentialId,
+    });
+    store.commit();
+    res.status(201).json({ model: record, snapshot: store.getSnapshot() });
+  });
+
+  app.patch('/api/models/:id', (req, res) => {
+    const parsed = updateModelSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid model update.' });
+      return;
+    }
+    const state = store.getState();
+    const model = state.models.find((m) => m.id === getParamId(req));
+    if (!model) {
+      res.status(404).json({ error: 'Model not found.' });
+      return;
+    }
+    if (parsed.data.displayName !== undefined) model.displayName = parsed.data.displayName;
+    if (parsed.data.enabled !== undefined) model.enabled = parsed.data.enabled;
+    if (parsed.data.preferredRoles !== undefined) model.preferredRoles = parsed.data.preferredRoles;
+    if (parsed.data.priority !== undefined) model.priority = parsed.data.priority;
+    if (parsed.data.fallbackModelId !== undefined) model.fallbackModelId = parsed.data.fallbackModelId;
+    if (parsed.data.contextWindow !== undefined) model.contextWindow = parsed.data.contextWindow;
+    if (parsed.data.capabilities !== undefined) {
+      model.capabilities = parsed.data.capabilities;
+      model.capabilitiesSource = parsed.data.capabilities.length > 0 ? 'user-configured' : 'unknown';
+    }
+    model.updatedAt = new Date().toISOString();
+    store.recordActivity({
+      type: 'model.updated',
+      summary: `Updated model "${model.displayName}"`,
+      provider: model.provider,
+      modelId: model.modelId,
+      credentialId: model.credentialId,
+    });
+    store.commit();
+    res.json({ model, snapshot: store.getSnapshot() });
+  });
+
+  app.delete('/api/models/:id', (req, res) => {
+    const state = store.getState();
+    const id = getParamId(req);
+    const idx = state.models.findIndex((m) => m.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Model not found.' });
+      return;
+    }
+    const [removed] = state.models.splice(idx, 1);
+    for (const agent of state.agents) {
+      if (agent.assignedModelId === id) {
+        agent.assignedModelId = null;
+        agent.assignedCredentialId = null;
+      }
+    }
+    store.recordActivity({
+      type: 'model.updated',
+      summary: `Removed model "${removed.displayName}"`,
+      provider: removed.provider,
+      modelId: removed.modelId,
+    });
+    store.commit();
+    res.json({ snapshot: store.getSnapshot() });
+  });
+
+  // Agents / Workforce
+  app.post('/api/agents', (req, res) => {
+    const parsed = createAgentSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid agent payload.' });
+      return;
+    }
+    const state = store.getState();
+    const liveCount = state.agents.filter((a) => a.status !== 'offline' && a.status !== 'retiring').length;
+    if (liveCount >= state.settings.runtime.maxConcurrentAgents) {
+      res.status(409).json({
+        error: `Concurrent agent limit reached (${state.settings.runtime.maxConcurrentAgents}). Raise the limit in Settings or retire an agent.`,
+      });
+      return;
+    }
+    let model: ModelRecord | undefined;
+    if (parsed.data.assignedModelId) {
+      model = state.models.find((m) => m.id === parsed.data.assignedModelId);
+      if (!model) {
+        res.status(400).json({ error: 'Assigned model does not exist.' });
+        return;
+      }
+      const perModelCount = state.agents.filter(
+        (a) => a.assignedModelId === model!.id && a.status !== 'offline' && a.status !== 'retiring',
+      ).length;
+      if (perModelCount >= state.settings.runtime.maxInstancesPerModel) {
+        res.status(409).json({
+          error: `Per-model instance limit reached for ${model.displayName} (${state.settings.runtime.maxInstancesPerModel}).`,
+        });
+        return;
+      }
+    }
+    const now = new Date().toISOString();
+    const agent: AgentInstance = {
+      id: `agt_${crypto.randomUUID().slice(0, 8)}`,
+      name: parsed.data.name,
+      role: parsed.data.role,
+      assignedModelId: model?.id ?? null,
+      assignedCredentialId: model?.credentialId ?? null,
+      currentTaskId: null,
+      status: parsed.data.status,
+      paused: false,
+      contextNamespace: `ctx_${crypto.randomUUID().slice(0, 10)}`,
+      inputTokens: 0,
+      outputTokens: 0,
+      cachedTokens: 0,
+      startedAt: now,
+      executionDurationMs: 0,
+      lastActivityAt: now,
+      lastAction: parsed.data.initialAction,
+      taskHistory: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    state.agents.push(agent);
+    store.recordActivity({
+      type: 'agent.created',
+      summary: `Spawned agent "${agent.name}" (${agent.role})`,
+      detail: model ? `Assigned model ${model.displayName} · Context ${agent.contextNamespace}` : `No model assigned · Context ${agent.contextNamespace}`,
+      agentId: agent.id,
+      provider: model?.provider ?? null,
+      modelId: model?.modelId ?? null,
+      credentialId: model?.credentialId ?? null,
+    });
+    store.recordAgentLog({
+      agentId: agent.id,
+      kind: 'system',
+      summary: `Spawned as ${agent.role} (${agent.status})`,
+      content: parsed.data.initialAction,
+      metadata: model ? { model: model.modelId, provider: model.provider } : null,
+    });
+    store.commit();
+    res.status(201).json({ agent, snapshot: store.getSnapshot() });
+  });
+
+  app.patch('/api/agents/:id', (req, res) => {
+    const parsed = updateAgentSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid agent update.' });
+      return;
+    }
+    const state = store.getState();
+    const agent = state.agents.find((a) => a.id === getParamId(req));
+    if (!agent) {
+      res.status(404).json({ error: 'Agent not found.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    if (parsed.data.name !== undefined) agent.name = parsed.data.name;
+    if (parsed.data.role !== undefined) agent.role = parsed.data.role;
+    if (parsed.data.assignedModelId !== undefined) {
+      if (parsed.data.assignedModelId === null) {
+        agent.assignedModelId = null;
+        agent.assignedCredentialId = null;
+      } else {
+        const model = state.models.find((m) => m.id === parsed.data.assignedModelId);
+        if (!model) {
+          res.status(400).json({ error: 'Assigned model does not exist.' });
+          return;
+        }
+        agent.assignedModelId = model.id;
+        agent.assignedCredentialId = model.credentialId;
+        store.recordActivity({
+          type: 'model.assigned',
+          summary: `Assigned ${model.displayName} to "${agent.name}"`,
+          agentId: agent.id,
+          provider: model.provider,
+          modelId: model.modelId,
+          credentialId: model.credentialId,
+        });
+      }
+    }
+    if (parsed.data.paused !== undefined) agent.paused = parsed.data.paused;
+    if (parsed.data.status !== undefined) {
+      agent.status = parsed.data.status;
+      if (parsed.data.status === 'retiring' || parsed.data.status === 'offline') {
+        agent.executionDurationMs = Math.max(0, Date.now() - new Date(agent.startedAt).getTime());
+      }
+    }
+    if (parsed.data.lastAction !== undefined) agent.lastAction = parsed.data.lastAction;
+    agent.lastActivityAt = now;
+    agent.updatedAt = now;
+
+    store.recordActivity({
+      type: parsed.data.status === 'retiring' || parsed.data.status === 'offline' ? 'agent.retired' : 'agent.updated',
+      summary:
+        parsed.data.status === 'retiring' || parsed.data.status === 'offline'
+          ? `Retired agent "${agent.name}"`
+          : `Updated agent "${agent.name}"`,
+      detail: `Role: ${agent.role} · Status: ${agent.status}${agent.paused ? ' (paused)' : ''}`,
+      agentId: agent.id,
+    });
+    const updateNotes: string[] = [];
+    if (parsed.data.role !== undefined) updateNotes.push(`role=${parsed.data.role}`);
+    if (parsed.data.status !== undefined) updateNotes.push(`status=${parsed.data.status}`);
+    if (parsed.data.paused !== undefined) updateNotes.push(parsed.data.paused ? 'paused' : 'resumed');
+    if (parsed.data.assignedModelId !== undefined) {
+      updateNotes.push(parsed.data.assignedModelId ? `model=${parsed.data.assignedModelId}` : 'model=unassigned');
+    }
+    if (parsed.data.lastAction !== undefined) {
+      store.recordAgentLog({
+        agentId: agent.id,
+        taskId: agent.currentTaskId,
+        kind: 'action',
+        summary: parsed.data.lastAction,
+        content: updateNotes.length > 0 ? updateNotes.join(', ') : null,
+      });
+    } else if (updateNotes.length > 0) {
+      store.recordAgentLog({
+        agentId: agent.id,
+        taskId: agent.currentTaskId,
+        kind: 'system',
+        summary: `Agent updated: ${updateNotes.join(', ')}`,
+      });
+    }
+    store.commit();
+    res.json({ agent, snapshot: store.getSnapshot() });
+  });
+
+  app.delete('/api/agents/:id', (req, res) => {
+    const state = store.getState();
+    const id = getParamId(req);
+    const idx = state.agents.findIndex((a) => a.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Agent not found.' });
+      return;
+    }
+    const [removed] = state.agents.splice(idx, 1);
+    for (const task of state.tasks) {
+      if (task.assignedAgentId === id) {
+        task.assignedAgentId = null;
+      }
+    }
+    store.recordActivity({
+      type: 'agent.retired',
+      summary: `Removed agent "${removed.name}"`,
+      agentId: removed.id,
+    });
+    store.recordAgentLog({
+      agentId: removed.id,
+      kind: 'system',
+      summary: `Agent "${removed.name}" removed from workforce`,
+    });
+    store.commit();
+    res.json({ snapshot: store.getSnapshot() });
+  });
+
+  // Agent Logs (timestamped record of everything each agent did and said)
+  app.get('/api/agents/:id/logs', (req, res) => {
+    const state = store.getState();
+    const id = getParamId(req);
+    const kindRaw = typeof req.query.kind === 'string' ? req.query.kind : '';
+    const validKind = ALL_AGENT_LOG_KINDS.some((k) => k.id === kindRaw)
+      ? (kindRaw as AgentLogKind)
+      : '';
+    const taskId = typeof req.query.taskId === 'string' && req.query.taskId.trim() ? req.query.taskId.trim() : undefined;
+    const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+    const order = req.query.order === 'asc' ? 'asc' : 'desc';
+    const limitNum = typeof req.query.limit === 'string' ? Number(req.query.limit) : undefined;
+    const logs = filterAgentLogs(state.agentLogs, {
+      agentId: id,
+      taskId,
+      kind: validKind,
+      search,
+      order,
+      limit: limitNum && Number.isFinite(limitNum) && limitNum > 0 ? Math.min(2000, Math.floor(limitNum)) : undefined,
+    });
+    res.json({ logs });
+  });
+
+  app.get('/api/agent-logs', (req, res) => {
+    const state = store.getState();
+    const agentId = typeof req.query.agentId === 'string' && req.query.agentId.trim() ? req.query.agentId.trim() : undefined;
+    const kindRaw = typeof req.query.kind === 'string' ? req.query.kind : '';
+    const validKind = ALL_AGENT_LOG_KINDS.some((k) => k.id === kindRaw)
+      ? (kindRaw as AgentLogKind)
+      : '';
+    const taskId = typeof req.query.taskId === 'string' && req.query.taskId.trim() ? req.query.taskId.trim() : undefined;
+    const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+    const order = req.query.order === 'asc' ? 'asc' : 'desc';
+    const limitNum = typeof req.query.limit === 'string' ? Number(req.query.limit) : undefined;
+    const logs = filterAgentLogs(state.agentLogs, {
+      agentId,
+      taskId,
+      kind: validKind,
+      search,
+      order,
+      limit: limitNum && Number.isFinite(limitNum) && limitNum > 0 ? Math.min(2000, Math.floor(limitNum)) : undefined,
+    });
+    res.json({ logs });
+  });
+
+  app.post('/api/agents/:id/logs', (req, res) => {
+    const parsed = createAgentLogSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid agent log entry.' });
+      return;
+    }
+    const state = store.getState();
+    const agent = state.agents.find((a) => a.id === getParamId(req));
+    if (!agent) {
+      res.status(404).json({ error: 'Agent not found.' });
+      return;
+    }
+    const entry = store.recordAgentLog({
+      agentId: agent.id,
+      taskId: parsed.data.taskId ?? agent.currentTaskId,
+      kind: parsed.data.kind,
+      summary: parsed.data.summary,
+      content: parsed.data.content,
+      metadata: parsed.data.metadata,
+    });
+    agent.lastActivityAt = entry.timestamp;
+    if (parsed.data.kind === 'action' || parsed.data.kind === 'message') {
+      agent.lastAction = parsed.data.summary;
+    }
+    agent.updatedAt = entry.timestamp;
+    store.recordActivity({
+      type: 'agent.logged',
+      severity: parsed.data.kind === 'error' ? 'error' : 'info',
+      summary: `${agent.name}: ${parsed.data.summary}`,
+      agentId: agent.id,
+      taskId: entry.taskId,
+    });
+    store.commit();
+    res.status(201).json({ entry, snapshot: store.getSnapshot() });
+  });
+
+  app.delete('/api/agents/:id/logs', (req, res) => {
+    const state = store.getState();
+    const id = getParamId(req);
+    state.agentLogs = state.agentLogs.filter((entry) => entry.agentId !== id);
+    store.commit();
+    res.json({ snapshot: store.getSnapshot() });
+  });
+
+  app.post('/api/agent-logs/clear', (_req, res) => {
+    const state = store.getState();
+    state.agentLogs = [];
+    store.commit();
+    res.json({ snapshot: store.getSnapshot() });
+  });
+
+  // Objectives & Tasks
+  app.post('/api/objectives', async (req, res) => {
+    const parsed = createObjectiveSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid objective payload.' });
+      return;
+    }
+    const state = store.getState();
+    const now = new Date().toISOString();
+    const objectiveId = `obj_${crypto.randomUUID().slice(0, 10)}`;
+
+    let decompositionMode: ObjectiveRecord['decompositionMode'] = 'manual';
+    let decomposedByModelId: string | null = null;
+    const createdTasks: TaskRecord[] = [];
+    let decompositionError: string | null = null;
+
+    if (parsed.data.decomposeWithModelId) {
+      const model = state.models.find((m) => m.id === parsed.data.decomposeWithModelId && m.enabled);
+      const cred = model ? state.credentials.find((c) => c.id === model.credentialId && c.enabled) : undefined;
+      const secret = cred ? getSecret(cred.id) : null;
+      if (!model || !cred || !secret) {
+        res.status(400).json({ error: 'Selected model or its stored credential is unavailable.' });
+        return;
+      }
+
+      const call = await runObjectiveDecompositionCall({
+        provider: cred.provider,
+        apiKey: secret,
+        baseUrl: cred.baseUrl,
+        modelId: model.modelId,
+        objectiveTitle: parsed.data.title,
+        objectiveDescription: parsed.data.description,
+        allowLoopback: state.settings.security.allowCustomLoopbackEndpoints,
+        timeoutMs: state.settings.runtime.requestTimeoutSeconds * 1000,
+      });
+
+      cred.requestCount += 1;
+      const { costUsd } = calculateUsageCost(
+        {
+          provider: cred.provider,
+          modelId: model.modelId,
+          inputTokens: call.inputTokens,
+          outputTokens: call.outputTokens,
+          cachedTokens: call.cachedTokens,
+        },
+        state.pricing,
+      );
+
+      if (call.ok && call.text) {
+        cred.lastSuccessAt = new Date().toISOString();
+        cred.status = 'connected';
+        cred.lastError = null;
+        store.recordUsage({
+          provider: cred.provider,
+          credentialId: cred.id,
+          modelId: model.modelId,
+          agentId: null,
+          taskId: null,
+          inputTokens: call.inputTokens,
+          outputTokens: call.outputTokens,
+          cachedTokens: call.cachedTokens,
+          totalTokens: call.inputTokens + call.outputTokens,
+          costUsd,
+          costSource: costUsd === null ? 'unpriced' : call.usageSource,
+          usageSource: call.usageSource,
+          latencyMs: call.latencyMs,
+          status: 'ok',
+          errorMessage: null,
+        });
+        try {
+          const items = parseDecomposedTasks(call.text);
+          if (items.length > 0) {
+            decompositionMode = 'provider-decomposed';
+            decomposedByModelId = model.id;
+            const ids = items.map(() => `tsk_${crypto.randomUUID().slice(0, 10)}`);
+            items.forEach((item, index) => {
+              createdTasks.push({
+                id: ids[index],
+                objectiveId,
+                title: item.title,
+                description: item.description,
+                status: 'queued',
+                assignedAgentId: null,
+                dependsOnTaskIds: item.dependsOnIndexes
+                  .filter((dep) => dep !== index && dep < index)
+                  .map((dep) => ids[dep]),
+                requiredRole: item.requiredRole,
+                inputTokens: 0,
+                outputTokens: 0,
+                lastError: null,
+                createdAt: now,
+                updatedAt: now,
+                completedAt: null,
+              });
+            });
+          } else {
+            decompositionError = 'Model response did not contain a valid JSON task array.';
+          }
+        } catch {
+          decompositionError = 'Could not parse JSON task list returned by model.';
+        }
+      } else {
+        if (call.rateLimited) {
+          cred.rateLimitHits += 1;
+          cred.status = 'rate-limited';
+        } else {
+          cred.failedRequests += 1;
+          cred.status = 'error';
+        }
+        cred.lastError = call.error;
+        decompositionError = call.error;
+        store.recordUsage({
+          provider: cred.provider,
+          credentialId: cred.id,
+          modelId: model.modelId,
+          agentId: null,
+          taskId: null,
+          inputTokens: 0,
+          outputTokens: 0,
+          cachedTokens: 0,
+          totalTokens: 0,
+          costUsd: null,
+          costSource: 'unpriced',
+          usageSource: 'locally-estimated',
+          latencyMs: call.latencyMs,
+          status: call.rateLimited ? 'rate-limited' : 'error',
+          errorMessage: call.error,
+        });
+        store.recordActivity({
+          type: call.rateLimited ? 'provider.rate-limit' : 'provider.error',
+          severity: call.rateLimited ? 'warning' : 'error',
+          summary: `Objective decomposition failed via ${model.displayName}`,
+          detail: call.error,
+          provider: cred.provider,
+          modelId: model.modelId,
+          credentialId: cred.id,
+        });
+      }
+    }
+
+    if (createdTasks.length === 0 && parsed.data.manualTasks.length > 0) {
+      for (const item of parsed.data.manualTasks) {
+        createdTasks.push({
+          id: `tsk_${crypto.randomUUID().slice(0, 10)}`,
+          objectiveId,
+          title: item.title,
+          description: item.description,
+          status: 'queued',
+          assignedAgentId: null,
+          dependsOnTaskIds: [],
+          requiredRole: item.requiredRole,
+          inputTokens: 0,
+          outputTokens: 0,
+          lastError: null,
+          createdAt: now,
+          updatedAt: now,
+          completedAt: null,
+        });
+      }
+    }
+
+    const objective: ObjectiveRecord = {
+      id: objectiveId,
+      title: parsed.data.title,
+      description: parsed.data.description,
+      decompositionMode,
+      decomposedByModelId,
+      status: 'active',
+      createdAt: now,
+      updatedAt: now,
+    };
+    state.objectives.unshift(objective);
+    state.tasks.unshift(...createdTasks);
+
+    store.recordActivity({
+      type: 'objective.created',
+      summary: `Created objective "${objective.title}"`,
+      detail: `${createdTasks.length} task(s) created (${decompositionMode}).`,
+    });
+    store.commit();
+    res.status(201).json({
+      objective,
+      tasks: createdTasks,
+      decompositionError,
+      snapshot: store.getSnapshot(),
+    });
+  });
+
+  app.post('/api/tasks', (req, res) => {
+    const parsed = createTaskSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid task payload.' });
+      return;
+    }
+    const state = store.getState();
+    const now = new Date().toISOString();
+    const task: TaskRecord = {
+      id: `tsk_${crypto.randomUUID().slice(0, 10)}`,
+      objectiveId: parsed.data.objectiveId,
+      title: parsed.data.title,
+      description: parsed.data.description,
+      status: parsed.data.status,
+      assignedAgentId: parsed.data.assignedAgentId,
+      dependsOnTaskIds: parsed.data.dependsOnTaskIds,
+      requiredRole: parsed.data.requiredRole,
+      inputTokens: 0,
+      outputTokens: 0,
+      lastError: null,
+      createdAt: now,
+      updatedAt: now,
+      completedAt: parsed.data.status === 'completed' ? now : null,
+    };
+    state.tasks.unshift(task);
+    if (task.assignedAgentId) {
+      const agent = state.agents.find((a) => a.id === task.assignedAgentId);
+      if (agent) {
+        agent.currentTaskId = task.id;
+        agent.lastAction = `Assigned task: ${task.title}`;
+        agent.lastActivityAt = now;
+        agent.taskHistory.unshift({
+          taskId: task.id,
+          title: task.title,
+          status: task.status,
+          startedAt: now,
+          endedAt: null,
+          tokensUsed: 0,
+        });
+        store.recordAgentLog({
+          agentId: agent.id,
+          taskId: task.id,
+          kind: 'system',
+          summary: `Assigned task: ${task.title}`,
+          content: task.description || null,
+        });
+      }
+    }
+    store.recordActivity({
+      type: 'task.created',
+      summary: `Queued task "${task.title}"`,
+      taskId: task.id,
+      agentId: task.assignedAgentId,
+    });
+    store.commit();
+    res.status(201).json({ task, snapshot: store.getSnapshot() });
+  });
+
+  app.patch('/api/tasks/:id', (req, res) => {
+    const parsed = updateTaskSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid task update.' });
+      return;
+    }
+    const state = store.getState();
+    const task = state.tasks.find((t) => t.id === getParamId(req));
+    if (!task) {
+      res.status(404).json({ error: 'Task not found.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const prevStatus: TaskStatus = task.status;
+    if (parsed.data.title !== undefined) task.title = parsed.data.title;
+    if (parsed.data.description !== undefined) task.description = parsed.data.description;
+    if (parsed.data.status !== undefined) {
+      task.status = parsed.data.status;
+      if (parsed.data.status === 'completed') task.completedAt = now;
+      else if (task.completedAt) task.completedAt = null;
+    }
+    if (parsed.data.assignedAgentId !== undefined) task.assignedAgentId = parsed.data.assignedAgentId;
+    if (parsed.data.dependsOnTaskIds !== undefined) task.dependsOnTaskIds = parsed.data.dependsOnTaskIds;
+    if (parsed.data.requiredRole !== undefined) task.requiredRole = parsed.data.requiredRole;
+    if (parsed.data.lastError !== undefined) task.lastError = parsed.data.lastError;
+    task.updatedAt = now;
+
+    if (task.assignedAgentId) {
+      const agent = state.agents.find((a) => a.id === task.assignedAgentId);
+      if (agent) {
+        const hist = agent.taskHistory.find((h) => h.taskId === task.id);
+        if (hist) {
+          hist.status = task.status;
+          if (task.status === 'completed' || task.status === 'failed') hist.endedAt = now;
+        } else {
+          agent.taskHistory.unshift({
+            taskId: task.id,
+            title: task.title,
+            status: task.status,
+            startedAt: now,
+            endedAt: task.status === 'completed' || task.status === 'failed' ? now : null,
+            tokensUsed: task.inputTokens + task.outputTokens,
+          });
+        }
+        agent.lastActivityAt = now;
+        agent.currentTaskId = task.status === 'completed' || task.status === 'failed' ? null : task.id;
+        store.recordAgentLog({
+          agentId: agent.id,
+          taskId: task.id,
+          kind: task.status === 'failed' ? 'error' : 'system',
+          summary: `Task "${task.title}" → ${task.status}`,
+          content: task.lastError ?? null,
+        });
+      }
+    }
+
+    if (task.objectiveId) {
+      const objective = state.objectives.find((o) => o.id === task.objectiveId);
+      if (objective) {
+        const scoped = state.tasks.filter((t) => t.objectiveId === objective.id);
+        if (scoped.length > 0 && scoped.every((t) => t.status === 'completed')) {
+          objective.status = 'completed';
+        } else if (scoped.some((t) => t.status === 'failed')) {
+          objective.status = 'failed';
+        } else {
+          objective.status = 'active';
+        }
+        objective.updatedAt = now;
+      }
+    }
+
+    store.recordActivity({
+      type:
+        task.status === 'completed' && prevStatus !== 'completed'
+          ? 'task.completed'
+          : task.status === 'failed' && prevStatus !== 'failed'
+            ? 'task.failed'
+            : 'task.updated',
+      severity: task.status === 'failed' ? 'error' : 'info',
+      summary: `Task "${task.title}" → ${task.status}`,
+      detail: task.lastError ?? null,
+      taskId: task.id,
+      agentId: task.assignedAgentId,
+    });
+    store.commit();
+    res.json({ task, snapshot: store.getSnapshot() });
+  });
+
+  app.delete('/api/tasks/:id', (req, res) => {
+    const state = store.getState();
+    const id = getParamId(req);
+    const idx = state.tasks.findIndex((t) => t.id === id);
+    if (idx === -1) {
+      res.status(404).json({ error: 'Task not found.' });
+      return;
+    }
+    const [removed] = state.tasks.splice(idx, 1);
+    store.recordActivity({
+      type: 'task.updated',
+      summary: `Deleted task "${removed.title}"`,
+      taskId: removed.id,
+    });
+    store.commit();
+    res.json({ snapshot: store.getSnapshot() });
+  });
+
+  // Pricing (versioned, never invented)
+  app.post('/api/pricing', (req, res) => {
+    const parsed = upsertPricingSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid pricing payload.' });
+      return;
+    }
+    const state = store.getState();
+    const existing = state.pricing.filter(
+      (p) => p.provider === parsed.data.provider && p.modelId === parsed.data.modelId,
+    );
+    const nextVersion = existing.reduce((max, p) => Math.max(max, p.version), 0) + 1;
+    const now = new Date().toISOString();
+    const record: PricingVersion = {
+      id: `prc_${crypto.randomUUID().slice(0, 10)}`,
+      provider: parsed.data.provider,
+      modelId: parsed.data.modelId,
+      version: nextVersion,
+      inputPerMillionUsd: parsed.data.inputPerMillionUsd,
+      outputPerMillionUsd: parsed.data.outputPerMillionUsd,
+      cachedInputPerMillionUsd: parsed.data.cachedInputPerMillionUsd,
+      currency: 'USD',
+      sourceNote: parsed.data.sourceNote,
+      effectiveFrom: now,
+      updatedAt: now,
+    };
+    state.pricing.unshift(record);
+    store.recordActivity({
+      type: 'pricing.updated',
+      summary: `Saved pricing v${nextVersion} for ${record.modelId}`,
+      detail: `$${record.inputPerMillionUsd}/M in · $${record.outputPerMillionUsd}/M out (${record.sourceNote})`,
+      provider: record.provider,
+      modelId: record.modelId,
+    });
+    store.commit();
+    res.status(201).json({ pricing: record, snapshot: store.getSnapshot() });
+  });
+
+  // Settings
+  app.patch('/api/settings', (req, res) => {
+    const parsed = appSettingsPatchSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid settings payload.' });
+      return;
+    }
+    const state = store.getState();
+    const patch = parsed.data;
+    if (patch.workspaceName !== undefined) state.settings.workspaceName = patch.workspaceName;
+    if (patch.projectRootPath !== undefined) state.settings.projectRootPath = patch.projectRootPath;
+    if (patch.defaultLocalPort !== undefined) state.settings.defaultLocalPort = patch.defaultLocalPort;
+    if (patch.runtime) state.settings.runtime = { ...state.settings.runtime, ...patch.runtime };
+    if (patch.spendingLimits) state.settings.spendingLimits = { ...state.settings.spendingLimits, ...patch.spendingLimits };
+    if (patch.security) state.settings.security = { ...state.settings.security, ...patch.security };
+    if (patch.projectPermissions) {
+      state.settings.projectPermissions = { ...state.settings.projectPermissions, ...patch.projectPermissions };
+    }
+    if (patch.startup) {
+      state.settings.startup = {
+        ...state.settings.startup,
+        ...patch.startup,
+        // Never falsely claim Windows startup is configured on non-Windows runtimes
+        windowsStartupConfigured:
+          process.platform === 'win32'
+            ? Boolean(patch.startup.startWithWindows ?? state.settings.startup.startWithWindows)
+            : false,
+      };
+    }
+    if (patch.logging) state.settings.logging = { ...state.settings.logging, ...patch.logging };
+    if (patch.dashboard) state.settings.dashboard = { ...state.settings.dashboard, ...patch.dashboard };
+    if (patch.updates) state.settings.updates = { ...state.settings.updates, ...patch.updates };
+
+    store.recordActivity({
+      type: 'config.updated',
+      summary: 'Updated runtime and dashboard settings',
+    });
+    store.commit();
+    res.json({ settings: state.settings, snapshot: store.getSnapshot() });
+  });
+
+  app.post('/api/activity/clear', (_req, res) => {
+    const state = store.getState();
+    state.activity = [];
+    store.commit();
+    res.json({ snapshot: store.getSnapshot() });
+  });
+
+  // Unknown API routes return clean JSON 404
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
+  // Vite middleware in dev, static dist in production
+  const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.resolve(process.cwd(), 'dist/index.html'));
+  if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.resolve(distDir, 'index.html'));
+    });
+  }
+
+  // Error boundary
+  app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+    console.error('[Agentic Server Error]', err.message);
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Internal server error.' });
+    }
+  });
+
+  const port = Number(process.env.PORT) || 3000;
+  const host = process.env.HOST || '0.0.0.0';
+  store.setServerBinding(host, port);
+
+  app.listen(port, host, () => {
+    console.log(`Agentic Systems server listening on http://${host}:${port} (local target port: 7331)`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start Agentic Systems server:', err);
+  process.exit(1);
+});

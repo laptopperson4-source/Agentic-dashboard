@@ -1,0 +1,387 @@
+import type { ModelCapability, ProviderKind } from '../src/shared/types.ts';
+import { validateProviderBaseUrl } from '../src/shared/logic.ts';
+
+export interface DiscoveredModel {
+  modelId: string;
+  displayName: string;
+  contextWindow: number | null;
+  capabilities: ModelCapability[];
+  capabilitiesSource: 'provider-reported' | 'unknown';
+}
+
+export interface ProviderVerifyResult {
+  ok: boolean;
+  statusCode: number | null;
+  latencyMs: number;
+  error: string | null;
+  rateLimited: boolean;
+  models: DiscoveredModel[];
+}
+
+export interface ProviderCompletionResult {
+  ok: boolean;
+  text: string | null;
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+  usageSource: 'provider-reported' | 'locally-estimated';
+  latencyMs: number;
+  statusCode: number | null;
+  rateLimited: boolean;
+  error: string | null;
+}
+
+const REQUEST_TIMEOUT_MS = 15_000;
+
+function estimateTokens(text: string): number {
+  return Math.max(1, Math.ceil(text.length / 4));
+}
+
+function buildAuthHeaders(provider: ProviderKind, apiKey: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'User-Agent': 'agentic-systems-local/0.1.0',
+  };
+  if (provider === 'google-gemini') {
+    headers['x-goog-api-key'] = apiKey;
+  } else {
+    headers['Authorization'] = `Bearer ${apiKey}`;
+  }
+  return headers;
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function parseGeminiModels(payload: unknown): DiscoveredModel[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const models = (payload as { models?: unknown[] }).models;
+  if (!Array.isArray(models)) return [];
+  const out: DiscoveredModel[] = [];
+  for (const item of models) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as {
+      name?: string;
+      displayName?: string;
+      inputTokenLimit?: number;
+      supportedGenerationMethods?: string[];
+    };
+    if (!rec.name) continue;
+    const methods = Array.isArray(rec.supportedGenerationMethods) ? rec.supportedGenerationMethods : [];
+    const modelId = rec.name.replace(/^models\//, '');
+    const caps: ModelCapability[] = [];
+    if (methods.includes('generateContent')) caps.push('general-text');
+    if (typeof rec.inputTokenLimit === 'number' && rec.inputTokenLimit >= 100_000) {
+      caps.push('long-context');
+    }
+    out.push({
+      modelId,
+      displayName: rec.displayName || modelId,
+      contextWindow: typeof rec.inputTokenLimit === 'number' ? rec.inputTokenLimit : null,
+      capabilities: caps,
+      capabilitiesSource: caps.length > 0 ? 'provider-reported' : 'unknown',
+    });
+  }
+  return out;
+}
+
+function parseOpenAiStyleModels(payload: unknown): DiscoveredModel[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const list = (payload as { data?: unknown[] }).data;
+  if (!Array.isArray(list)) return [];
+  const out: DiscoveredModel[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as {
+      id?: string;
+      name?: string;
+      context_length?: number;
+      architecture?: { modality?: string; input_modalities?: string[] };
+      supported_parameters?: string[];
+    };
+    if (!rec.id) continue;
+    const caps: ModelCapability[] = [];
+    let reported = false;
+    if (Array.isArray(rec.supported_parameters)) {
+      reported = true;
+      if (rec.supported_parameters.includes('tools') || rec.supported_parameters.includes('tool_choice')) {
+        caps.push('tool-calling');
+      }
+      if (rec.supported_parameters.includes('reasoning') || rec.supported_parameters.includes('include_reasoning')) {
+        caps.push('reasoning');
+      }
+    }
+    if (rec.architecture?.input_modalities && Array.isArray(rec.architecture.input_modalities)) {
+      reported = true;
+      if (rec.architecture.input_modalities.includes('image')) caps.push('vision');
+      if (rec.architecture.input_modalities.includes('text')) caps.push('general-text');
+    }
+    if (typeof rec.context_length === 'number' && rec.context_length >= 100_000) {
+      reported = true;
+      caps.push('long-context');
+    }
+    out.push({
+      modelId: rec.id,
+      displayName: rec.name || rec.id,
+      contextWindow: typeof rec.context_length === 'number' ? rec.context_length : null,
+      capabilities: caps,
+      capabilitiesSource: reported && caps.length > 0 ? 'provider-reported' : 'unknown',
+    });
+  }
+  return out;
+}
+
+export async function verifyAndDiscoverProvider(params: {
+  provider: ProviderKind;
+  apiKey: string;
+  baseUrl: string;
+  allowLoopback: boolean;
+}): Promise<ProviderVerifyResult> {
+  const checked = validateProviderBaseUrl(params.baseUrl, { allowLoopback: params.allowLoopback });
+  if (!checked.valid) {
+    return {
+      ok: false,
+      statusCode: null,
+      latencyMs: 0,
+      error: checked.error,
+      rateLimited: false,
+      models: [],
+    };
+  }
+
+  const startedAt = Date.now();
+  const url = `${checked.normalized}/models`;
+
+  try {
+    const res = await fetchWithTimeout(url, {
+      method: 'GET',
+      headers: buildAuthHeaders(params.provider, params.apiKey),
+    });
+    const latencyMs = Date.now() - startedAt;
+
+    if (res.status === 429) {
+      return {
+        ok: false,
+        statusCode: 429,
+        latencyMs,
+        error: 'Rate limited by provider (HTTP 429).',
+        rateLimited: true,
+        models: [],
+      };
+    }
+
+    if (!res.ok) {
+      const bodyText = await res.text().catch(() => '');
+      return {
+        ok: false,
+        statusCode: res.status,
+        latencyMs,
+        error: `Provider returned HTTP ${res.status}${bodyText ? `: ${bodyText.slice(0, 220)}` : ''}`,
+        rateLimited: false,
+        models: [],
+      };
+    }
+
+    const payload = await res.json().catch(() => null);
+    const models =
+      params.provider === 'google-gemini'
+        ? parseGeminiModels(payload)
+        : parseOpenAiStyleModels(payload);
+
+    return {
+      ok: true,
+      statusCode: res.status,
+      latencyMs,
+      error: null,
+      rateLimited: false,
+      models,
+    };
+  } catch (err) {
+    const latencyMs = Date.now() - startedAt;
+    const message = err instanceof Error ? err.message : 'Network request failed.';
+    return {
+      ok: false,
+      statusCode: null,
+      latencyMs,
+      error: message.includes('aborted') ? 'Connection timed out while contacting provider.' : message,
+      rateLimited: false,
+      models: [],
+    };
+  }
+}
+
+export async function runObjectiveDecompositionCall(params: {
+  provider: ProviderKind;
+  apiKey: string;
+  baseUrl: string;
+  modelId: string;
+  objectiveTitle: string;
+  objectiveDescription: string;
+  allowLoopback: boolean;
+  timeoutMs?: number;
+}): Promise<ProviderCompletionResult> {
+  const checked = validateProviderBaseUrl(params.baseUrl, { allowLoopback: params.allowLoopback });
+  if (!checked.valid) {
+    return {
+      ok: false,
+      text: null,
+      inputTokens: 0,
+      outputTokens: 0,
+      cachedTokens: 0,
+      usageSource: 'locally-estimated',
+      latencyMs: 0,
+      statusCode: null,
+      rateLimited: false,
+      error: checked.error,
+    };
+  }
+
+  const prompt = [
+    'Decompose this engineering objective into 3 to 6 concrete, ordered tasks.',
+    'Return ONLY a JSON array of objects with fields: title (string), description (string), requiredRole (one of architect, researcher, developer, reviewer, tester, debugger, coordinator), dependsOnIndexes (array of 0-based integers).',
+    `Objective: ${params.objectiveTitle}`,
+    params.objectiveDescription ? `Context: ${params.objectiveDescription}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const startedAt = Date.now();
+  try {
+    if (params.provider === 'google-gemini') {
+      const url = `${checked.normalized}/models/${encodeURIComponent(params.modelId)}:generateContent`;
+      const res = await fetchWithTimeout(
+        url,
+        {
+          method: 'POST',
+          headers: {
+            ...buildAuthHeaders(params.provider, params.apiKey),
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: { responseMimeType: 'application/json' },
+          }),
+        },
+        params.timeoutMs ?? 30_000,
+      );
+      const latencyMs = Date.now() - startedAt;
+      if (!res.ok) {
+        const body = await res.text().catch(() => '');
+        return {
+          ok: false,
+          text: null,
+          inputTokens: 0,
+          outputTokens: 0,
+          cachedTokens: 0,
+          usageSource: 'locally-estimated',
+          latencyMs,
+          statusCode: res.status,
+          rateLimited: res.status === 429,
+          error: `Provider returned HTTP ${res.status}: ${body.slice(0, 220)}`,
+        };
+      }
+      const data = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        usageMetadata?: {
+          promptTokenCount?: number;
+          candidatesTokenCount?: number;
+          cachedContentTokenCount?: number;
+        };
+      };
+      const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
+      const hasReported =
+        typeof data.usageMetadata?.promptTokenCount === 'number' ||
+        typeof data.usageMetadata?.candidatesTokenCount === 'number';
+      return {
+        ok: true,
+        text,
+        inputTokens: hasReported ? (data.usageMetadata?.promptTokenCount ?? 0) : estimateTokens(prompt),
+        outputTokens: hasReported ? (data.usageMetadata?.candidatesTokenCount ?? 0) : estimateTokens(text),
+        cachedTokens: data.usageMetadata?.cachedContentTokenCount ?? 0,
+        usageSource: hasReported ? 'provider-reported' : 'locally-estimated',
+        latencyMs,
+        statusCode: res.status,
+        rateLimited: false,
+        error: null,
+      };
+    }
+
+    const url = `${checked.normalized}/chat/completions`;
+    const res = await fetchWithTimeout(
+      url,
+      {
+        method: 'POST',
+        headers: {
+          ...buildAuthHeaders(params.provider, params.apiKey),
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: params.modelId,
+          messages: [{ role: 'user', content: prompt }],
+          temperature: 0.2,
+        }),
+      },
+      params.timeoutMs ?? 30_000,
+    );
+    const latencyMs = Date.now() - startedAt;
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      return {
+        ok: false,
+        text: null,
+        inputTokens: 0,
+        outputTokens: 0,
+        cachedTokens: 0,
+        usageSource: 'locally-estimated',
+        latencyMs,
+        statusCode: res.status,
+        rateLimited: res.status === 429,
+        error: `Provider returned HTTP ${res.status}: ${body.slice(0, 220)}`,
+      };
+    }
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+      usage?: {
+        prompt_tokens?: number;
+        completion_tokens?: number;
+        prompt_tokens_details?: { cached_tokens?: number };
+      };
+    };
+    const text = data.choices?.[0]?.message?.content ?? '';
+    const hasReported =
+      typeof data.usage?.prompt_tokens === 'number' ||
+      typeof data.usage?.completion_tokens === 'number';
+    return {
+      ok: true,
+      text,
+      inputTokens: hasReported ? (data.usage?.prompt_tokens ?? 0) : estimateTokens(prompt),
+      outputTokens: hasReported ? (data.usage?.completion_tokens ?? 0) : estimateTokens(text),
+      cachedTokens: data.usage?.prompt_tokens_details?.cached_tokens ?? 0,
+      usageSource: hasReported ? 'provider-reported' : 'locally-estimated',
+      latencyMs,
+      statusCode: res.status,
+      rateLimited: false,
+      error: null,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      text: null,
+      inputTokens: 0,
+      outputTokens: 0,
+      cachedTokens: 0,
+      usageSource: 'locally-estimated',
+      latencyMs: Date.now() - startedAt,
+      statusCode: null,
+      rateLimited: false,
+      error: err instanceof Error ? err.message : 'Request failed.',
+    };
+  }
+}

@@ -1,0 +1,1084 @@
+#!/usr/bin/env tsx
+/**
+ * Agentic Systems CLI (`agentic`)
+ * Full terminal parity with the local Agentic dashboard.
+ */
+import readline from 'node:readline';
+import {
+  ALL_AGENT_LOG_KINDS,
+  ALL_AGENT_ROLES,
+  ALL_AGENT_STATUSES,
+  PROVIDER_CATALOG,
+  type AgentLogEntry,
+  type AgentLogKind,
+  type AgentRole,
+  type AgentStatus,
+  type DashboardSnapshot,
+  type ModelCapability,
+  type ProviderKind,
+  type TaskStatus,
+} from '../src/shared/types.ts';
+import {
+  computeOverviewMetrics,
+  filterActivityEvents,
+  filterAgentLogs,
+  formatTokens,
+  formatUsd,
+} from '../src/shared/logic.ts';
+
+interface ParsedArgs {
+  positionals: string[];
+  flags: Record<string, string | boolean | string[]>;
+}
+
+function parseArgs(argv: string[]): ParsedArgs {
+  const positionals: string[] = [];
+  const flags: Record<string, string | boolean | string[]> = {};
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i];
+    if (token === '--') {
+      positionals.push(...argv.slice(i + 1));
+      break;
+    }
+    if (!token.startsWith('--')) {
+      positionals.push(token);
+      continue;
+    }
+    const eqIndex = token.indexOf('=');
+    let key: string;
+    let value: string | boolean;
+    if (eqIndex !== -1) {
+      key = token.slice(2, eqIndex);
+      value = token.slice(eqIndex + 1);
+    } else {
+      key = token.slice(2);
+      const next = argv[i + 1];
+      if (next !== undefined && !next.startsWith('--')) {
+        value = next;
+        i += 1;
+      } else {
+        value = true;
+      }
+    }
+    const existing = flags[key];
+    if (existing === undefined) {
+      flags[key] = value;
+    } else if (Array.isArray(existing)) {
+      existing.push(String(value));
+    } else {
+      flags[key] = [String(existing), String(value)];
+    }
+  }
+
+  return { positionals, flags };
+}
+
+function flagString(flags: ParsedArgs['flags'], key: string): string | undefined {
+  const v = flags[key];
+  if (typeof v === 'string') return v;
+  if (Array.isArray(v)) return v[v.length - 1];
+  return undefined;
+}
+
+function flagList(flags: ParsedArgs['flags'], key: string): string[] {
+  const v = flags[key];
+  if (typeof v === 'string') return [v];
+  if (Array.isArray(v)) return v;
+  return [];
+}
+
+function flagBool(flags: ParsedArgs['flags'], key: string): boolean {
+  return flags[key] === true || flags[key] === 'true';
+}
+
+function parseCsvList(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function formatTs(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toISOString().replace('T', ' ').slice(0, 19);
+}
+
+function normalizeBaseUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  const parsed = new URL(trimmed);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Server URL must use http:// or https://');
+  }
+  return trimmed;
+}
+
+async function readStdinAll(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks).toString('utf8').trim();
+}
+
+async function promptSecret(promptText: string): Promise<string> {
+  if (!process.stdin.isTTY) {
+    throw new Error('No TTY available for secret prompt. Use --key-stdin or --key-env <VAR>.');
+  }
+  return new Promise((resolve, reject) => {
+    const rl = readline.createInterface({
+      input: process.stdin,
+      output: process.stderr,
+      terminal: true,
+    });
+    const internalRl = rl as unknown as {
+      _writeToOutput: (str: string) => void;
+      stdoutMuted?: boolean;
+    };
+    process.stderr.write(promptText);
+    internalRl.stdoutMuted = true;
+    internalRl._writeToOutput = (str: string) => {
+      if (internalRl.stdoutMuted && str !== '\n' && str !== '\r\n') {
+        process.stderr.write('*');
+      } else {
+        process.stderr.write(str);
+      }
+    };
+    rl.question('', (answer) => {
+      internalRl.stdoutMuted = false;
+      rl.close();
+      process.stderr.write('\n');
+      resolve(answer.trim());
+    });
+    rl.on('SIGINT', () => {
+      rl.close();
+      process.stderr.write('\n');
+      reject(new Error('Cancelled.'));
+    });
+  });
+}
+
+async function resolveApiKey(flags: ParsedArgs['flags']): Promise<string> {
+  if (flagBool(flags, 'key-stdin')) {
+    const key = await readStdinAll();
+    if (!key) throw new Error('Standard input was empty; expected an API key.');
+    return key;
+  }
+  const envName = flagString(flags, 'key-env');
+  if (envName) {
+    const key = process.env[envName]?.trim();
+    if (!key) throw new Error(`Environment variable "${envName}" is empty or unset.`);
+    return key;
+  }
+  const direct = flagString(flags, 'key');
+  if (direct) {
+    process.stderr.write(
+      'Note: prefer --key-env <VAR>, --key-stdin, or the interactive prompt to keep secrets out of shell history.\n',
+    );
+    return direct.trim();
+  }
+  const entered = await promptSecret('API key (hidden): ');
+  if (!entered) throw new Error('API key is required.');
+  return entered;
+}
+
+function setNestedValue(target: Record<string, unknown>, dottedPath: string, rawValue: unknown): void {
+  const parts = dottedPath.split('.').filter(Boolean);
+  if (parts.length === 0) throw new Error('Setting key is required.');
+  for (const part of parts) {
+    if (part === '__proto__' || part === 'constructor' || part === 'prototype') {
+      throw new Error(`Invalid setting key segment: ${part}`);
+    }
+  }
+  let cursor = target;
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    const key = parts[i];
+    if (!cursor[key] || typeof cursor[key] !== 'object' || Array.isArray(cursor[key])) {
+      cursor[key] = {};
+    }
+    cursor = cursor[key] as Record<string, unknown>;
+  }
+  cursor[parts[parts.length - 1]] = rawValue;
+}
+
+function parseScalar(raw: string): unknown {
+  if (raw === 'true') return true;
+  if (raw === 'false') return false;
+  if (raw === 'null' || raw === 'none') return null;
+  if (/^-?\d+(\.\d+)?$/.test(raw)) return Number(raw);
+  return raw;
+}
+
+function printAgentLogEntry(entry: AgentLogEntry): void {
+  const meta = entry.metadata ? ` ${JSON.stringify(entry.metadata)}` : '';
+  const taskTag = entry.taskId ? ` [${entry.taskId}]` : '';
+  process.stdout.write(
+    `[${formatTs(entry.timestamp)}] [${entry.agentId}] [${entry.kind}]${taskTag} ${entry.summary}${meta}\n`,
+  );
+  if (entry.content) {
+    const indented = entry.content
+      .split('\n')
+      .map((line) => `  ${line}`)
+      .join('\n');
+    process.stdout.write(`${indented}\n`);
+  }
+}
+
+function printUsage(): void {
+  process.stdout.write(`Agentic Systems CLI (agentic)
+Usage: agentic [--url <url>] [--json] <command> [options]
+
+Environment:
+  AGENTIC_URL   Runtime base URL (default: http://127.0.0.1:3000)
+
+Commands:
+  status                               Show overview metrics and runtime health
+  health                               Check backend health
+
+  setup complete [--max-agents N] [--max-per-model N] [--auto-spawn bool]
+                 [--auto-role-switch bool] [--persistent-recovery bool] [--idle-retirement bool]
+  setup reset                          Re-open first-time setup wizard
+
+  cred list                            List stored credentials (masked only)
+  cred add --provider <kind> --name <name> [--base-url <url>] [--priority N]
+           [--no-verify] [--disabled] [--key-env VAR | --key-stdin | --key KEY]
+  cred update <id> [--name <n>] [--priority N] [--base-url <url>] [--key-env VAR | --key-stdin]
+  cred verify <id>                     Verify connection and discover models
+  cred enable <id> | cred disable <id> | cred delete <id>
+
+  model list                           List registered models
+  model discover                       Verify enabled credentials and discover models
+  model add --credential <id> --provider <kind> --model <modelId> [--name <n>]
+            [--caps a,b] [--roles a,b] [--context N] [--priority N] [--fallback <id>] [--disabled]
+  model update <id> [--name <n>] [--priority N] [--caps a,b] [--roles a,b] [--context N] [--fallback <id|none>]
+  model enable <id> | model disable <id> | model delete <id>
+
+  spawn --name <name> --role <role> [--model <id>] [--status <st>] [--action <text>]
+  agent list                           List all agents
+  agent spawn ...                      Alias for spawn
+  agent update <id> [--name <n>] [--role <r>] [--model <id|none>] [--status <s>] [--action <text>]
+  agent pause <id> | agent resume <id> | agent retire <id> | agent delete <id>
+
+  log [agentId] [--kind <k>] [--task <id>] [--search <q>] [--limit N] [--asc] [--follow]
+  log add <agentId> --kind <k> --summary <text> [--content <text>] [--task <id>]
+  log clear [agentId]                  Clear agent logs (one agent or all)
+
+  objective "<title>" [--desc <text>] [--model <id>] [--task <text> ...]
+  task list [--status <s>]
+  task add --title <t> [--desc <d>] [--objective <id>] [--role <r>] [--agent <id>] [--dep <id> ...] [--status <s>]
+  task update <id> [--title <t>] [--desc <d>] [--status <s>] [--agent <id|none>] [--role <r|none>] [--error <e>]
+  task status <id> <status>
+  task assign <id> <agentId|none>
+  task delete <id>
+
+  usage [--by provider|credential|model|agent|task]
+  pricing list
+  pricing set --provider <kind> --model <modelId> --input <usd> --output <usd> [--cached <usd>] --source <note>
+  limits set [--daily-usd <n|none>] [--monthly-usd <n|none>] [--daily-tokens <n|none>] [--alert-pct N]
+
+  activity [--type <t>] [--provider <p>] [--agent <id>] [--model <m>] [--task <id>] [--search <q>] [--limit N]
+  activity clear
+
+  settings get
+  settings set <dot.path> <value> | settings set --json '<object>'
+`);
+}
+
+async function main(): Promise<void> {
+  const { positionals, flags } = parseArgs(process.argv.slice(2));
+  const jsonMode = flagBool(flags, 'json');
+  const baseUrl = normalizeBaseUrl(
+    flagString(flags, 'url') || process.env.AGENTIC_URL || 'http://127.0.0.1:3000',
+  );
+
+  const cmd = positionals[0];
+  const sub = positionals[1];
+
+  if (!cmd || cmd === 'help' || flagBool(flags, 'help') || flagBool(flags, 'h')) {
+    printUsage();
+    return;
+  }
+
+  async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+    const res = await fetch(`${baseUrl}${path}`, {
+      ...init,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(init?.headers ?? {}),
+      },
+    });
+    const text = await res.text();
+    let payload: unknown = null;
+    if (text) {
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        payload = null;
+      }
+    }
+    if (!res.ok) {
+      const msg =
+        payload && typeof payload === 'object' && 'error' in payload && typeof (payload as { error: unknown }).error === 'string'
+          ? (payload as { error: string }).error
+          : `HTTP ${res.status}`;
+      throw new Error(msg);
+    }
+    return payload as T;
+  }
+
+  const out = (data: unknown, humanFn: () => void) => {
+    if (jsonMode) {
+      process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
+    } else {
+      humanFn();
+    }
+  };
+
+  // Health
+  if (cmd === 'health') {
+    const data = await apiRequest<{ ok: boolean; serverTime: string }>('/api/health');
+    out(data, () => process.stdout.write(`ok (${data.serverTime})\n`));
+    return;
+  }
+
+  // Status / Overview
+  if (cmd === 'status' || cmd === 'overview') {
+    const snap = await apiRequest<DashboardSnapshot>('/api/state');
+    const m = computeOverviewMetrics(snap);
+    out({ metrics: m, environment: snap.environment }, () => {
+      process.stdout.write(`Runtime health:       ${m.runtimeHealth}\n`);
+      process.stdout.write(`Active / idle agents: ${m.activeAgents} / ${m.idleAgents} (limit ${snap.settings.runtime.maxConcurrentAgents})\n`);
+      process.stdout.write(`Tasks (q/ip/c/f/b):   ${m.queuedTasks} / ${m.inProgressTasks} / ${m.completedTasks} / ${m.failedTasks} / ${m.blockedTasks}\n`);
+      process.stdout.write(`Tokens consumed:      ${formatTokens(m.totalTokensConsumed)} (${m.totalRequests} requests)\n`);
+      process.stdout.write(`Providers / models:   ${m.connectedProviders}/${m.totalCredentials} connected · ${m.enabledModels}/${m.totalModels} enabled\n`);
+      process.stdout.write(`Agent log entries:    ${snap.agentLogs.length}\n`);
+      process.stdout.write(`Vault backend:        ${snap.environment.credentialStorageBackend}\n`);
+    });
+    return;
+  }
+
+  // Setup / Onboarding
+  if (cmd === 'setup') {
+    if (sub === 'reset') {
+      const snap = await apiRequest<DashboardSnapshot>('/api/onboarding/reset', { method: 'POST' });
+      out(snap, () => process.stdout.write('Setup wizard re-opened.\n'));
+      return;
+    }
+    if (sub === 'complete') {
+      const current = await apiRequest<DashboardSnapshot>('/api/state');
+      const rt = current.settings.runtime;
+      const runtime = {
+        ...rt,
+        maxConcurrentAgents: Number(flagString(flags, 'max-agents') ?? rt.maxConcurrentAgents),
+        maxInstancesPerModel: Number(flagString(flags, 'max-per-model') ?? rt.maxInstancesPerModel),
+        autoSpawn: flagString(flags, 'auto-spawn') !== undefined ? flagString(flags, 'auto-spawn') === 'true' : rt.autoSpawn,
+        autoRoleSwitch: flagString(flags, 'auto-role-switch') !== undefined ? flagString(flags, 'auto-role-switch') === 'true' : rt.autoRoleSwitch,
+        persistentRecovery: flagString(flags, 'persistent-recovery') !== undefined ? flagString(flags, 'persistent-recovery') === 'true' : rt.persistentRecovery,
+        idleRetirement: flagString(flags, 'idle-retirement') !== undefined ? flagString(flags, 'idle-retirement') === 'true' : rt.idleRetirement,
+      };
+      const snap = await apiRequest<DashboardSnapshot>('/api/onboarding/complete', {
+        method: 'POST',
+        body: JSON.stringify({ runtime }),
+      });
+      out(snap, () => process.stdout.write('Setup completed.\n'));
+      return;
+    }
+    throw new Error('Usage: agentic setup <complete|reset>');
+  }
+
+  // Credentials
+  if (cmd === 'cred' || cmd === 'credential' || cmd === 'credentials') {
+    if (!sub || sub === 'list') {
+      const snap = await apiRequest<DashboardSnapshot>('/api/state');
+      out(snap.credentials, () => {
+        if (snap.credentials.length === 0) {
+          process.stdout.write('No credentials configured.\n');
+          return;
+        }
+        for (const c of snap.credentials) {
+          process.stdout.write(`${c.id}  ${c.provider}  ${c.status}  p=${c.priority}  ${c.name}  (${c.maskedKey})\n`);
+        }
+      });
+      return;
+    }
+    if (sub === 'add') {
+      const provider = flagString(flags, 'provider') as ProviderKind | undefined;
+      const name = flagString(flags, 'name');
+      if (!provider || !PROVIDER_CATALOG.some((p) => p.kind === provider)) {
+        throw new Error(`--provider is required (${PROVIDER_CATALOG.map((p) => p.kind).join(', ')}).`);
+      }
+      if (!name) throw new Error('--name is required.');
+      const apiKey = await resolveApiKey(flags);
+      const priorityRaw = flagString(flags, 'priority');
+      const res = await apiRequest<{
+        credential: DashboardSnapshot['credentials'][number];
+        verification: { ok: boolean; error: string | null; modelsAdded: number; latencyMs: number } | null;
+      }>('/api/credentials', {
+        method: 'POST',
+        body: JSON.stringify({
+          provider,
+          name,
+          apiKey,
+          baseUrl: flagString(flags, 'base-url') ?? '',
+          priority: priorityRaw ? Number(priorityRaw) : 10,
+          enabled: !flagBool(flags, 'disabled'),
+          verifyNow: !flagBool(flags, 'no-verify'),
+        }),
+      });
+      out(res, () => {
+        process.stdout.write(`Saved credential ${res.credential.id} (${res.credential.maskedKey}) · status: ${res.credential.status}\n`);
+        if (res.verification) {
+          process.stdout.write(
+            res.verification.ok
+              ? `Verified in ${res.verification.latencyMs}ms · ${res.verification.modelsAdded} new model(s) discovered.\n`
+              : `Verification failed: ${res.verification.error}\n`,
+          );
+        }
+      });
+      return;
+    }
+    const id = positionals[2];
+    if (!id) throw new Error(`Credential ID required for "cred ${sub}".`);
+    if (sub === 'verify') {
+      const res = await apiRequest<{ ok: boolean; error: string | null; latencyMs: number; modelsReturned: number; modelsAdded: number }>(
+        `/api/credentials/${encodeURIComponent(id)}/verify`,
+        { method: 'POST' },
+      );
+      out(res, () =>
+        process.stdout.write(
+          res.ok
+            ? `Verified in ${res.latencyMs}ms (${res.modelsReturned} returned, ${res.modelsAdded} new).\n`
+            : `Verification failed: ${res.error}\n`,
+        ),
+      );
+      return;
+    }
+    if (sub === 'enable' || sub === 'disable') {
+      const res = await apiRequest<{ credential: DashboardSnapshot['credentials'][number] }>(
+        `/api/credentials/${encodeURIComponent(id)}`,
+        { method: 'PATCH', body: JSON.stringify({ enabled: sub === 'enable' }) },
+      );
+      out(res.credential, () => process.stdout.write(`${res.credential.id} → ${res.credential.status}\n`));
+      return;
+    }
+    if (sub === 'update') {
+      const patch: Record<string, unknown> = {};
+      if (flagString(flags, 'name')) patch.name = flagString(flags, 'name');
+      if (flagString(flags, 'priority')) patch.priority = Number(flagString(flags, 'priority'));
+      if (flagString(flags, 'base-url') !== undefined) patch.baseUrl = flagString(flags, 'base-url');
+      if (flagBool(flags, 'key-stdin') || flagString(flags, 'key-env') || flagString(flags, 'key')) {
+        patch.apiKey = await resolveApiKey(flags);
+      }
+      const res = await apiRequest<{ credential: DashboardSnapshot['credentials'][number] }>(
+        `/api/credentials/${encodeURIComponent(id)}`,
+        { method: 'PATCH', body: JSON.stringify(patch) },
+      );
+      out(res.credential, () => process.stdout.write(`Updated ${res.credential.id} (${res.credential.maskedKey})\n`));
+      return;
+    }
+    if (sub === 'delete') {
+      await apiRequest(`/api/credentials/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      out({ deleted: id }, () => process.stdout.write(`Deleted credential ${id}.\n`));
+      return;
+    }
+    throw new Error(`Unknown cred subcommand: ${sub}`);
+  }
+
+  // Models
+  if (cmd === 'model' || cmd === 'models') {
+    if (!sub || sub === 'list') {
+      const snap = await apiRequest<DashboardSnapshot>('/api/state');
+      out(snap.models, () => {
+        if (snap.models.length === 0) {
+          process.stdout.write('No models registered.\n');
+          return;
+        }
+        for (const m of snap.models) {
+          process.stdout.write(`${m.id}  ${m.enabled ? 'enabled ' : 'disabled'}  ${m.provider}  ${m.modelId}  (${m.displayName})\n`);
+        }
+      });
+      return;
+    }
+    if (sub === 'discover') {
+      const snap = await apiRequest<DashboardSnapshot>('/api/state');
+      const results: Array<{ id: string; ok: boolean; modelsAdded?: number; error?: string | null }> = [];
+      for (const c of snap.credentials.filter((x) => x.enabled)) {
+        const res = await apiRequest<{ ok: boolean; modelsAdded: number; error: string | null }>(
+          `/api/credentials/${encodeURIComponent(c.id)}/verify`,
+          { method: 'POST' },
+        );
+        results.push({ id: c.id, ok: res.ok, modelsAdded: res.modelsAdded, error: res.error });
+      }
+      out(results, () => {
+        if (results.length === 0) {
+          process.stdout.write('No enabled credentials to discover from.\n');
+          return;
+        }
+        for (const r of results) {
+          process.stdout.write(r.ok ? `${r.id}: +${r.modelsAdded} new model(s)\n` : `${r.id}: error (${r.error})\n`);
+        }
+      });
+      return;
+    }
+    if (sub === 'add') {
+      const credentialId = flagString(flags, 'credential');
+      const provider = flagString(flags, 'provider') as ProviderKind | undefined;
+      const modelId = flagString(flags, 'model');
+      if (!credentialId || !provider || !modelId) {
+        throw new Error('Usage: agentic model add --credential <id> --provider <kind> --model <modelId>');
+      }
+      const res = await apiRequest<{ model: DashboardSnapshot['models'][number] }>('/api/models', {
+        method: 'POST',
+        body: JSON.stringify({
+          credentialId,
+          provider,
+          modelId,
+          displayName: flagString(flags, 'name') || modelId,
+          capabilities: parseCsvList(flagString(flags, 'caps')) as ModelCapability[],
+          preferredRoles: parseCsvList(flagString(flags, 'roles')) as AgentRole[],
+          contextWindow: flagString(flags, 'context') ? Number(flagString(flags, 'context')) : null,
+          priority: flagString(flags, 'priority') ? Number(flagString(flags, 'priority')) : 10,
+          fallbackModelId: flagString(flags, 'fallback') ?? null,
+          enabled: !flagBool(flags, 'disabled'),
+        }),
+      });
+      out(res.model, () => process.stdout.write(`Added model ${res.model.id} (${res.model.modelId})\n`));
+      return;
+    }
+    const id = positionals[2];
+    if (!id) throw new Error(`Model ID required for "model ${sub}".`);
+    if (sub === 'enable' || sub === 'disable') {
+      const res = await apiRequest<{ model: DashboardSnapshot['models'][number] }>(
+        `/api/models/${encodeURIComponent(id)}`,
+        { method: 'PATCH', body: JSON.stringify({ enabled: sub === 'enable' }) },
+      );
+      out(res.model, () => process.stdout.write(`${res.model.id} → ${res.model.enabled ? 'enabled' : 'disabled'}\n`));
+      return;
+    }
+    if (sub === 'update') {
+      const patch: Record<string, unknown> = {};
+      if (flagString(flags, 'name')) patch.displayName = flagString(flags, 'name');
+      if (flagString(flags, 'priority')) patch.priority = Number(flagString(flags, 'priority'));
+      if (flagString(flags, 'caps') !== undefined) patch.capabilities = parseCsvList(flagString(flags, 'caps'));
+      if (flagString(flags, 'roles') !== undefined) patch.preferredRoles = parseCsvList(flagString(flags, 'roles'));
+      if (flagString(flags, 'context') !== undefined) patch.contextWindow = flagString(flags, 'context') === 'none' ? null : Number(flagString(flags, 'context'));
+      if (flagString(flags, 'fallback') !== undefined) patch.fallbackModelId = flagString(flags, 'fallback') === 'none' ? null : flagString(flags, 'fallback');
+      const res = await apiRequest<{ model: DashboardSnapshot['models'][number] }>(
+        `/api/models/${encodeURIComponent(id)}`,
+        { method: 'PATCH', body: JSON.stringify(patch) },
+      );
+      out(res.model, () => process.stdout.write(`Updated model ${res.model.id}\n`));
+      return;
+    }
+    if (sub === 'delete') {
+      await apiRequest(`/api/models/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      out({ deleted: id }, () => process.stdout.write(`Deleted model ${id}.\n`));
+      return;
+    }
+    throw new Error(`Unknown model subcommand: ${sub}`);
+  }
+
+  // Spawn & Agents
+  if (cmd === 'spawn' || ((cmd === 'agent' || cmd === 'agents') && sub === 'spawn')) {
+    const role = (flagString(flags, 'role') || 'developer') as AgentRole;
+    if (!ALL_AGENT_ROLES.some((r) => r.id === role)) {
+      throw new Error(`Invalid role "${role}". Valid: ${ALL_AGENT_ROLES.map((r) => r.id).join(', ')}`);
+    }
+    const name = flagString(flags, 'name');
+    if (!name) throw new Error('--name is required.');
+    const modelArg = flagString(flags, 'model');
+    let assignedModelId: string | null = null;
+    if (modelArg) {
+      const snap = await apiRequest<DashboardSnapshot>('/api/state');
+      const match = snap.models.find((m) => m.id === modelArg || m.modelId === modelArg);
+      assignedModelId = match ? match.id : modelArg;
+    }
+    const status = (flagString(flags, 'status') || 'idle') as AgentStatus;
+    if (!ALL_AGENT_STATUSES.some((s) => s.id === status)) {
+      throw new Error(`Invalid status "${status}".`);
+    }
+    const res = await apiRequest<{ agent: DashboardSnapshot['agents'][number] }>('/api/agents', {
+      method: 'POST',
+      body: JSON.stringify({
+        name,
+        role,
+        assignedModelId,
+        status,
+        initialAction: flagString(flags, 'action') || 'Awaiting objective assignment',
+      }),
+    });
+    out(res.agent, () => process.stdout.write(`Spawned ${res.agent.id} (${res.agent.name} · ${res.agent.role})\n`));
+    return;
+  }
+
+  if (cmd === 'agent' || cmd === 'agents') {
+    if (!sub || sub === 'list') {
+      const snap = await apiRequest<DashboardSnapshot>('/api/state');
+      out(snap.agents, () => {
+        if (snap.agents.length === 0) {
+          process.stdout.write('No agents registered.\n');
+          return;
+        }
+        for (const a of snap.agents) {
+          process.stdout.write(`${a.id}  ${a.role}  ${a.status}${a.paused ? ' (paused)' : ''}  ${a.name}  — ${a.lastAction}\n`);
+        }
+      });
+      return;
+    }
+    const id = positionals[2];
+    if (!id) throw new Error(`Agent ID required for "agent ${sub}".`);
+    if (sub === 'pause' || sub === 'resume') {
+      const res = await apiRequest<{ agent: DashboardSnapshot['agents'][number] }>(
+        `/api/agents/${encodeURIComponent(id)}`,
+        { method: 'PATCH', body: JSON.stringify({ paused: sub === 'pause' }) },
+      );
+      out(res.agent, () => process.stdout.write(`${res.agent.id} → ${res.agent.paused ? 'paused' : 'resumed'}\n`));
+      return;
+    }
+    if (sub === 'retire') {
+      const res = await apiRequest<{ agent: DashboardSnapshot['agents'][number] }>(
+        `/api/agents/${encodeURIComponent(id)}`,
+        { method: 'PATCH', body: JSON.stringify({ status: 'retiring' }) },
+      );
+      out(res.agent, () => process.stdout.write(`${res.agent.id} → retiring\n`));
+      return;
+    }
+    if (sub === 'update') {
+      const patch: Record<string, unknown> = {};
+      if (flagString(flags, 'name')) patch.name = flagString(flags, 'name');
+      if (flagString(flags, 'role')) patch.role = flagString(flags, 'role');
+      if (flagString(flags, 'status')) patch.status = flagString(flags, 'status');
+      if (flagString(flags, 'action')) patch.lastAction = flagString(flags, 'action');
+      if (flagString(flags, 'model') !== undefined) {
+        const mArg = flagString(flags, 'model');
+        if (mArg === 'none' || mArg === '') {
+          patch.assignedModelId = null;
+        } else {
+          const snap = await apiRequest<DashboardSnapshot>('/api/state');
+          const match = snap.models.find((m) => m.id === mArg || m.modelId === mArg);
+          patch.assignedModelId = match ? match.id : mArg;
+        }
+      }
+      const res = await apiRequest<{ agent: DashboardSnapshot['agents'][number] }>(
+        `/api/agents/${encodeURIComponent(id)}`,
+        { method: 'PATCH', body: JSON.stringify(patch) },
+      );
+      out(res.agent, () => process.stdout.write(`Updated ${res.agent.id} (${res.agent.status})\n`));
+      return;
+    }
+    if (sub === 'delete') {
+      await apiRequest(`/api/agents/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      out({ deleted: id }, () => process.stdout.write(`Deleted agent ${id}.\n`));
+      return;
+    }
+    throw new Error(`Unknown agent subcommand: ${sub}`);
+  }
+
+  // Agent Log (everything agents did and said, timestamped)
+  if (cmd === 'log' || cmd === 'logs') {
+    if (sub === 'add') {
+      const agentId = positionals[2];
+      const kind = (flagString(flags, 'kind') || 'message') as AgentLogKind;
+      const summary = flagString(flags, 'summary');
+      if (!agentId || !summary) {
+        throw new Error('Usage: agentic log add <agentId> --kind <kind> --summary "<text>" [--content "<text>"] [--task <id>]');
+      }
+      if (!ALL_AGENT_LOG_KINDS.some((k) => k.id === kind)) {
+        throw new Error(`Invalid kind "${kind}". Valid: ${ALL_AGENT_LOG_KINDS.map((k) => k.id).join(', ')}`);
+      }
+      const res = await apiRequest<{ entry: AgentLogEntry }>(
+        `/api/agents/${encodeURIComponent(agentId)}/logs`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            kind,
+            summary,
+            content: flagString(flags, 'content') ?? null,
+            taskId: flagString(flags, 'task') ?? null,
+          }),
+        },
+      );
+      out(res.entry, () => printAgentLogEntry(res.entry));
+      return;
+    }
+    if (sub === 'clear') {
+      const agentId = positionals[2];
+      if (agentId) {
+        await apiRequest(`/api/agents/${encodeURIComponent(agentId)}/logs`, { method: 'DELETE' });
+        out({ cleared: agentId }, () => process.stdout.write(`Cleared logs for ${agentId}.\n`));
+      } else {
+        await apiRequest('/api/agent-logs/clear', { method: 'POST' });
+        out({ cleared: 'all' }, () => process.stdout.write('Cleared all agent logs.\n'));
+      }
+      return;
+    }
+
+    const agentId = sub;
+    const kind = flagString(flags, 'kind') as AgentLogKind | undefined;
+    const taskId = flagString(flags, 'task');
+    const search = flagString(flags, 'search');
+    const limit = flagString(flags, 'limit') ? Number(flagString(flags, 'limit')) : undefined;
+    const order = flagBool(flags, 'asc') ? 'asc' : 'desc';
+
+    const params = new URLSearchParams();
+    if (agentId) params.set('agentId', agentId);
+    if (kind) params.set('kind', kind);
+    if (taskId) params.set('taskId', taskId);
+    if (search) params.set('search', search);
+    if (limit) params.set('limit', String(limit));
+    params.set('order', order);
+
+    const initial = await apiRequest<{ logs: AgentLogEntry[] }>(`/api/agent-logs?${params.toString()}`);
+    if (flagBool(flags, 'follow')) {
+      const seen = new Set<string>();
+      for (const e of [...initial.logs].reverse()) {
+        seen.add(e.id);
+        if (jsonMode) process.stdout.write(`${JSON.stringify(e)}\n`);
+        else printAgentLogEntry(e);
+      }
+      const sseRes = await fetch(`${baseUrl}/api/events`, {
+        headers: { Accept: 'text/event-stream' },
+      });
+      if (!sseRes.ok || !sseRes.body) {
+        throw new Error(`Unable to stream events (HTTP ${sseRes.status})`);
+      }
+      const decoder = new TextDecoder();
+      let buffer = '';
+      for await (const chunk of sseRes.body) {
+        buffer += decoder.decode(chunk, { stream: true });
+        const blocks = buffer.split('\n\n');
+        buffer = blocks.pop() ?? '';
+        for (const block of blocks) {
+          const dataLine = block.split('\n').find((l) => l.startsWith('data: '));
+          if (!dataLine) continue;
+          try {
+            const snap = JSON.parse(dataLine.slice(6)) as DashboardSnapshot;
+            if (!Array.isArray(snap.agentLogs)) continue;
+            const fresh = filterAgentLogs(snap.agentLogs, {
+              agentId,
+              kind: kind || '',
+              taskId,
+              search,
+              order: 'asc',
+            }).filter((e) => !seen.has(e.id));
+            for (const entry of fresh) {
+              seen.add(entry.id);
+              if (jsonMode) process.stdout.write(`${JSON.stringify(entry)}\n`);
+              else printAgentLogEntry(entry);
+            }
+          } catch {
+            // ignore heartbeat/non-snapshot frames
+          }
+        }
+      }
+      return;
+    }
+
+    out(initial.logs, () => {
+      if (initial.logs.length === 0) {
+        process.stdout.write('No agent log entries matched.\n');
+        return;
+      }
+      for (const e of initial.logs) printAgentLogEntry(e);
+    });
+    return;
+  }
+
+  // Objectives (terminal-only submission)
+  if (cmd === 'objective' || cmd === 'objectives') {
+    const title = positionals.slice(1).join(' ').trim();
+    if (!title) throw new Error('Usage: agentic objective "<title>" [--desc "..."] [--model <id>] [--task "..." ...]');
+    const manualTasks = flagList(flags, 'task').map((t) => ({ title: t }));
+    const res = await apiRequest<{
+      objective: DashboardSnapshot['objectives'][number];
+      tasks: DashboardSnapshot['tasks'];
+      decompositionError: string | null;
+    }>('/api/objectives', {
+      method: 'POST',
+      body: JSON.stringify({
+        title,
+        description: flagString(flags, 'desc') || '',
+        decomposeWithModelId: flagString(flags, 'model') ?? null,
+        manualTasks,
+      }),
+    });
+    out(res, () => {
+      process.stdout.write(`Created objective ${res.objective.id}: "${res.objective.title}" (${res.tasks.length} task(s))\n`);
+      if (res.decompositionError) {
+        process.stderr.write(`Decomposition notice: ${res.decompositionError}\n`);
+      }
+    });
+    return;
+  }
+
+  // Tasks
+  if (cmd === 'task' || cmd === 'tasks') {
+    if (!sub || sub === 'list') {
+      const snap = await apiRequest<DashboardSnapshot>('/api/state');
+      const statusFilter = flagString(flags, 'status');
+      const list = statusFilter ? snap.tasks.filter((t) => t.status === statusFilter) : snap.tasks;
+      out(list, () => {
+        if (list.length === 0) {
+          process.stdout.write('No tasks found.\n');
+          return;
+        }
+        for (const t of list) {
+          process.stdout.write(`${t.id}  ${t.status}  ${t.assignedAgentId ?? 'unassigned'}  ${t.title}\n`);
+        }
+      });
+      return;
+    }
+    if (sub === 'add') {
+      const title = flagString(flags, 'title');
+      if (!title) throw new Error('--title is required.');
+      const res = await apiRequest<{ task: DashboardSnapshot['tasks'][number] }>('/api/tasks', {
+        method: 'POST',
+        body: JSON.stringify({
+          title,
+          description: flagString(flags, 'desc') || '',
+          objectiveId: flagString(flags, 'objective') ?? null,
+          requiredRole: (flagString(flags, 'role') as AgentRole | undefined) ?? null,
+          assignedAgentId: flagString(flags, 'agent') ?? null,
+          dependsOnTaskIds: flagList(flags, 'dep'),
+          status: (flagString(flags, 'status') as TaskStatus | undefined) ?? 'queued',
+        }),
+      });
+      out(res.task, () => process.stdout.write(`Queued task ${res.task.id}: "${res.task.title}"\n`));
+      return;
+    }
+    const id = positionals[2];
+    if (!id) throw new Error(`Task ID required for "task ${sub}".`);
+    if (sub === 'status') {
+      const next = positionals[3] as TaskStatus | undefined;
+      if (!next) throw new Error('Usage: agentic task status <id> <queued|in-progress|blocked|completed|failed>');
+      const res = await apiRequest<{ task: DashboardSnapshot['tasks'][number] }>(
+        `/api/tasks/${encodeURIComponent(id)}`,
+        { method: 'PATCH', body: JSON.stringify({ status: next }) },
+      );
+      out(res.task, () => process.stdout.write(`${res.task.id} → ${res.task.status}\n`));
+      return;
+    }
+    if (sub === 'assign') {
+      const target = positionals[3];
+      if (!target) throw new Error('Usage: agentic task assign <id> <agentId|none>');
+      const res = await apiRequest<{ task: DashboardSnapshot['tasks'][number] }>(
+        `/api/tasks/${encodeURIComponent(id)}`,
+        { method: 'PATCH', body: JSON.stringify({ assignedAgentId: target === 'none' ? null : target }) },
+      );
+      out(res.task, () => process.stdout.write(`${res.task.id} → ${res.task.assignedAgentId ?? 'unassigned'}\n`));
+      return;
+    }
+    if (sub === 'update') {
+      const patch: Record<string, unknown> = {};
+      if (flagString(flags, 'title')) patch.title = flagString(flags, 'title');
+      if (flagString(flags, 'desc') !== undefined) patch.description = flagString(flags, 'desc');
+      if (flagString(flags, 'status')) patch.status = flagString(flags, 'status');
+      if (flagString(flags, 'agent') !== undefined) patch.assignedAgentId = flagString(flags, 'agent') === 'none' ? null : flagString(flags, 'agent');
+      if (flagString(flags, 'role') !== undefined) patch.requiredRole = flagString(flags, 'role') === 'none' ? null : flagString(flags, 'role');
+      if (flagString(flags, 'error') !== undefined) patch.lastError = flagString(flags, 'error') === 'none' ? null : flagString(flags, 'error');
+      const res = await apiRequest<{ task: DashboardSnapshot['tasks'][number] }>(
+        `/api/tasks/${encodeURIComponent(id)}`,
+        { method: 'PATCH', body: JSON.stringify(patch) },
+      );
+      out(res.task, () => process.stdout.write(`Updated ${res.task.id} (${res.task.status})\n`));
+      return;
+    }
+    if (sub === 'delete') {
+      await apiRequest(`/api/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      out({ deleted: id }, () => process.stdout.write(`Deleted task ${id}.\n`));
+      return;
+    }
+    throw new Error(`Unknown task subcommand: ${sub}`);
+  }
+
+  // Usage
+  if (cmd === 'usage') {
+    const snap = await apiRequest<DashboardSnapshot>('/api/state');
+    const by = flagString(flags, 'by') || 'provider';
+    const totals = new Map<string, { tokens: number; cost: number; unpriced: number; req: number }>();
+    for (const r of snap.usage) {
+      const key =
+        by === 'credential'
+          ? r.credentialId
+          : by === 'model'
+            ? r.modelId
+            : by === 'agent'
+              ? r.agentId || 'system'
+              : by === 'task'
+                ? r.taskId || 'unscoped'
+                : r.provider;
+      const cur = totals.get(key) ?? { tokens: 0, cost: 0, unpriced: 0, req: 0 };
+      cur.tokens += r.totalTokens;
+      cur.req += 1;
+      if (r.costUsd === null) cur.unpriced += 1;
+      else cur.cost += r.costUsd;
+      totals.set(key, cur);
+    }
+    const rows = Array.from(totals.entries()).map(([key, v]) => ({ key, ...v }));
+    out(rows, () => {
+      if (rows.length === 0) {
+        process.stdout.write('No usage recorded yet.\n');
+        return;
+      }
+      for (const r of rows) {
+        process.stdout.write(
+          `${r.key}  ${formatTokens(r.tokens)} tok  ${r.unpriced === r.req ? 'Unpriced' : formatUsd(r.cost)}  ${r.req} req\n`,
+        );
+      }
+    });
+    return;
+  }
+
+  // Pricing
+  if (cmd === 'pricing') {
+    if (!sub || sub === 'list') {
+      const snap = await apiRequest<DashboardSnapshot>('/api/state');
+      out(snap.pricing, () => {
+        if (snap.pricing.length === 0) {
+          process.stdout.write('No pricing tables configured.\n');
+          return;
+        }
+        for (const p of snap.pricing) {
+          process.stdout.write(`${p.provider}  ${p.modelId}  v${p.version}  in=$${p.inputPerMillionUsd}/M  out=$${p.outputPerMillionUsd}/M  (${p.sourceNote})\n`);
+        }
+      });
+      return;
+    }
+    if (sub === 'set') {
+      const provider = flagString(flags, 'provider') as ProviderKind | undefined;
+      const modelId = flagString(flags, 'model');
+      const input = flagString(flags, 'input');
+      const output = flagString(flags, 'output');
+      const sourceNote = flagString(flags, 'source');
+      if (!provider || !modelId || input === undefined || output === undefined || !sourceNote) {
+        throw new Error('Usage: agentic pricing set --provider <kind> --model <id> --input <n> --output <n> [--cached <n>] --source "<note>"');
+      }
+      const res = await apiRequest<{ pricing: DashboardSnapshot['pricing'][number] }>('/api/pricing', {
+        method: 'POST',
+        body: JSON.stringify({
+          provider,
+          modelId,
+          inputPerMillionUsd: Number(input),
+          outputPerMillionUsd: Number(output),
+          cachedInputPerMillionUsd: flagString(flags, 'cached') !== undefined ? Number(flagString(flags, 'cached')) : null,
+          sourceNote,
+        }),
+      });
+      out(res.pricing, () => process.stdout.write(`Saved pricing v${res.pricing.version} for ${res.pricing.modelId}.\n`));
+      return;
+    }
+    throw new Error('Usage: agentic pricing <list|set>');
+  }
+
+  // Spending limits
+  if (cmd === 'limits' && sub === 'set') {
+    const patch: Record<string, unknown> = {};
+    const dUsd = flagString(flags, 'daily-usd');
+    const mUsd = flagString(flags, 'monthly-usd');
+    const dTok = flagString(flags, 'daily-tokens');
+    const alertPct = flagString(flags, 'alert-pct');
+    if (dUsd !== undefined) patch.dailyUsd = dUsd === 'none' || dUsd === 'null' ? null : Number(dUsd);
+    if (mUsd !== undefined) patch.monthlyUsd = mUsd === 'none' || mUsd === 'null' ? null : Number(mUsd);
+    if (dTok !== undefined) patch.dailyTokens = dTok === 'none' || dTok === 'null' ? null : Number(dTok);
+    if (alertPct !== undefined) patch.alertThresholdPercent = Number(alertPct);
+    const res = await apiRequest<{ settings: DashboardSnapshot['settings'] }>('/api/settings', {
+      method: 'PATCH',
+      body: JSON.stringify({ spendingLimits: patch }),
+    });
+    out(res.settings.spendingLimits, () =>
+      process.stdout.write(`Updated spending limits: ${JSON.stringify(res.settings.spendingLimits)}\n`),
+    );
+    return;
+  }
+
+  // Activity
+  if (cmd === 'activity') {
+    if (sub === 'clear') {
+      await apiRequest('/api/activity/clear', { method: 'POST' });
+      out({ cleared: true }, () => process.stdout.write('Cleared operational activity log.\n'));
+      return;
+    }
+    const snap = await apiRequest<DashboardSnapshot>('/api/state');
+    const filtered = filterActivityEvents(snap.activity, {
+      type: (flagString(flags, 'type') as DashboardSnapshot['activity'][number]['type'] | '') || '',
+      provider: (flagString(flags, 'provider') as ProviderKind | '') || '',
+      agentId: flagString(flags, 'agent'),
+      modelId: flagString(flags, 'model'),
+      taskId: flagString(flags, 'task'),
+      search: flagString(flags, 'search'),
+    });
+    const limit = flagString(flags, 'limit') ? Number(flagString(flags, 'limit')) : 50;
+    const sliced = filtered.slice(0, limit);
+    out(sliced, () => {
+      if (sliced.length === 0) {
+        process.stdout.write('No matching activity events.\n');
+        return;
+      }
+      for (const e of sliced) {
+        process.stdout.write(`[${formatTs(e.timestamp)}] [${e.severity}] ${e.type}  ${e.summary}\n`);
+      }
+    });
+    return;
+  }
+
+  // Settings
+  if (cmd === 'settings') {
+    if (!sub || sub === 'get') {
+      const snap = await apiRequest<DashboardSnapshot>('/api/state');
+      const key = positionals[2];
+      if (!key) {
+        process.stdout.write(`${JSON.stringify(snap.settings, null, 2)}\n`);
+        return;
+      }
+      const parts = key.split('.').filter(Boolean);
+      let cursor: unknown = snap.settings;
+      for (const part of parts) {
+        if (part === '__proto__' || part === 'constructor' || part === 'prototype') {
+          throw new Error(`Disallowed setting key segment "${part}".`);
+        }
+        if (cursor === null || typeof cursor !== 'object' || !(part in (cursor as Record<string, unknown>))) {
+          throw new Error(`Setting "${key}" not found.`);
+        }
+        cursor = (cursor as Record<string, unknown>)[part];
+      }
+      out(cursor, () =>
+        process.stdout.write(`${typeof cursor === 'object' && cursor !== null ? JSON.stringify(cursor, null, 2) : String(cursor)}\n`),
+      );
+      return;
+    }
+    if (sub === 'set') {
+      let patch: Record<string, unknown> = {};
+      const rawJson = flagString(flags, 'json');
+      if (rawJson) {
+        const parsed = JSON.parse(rawJson) as unknown;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new Error('--json value must be a JSON object.');
+        }
+        patch = parsed as Record<string, unknown>;
+      } else {
+        const key = positionals[2];
+        const val = positionals[3];
+        if (!key || val === undefined) {
+          throw new Error('Usage: agentic settings set <dot.path> <value> OR --json \'{...}\'');
+        }
+        setNestedValue(patch, key, parseScalar(val));
+      }
+      const res = await apiRequest<{ settings: DashboardSnapshot['settings'] }>('/api/settings', {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      });
+      out(res.settings, () => process.stdout.write('Settings updated.\n'));
+      return;
+    }
+    throw new Error('Usage: agentic settings <get|set>');
+  }
+
+  throw new Error(`Unknown command "${cmd}". Run "agentic help" for usage.`);
+}
+
+main().catch((err) => {
+  process.stderr.write(`Error: ${err instanceof Error ? err.message : String(err)}\n`);
+  process.exit(1);
+});
