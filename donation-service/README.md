@@ -40,7 +40,7 @@ JSON body:
 }
 ```
 
-The callback URL is optional and, when supplied, is restricted to HTTP localhost / loopback. The Worker returns `authorizationUrl`, `reference`, `amount`, and `currency`. Open the authorization URL in the user's browser.
+The callback URL is optional and, when supplied, is restricted to HTTP localhost / loopback. The dashboard uses its local root URL; the app detects Paystack's returned transaction reference and opens the Donate view. The Worker returns `authorizationUrl`, `reference`, `amount`, and `currency`. Open the authorization URL in the user's browser.
 
 Paystack requires an email address to initialize a transaction. Amounts are provided in major currency units by the dashboard and converted to the minor units Paystack expects.
 
