@@ -136,3 +136,16 @@ export async function installSkillFromGitHub(repositoryUrl: string, skillPath = 
     await fs.rm(temp, { recursive: true, force: true }).catch(() => undefined);
   }
 }
+
+export async function readAgentSkillResource(name: string, relativePath: string): Promise<{ path: string; content: string }> {
+  const skill = (await listAgentSkills()).find(item => item.name === name);
+  if (!skill) throw new Error('Skill not found.');
+  const normalized = relativePath.replace(/\\\\/g, '/');
+  if (!normalized || normalized.startsWith('/') || normalized.split('/').some(part => !part || part === '.' || part === '..')) throw new Error('Invalid skill resource path.');
+  const root = await fs.realpath(skill.directory);
+  const target = await fs.realpath(path.resolve(root, normalized));
+  if (!target.startsWith(root + path.sep)) throw new Error('Skill resource escaped its skill directory.');
+  const stat = await fs.stat(target);
+  if (!stat.isFile() || stat.size > MAX_SKILL_FILE) throw new Error('Skill resources must be regular files up to 256 KB.');
+  return { path: normalized, content: await fs.readFile(target, 'utf8') };
+}
