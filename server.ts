@@ -1542,7 +1542,7 @@ async function startServer(): Promise<void> {
     try {
       const parsed = new URL(raw);
       if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash) return null;
-      return parsed.toString().replace(/\\/$/, '');
+      return parsed.toString().replace(/\/$/, '');
     } catch {
       return null;
     }
@@ -1580,7 +1580,7 @@ async function startServer(): Promise<void> {
     }
 
     const localPort = req.socket.localPort || store.getState().settings.defaultLocalPort;
-    const callbackUrl = `http://127.0.0.1:${localPort}/?donation_return=1#donate`;
+    const callbackUrl = `http://127.0.0.1:${localPort}/`;
 
     try {
       const upstream = await fetch(`${serviceUrl}/v1/donations/initialize`, {
