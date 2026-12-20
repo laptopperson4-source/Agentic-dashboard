@@ -1485,7 +1485,7 @@ async function startServer(): Promise<void> {
     }
   });
 
-  const port = Number(process.env.PORT) || 3000;
+  const port = Number(process.env.PORT) || store.getState().settings.defaultLocalPort;
   const host = process.env.HOST || (store.getState().settings.security.bindLocalhostOnly ? '127.0.0.1' : '0.0.0.0');
   store.setServerBinding(host, port);
   agentRuntime.start();
