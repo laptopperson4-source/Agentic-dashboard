@@ -163,8 +163,10 @@ export async function runAgentSkillScript(name: string, relativePath: string, ar
   const stat = await fs.stat(script);
   if (!stat.isFile() || stat.size > 2_000_000) throw new Error('Skill script must be a regular file up to 2 MB.');
   const ext = path.extname(script).toLowerCase();
+  const skillPython = process.platform === 'win32' ? path.join(root, '.venv', 'Scripts', 'python.exe') : path.join(root, '.venv', 'bin', 'python');
+  const pythonCommand = await fs.access(skillPython).then(() => skillPython).catch(() => process.platform === 'win32' ? 'python' : 'python3');
   const interpreters: Record<string, { command: string; prefix: string[] }> = {
-    '.py': { command: process.platform === 'win32' ? 'python' : 'python3', prefix: [script] },
+    '.py': { command: pythonCommand, prefix: [script] },
     '.js': { command: 'node', prefix: [script] },
     '.mjs': { command: 'node', prefix: [script] },
     '.cjs': { command: 'node', prefix: [script] },
