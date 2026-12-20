@@ -45,7 +45,7 @@ async function executeAgentTurn(params: {
   { role: 'user', content: 'Task: ' + params.task.title + '\n\nContext:\n' + params.task.description + '\n\nPerform the task using the available project tools when necessary. Return a substantive result, assumptions, blockers and verifiable next steps.' }
  ];
  let last = await runAgentCompletionCall({ provider: params.provider, apiKey: params.apiKey, baseUrl: params.baseUrl, modelId: params.modelId, messages, allowLoopback: params.allowLoopback, timeoutMs: params.timeoutMs });
- if (!last.ok || !last.text || !canUseTools) return last;
+ if (!last.ok || !last.text || (!canUseTools && !canInspectMedia)) return last;
  let inputTokens = last.inputTokens, outputTokens = last.outputTokens, cachedTokens = last.cachedTokens;
  for (let step = 0; step < 8; step++) {
   const request = parseToolRequest(last.text);
@@ -53,6 +53,7 @@ async function executeAgentTurn(params: {
   messages.push({ role: 'assistant', content: last.text });
   let toolResult: unknown;
   try {
+   if (request.name !== 'inspect_media' && !canUseTools) throw new Error('This agent role is not authorized to use project editing or command tools.');
    if (request.name === 'inspect_media') {
     const media = await prepareProjectMedia(request.path ?? '');
     toolResult = { path: media.path, mediaType: media.mediaType, note: media.note, parts: media.parts.length };
