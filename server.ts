@@ -1447,7 +1447,7 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/project/commands', async (req, res) => {
-    const parsed = z.object({ command: z.enum(['node-version', 'npm-version', 'project-build', 'project-lint', 'project-test', 'install-dependencies', 'git-status', 'git-diff']) }).safeParse(req.body);
+    const parsed = z.object({ command: z.enum(['node-version', 'npm-version', 'project-build', 'project-lint', 'install-dependencies', 'git-status', 'git-diff']) }).safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Select a command from the approved command catalogue.' });
       return;
