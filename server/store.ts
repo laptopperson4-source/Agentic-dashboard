@@ -255,7 +255,7 @@ export class AgenticStore {
       pricing: this.state.pricing,
       activity: this.state.activity,
       agentLogs: this.state.agentLogs,
-      agentMessages: this.state.agentMessages,
+      agentMessages: this.state.agentMessages.slice(0, 500),
       workspaceLocks: this.state.workspaceLocks,
       pendingApprovals: this.state.pendingApprovals,
       settings: this.state.settings,
