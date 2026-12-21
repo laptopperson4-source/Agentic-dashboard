@@ -2,6 +2,7 @@ import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import { z } from 'zod';
 import {
@@ -367,6 +368,7 @@ async function startServer(): Promise<void> {
   }
 
   const app = express();
+  let serverInstance: ReturnType<typeof app.listen> | null = null;
   app.disable('x-powered-by');
   app.use(express.json({ limit: '1mb' }));
   app.use('/api', (req, res, next) => {
@@ -396,10 +398,28 @@ async function startServer(): Promise<void> {
 
   app.post('/api/runtime/restart', (_req, res) => {
     try {
-      const result = agentRuntime.restartScheduler();
-      store.recordActivity({ type: 'config.updated', summary: 'Agent runtime scheduler restarted safely' });
+      agentRuntime.restartScheduler();
+      store.recordActivity({ type: 'config.updated', summary: 'Agent runtime process restart requested' });
       store.commit();
-      res.json({ ...result, running: true });
+      res.json({ restarting: true });
+      res.once('finish', () => {
+        serverInstance?.close(() => {
+          const entry = process.argv[1];
+          if (!entry) {
+            console.error('Runtime restart failed: server entry point could not be resolved.');
+            return;
+          }
+          const child = spawn(process.execPath, [...process.execArgv, entry], {
+            cwd: process.cwd(),
+            env: process.env,
+            detached: true,
+            stdio: 'ignore',
+          });
+          child.once('error', (error) => console.error('Runtime restart failed:', error.message));
+          child.unref();
+          setTimeout(() => process.exit(0), 150);
+        });
+      });
     } catch (error) {
       res.status(409).json({ error: error instanceof Error ? error.message : 'Runtime restart was blocked.' });
     }
@@ -2291,7 +2311,7 @@ Add architecture decisions, coding standards, test commands, and important const
   store.setServerBinding(host, port);
   agentRuntime.start();
 
-  app.listen(port, host, () => {
+  serverInstance = app.listen(port, host, () => {
     console.log(`Agentic Systems server listening on http://${host}:${port} (local target port: 7331)`);
   });
 }
