@@ -23,6 +23,7 @@ import type {
   UsageRecord,
 } from '../src/shared/types.ts';
 import { getVaultDescriptor } from './vault.ts';
+import { canAcquireWorkspaceLock } from './collaboration.ts';
 
 interface PersistedState {
   schemaVersion: number;
@@ -368,7 +369,7 @@ export class AgenticStore {
 
   acquireWorkspaceLock(entry: Omit<WorkspaceFileLock, 'acquiredAt'>): { acquired: boolean; lock: WorkspaceFileLock | null } {
     const existing = this.state.workspaceLocks.find((lock) => lock.path === entry.path);
-    if (existing && existing.taskId !== entry.taskId) return { acquired: false, lock: existing };
+    if (!canAcquireWorkspaceLock(this.state.workspaceLocks, entry.path, entry.taskId)) return { acquired: false, lock: existing ?? null };
     if (existing) return { acquired: true, lock: existing };
     const lock: WorkspaceFileLock = { ...entry, acquiredAt: new Date().toISOString() };
     this.state.workspaceLocks.push(lock);
