@@ -209,7 +209,7 @@ export async function installAgentSkillDependencies(name: string): Promise<{ ski
   const root = await fs.realpath(skill.directory);
   const exists = async (file: string) => fs.access(path.join(root, file)).then(() => true).catch(() => false);
   const commands: Array<{ command: string; args: string[]; label: string }> = [];
-  if (await exists('package.json')) commands.push({ command: 'npm', args: ['install', '--no-audit', '--no-fund'], label: 'install skill Node dependencies' });
+  if (await exists('package.json')) commands.push({ command: 'npm', args: ['install', '--ignore-scripts', '--no-audit', '--no-fund'], label: 'install skill Node dependencies without lifecycle scripts' });
   if (await exists('pyproject.toml') && await new Promise<boolean>(resolve => {
     const child = spawn('uv', ['--version'], { shell: false, windowsHide: true, stdio: 'ignore' });
     child.on('error', () => resolve(false)); child.on('close', code => resolve(code === 0));
