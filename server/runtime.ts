@@ -716,7 +716,6 @@ class AgentRuntime {
     if (planItems.length === 0 && children.length === 0) return null;
 
     const taskIdsByPlanIndex = new Map<number, string>();
-    const created: TaskRecord[] = [];
     const existingByTitle = new Map(children.map((item) => [item.title.toLowerCase(), item]));
     for (const item of planItems) {
       const existing = existingByTitle.get(item.title.toLowerCase());
@@ -751,7 +750,6 @@ class AgentRuntime {
       };
       state.tasks.unshift(delegated);
       children.push(delegated);
-      created.push(delegated);
       taskIdsByPlanIndex.set(item.index, id);
       store.recordAgentMessage({
         objectiveId: task.objectiveId,
@@ -797,7 +795,6 @@ class AgentRuntime {
       };
       state.tasks.unshift(fallbackTask);
       children.push(fallbackTask);
-      created.push(fallbackTask);
       primaryTasks = [fallbackTask];
       store.recordActivity({ type: 'task.created', summary: 'Coordinator fallback created a specialist analysis task', taskId: id, agentId: agent.id });
     }
@@ -828,7 +825,6 @@ class AgentRuntime {
       };
       state.tasks.unshift(helper);
       children.push(helper);
-      created.push(helper);
       store.recordAgentMessage({
         objectiveId: task.objectiveId,
         taskId: id,
