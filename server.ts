@@ -1756,6 +1756,7 @@ async function startServer(): Promise<void> {
     state.agents = (backup.agents as AgentInstance[]).map((agent) => ({
       ...agent,
       assignedModelId: agent.assignedModelId && restoredModelIds.has(agent.assignedModelId) ? agent.assignedModelId : null,
+      assignedCredentialId: agent.assignedCredentialId && credentialIds.has(agent.assignedCredentialId) ? agent.assignedCredentialId : null,
       status: agent.status === 'offline' || agent.status === 'retiring' ? agent.status : 'idle',
       currentTaskId: null,
     }));
