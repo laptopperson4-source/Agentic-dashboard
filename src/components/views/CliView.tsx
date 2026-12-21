@@ -24,6 +24,12 @@ const CLI_COMMANDS: CliCommandDoc[] = [
   { id: 'work-cancel', category: 'Conversation & orchestration', command: 'agentic work cancel <work-id>', summary: 'Cancel a queued or running work item without closing the surrounding conversation.', flags: '[--reason <reason>]', example: 'agentic work cancel <work-id> --reason "No longer needed"', status: 'Planned' },
   { id: 'work-follow', category: 'Conversation & orchestration', command: 'agentic work follow <work-id>', summary: 'Follow progress and receive the final result when background work completes.', flags: '[--json]', example: 'agentic work follow <work-id>', status: 'Planned' },
 
+  // Research and project resources
+  { id: 'web-search', category: 'Research & resources', command: 'agentic web search "<query>"', summary: 'Search the web for documentation, technical references, examples, datasets, and other sources relevant to the active project. Return source links and concise findings.', flags: '[--project <project-id>] [--depth <quick|standard|deep>] [--background]', example: 'agentic web search "official framework migration guide" --depth deep', status: 'Planned' },
+  { id: 'web-open', category: 'Research & resources', command: 'agentic web open <url>', summary: 'Open and inspect a web page, extract relevant content, and make the findings available to the current conversation or project task.', flags: '[--project <project-id>] [--extract <main|links|metadata>]', example: 'agentic web open <documentation-url> --extract main', status: 'Planned' },
+  { id: 'web-download', category: 'Research & resources', command: 'agentic web download <url>', summary: 'Download an accessible file from a URL into a selected project resource directory, subject to file-type, size, destination, and safety checks.', flags: '--to <project-relative-path> [--max-size <bytes>] [--sha256 <expected-hash>]', example: 'agentic web download <file-url> --to <project-relative-path>', status: 'Planned' },
+  { id: 'resource-list', category: 'Research & resources', command: 'agentic resource list', summary: 'List files and references acquired through web research for the selected project, including source URLs and download status.', flags: '[--project <project-id>] [--kind <kind>]', example: 'agentic resource list', status: 'Planned' },
+
   // Project workspace
   { id: 'project-list', category: 'Project workspace', command: 'agentic project list', summary: 'List registered project workspaces and show their paths and current selection.', flags: '[--json]', example: 'agentic project list', status: 'Planned' },
   { id: 'project-open', category: 'Project workspace', command: 'agentic project open <project-path>', summary: 'Open a local folder as the active project workspace.', flags: '[--name <project-name>]', example: 'agentic project open <project-path>', status: 'Planned' },
@@ -125,7 +131,7 @@ export const CliView: React.FC = () => {
     <div className="space-y-6">
       <SectionHeading
         title="CLI command reference"
-        description="The target command-line interface for the finished Agentic Systems. It covers continuous conversation, deferred work, project development, multimodal perception, skills, runtime operations, and administration. Commands marked Planned are part of the target interface and are not yet implemented."
+        description="The target command-line interface for the finished Agentic Systems. It covers continuous conversation, autonomous project resumption, deferred work, web research and downloads, project development, multimodal perception, skills, runtime operations, and administration. Commands marked Planned are part of the target interface and are not yet implemented."
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
