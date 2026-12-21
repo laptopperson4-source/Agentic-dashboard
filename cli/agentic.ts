@@ -465,9 +465,10 @@ async function main(): Promise<void> {
         }
       }
       const packageManifest = details.find((item) => item.file === 'package.json');
-      let packageData: { name?: string; scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string> } | null = null;
+      type ProjectPackageManifest = { name?: string; scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+      let packageData: ProjectPackageManifest | null = null;
       if (packageManifest) {
-        try { packageData = JSON.parse(packageManifest.content) as typeof packageData; } catch { packageData = null; }
+        try { packageData = JSON.parse(packageManifest.content) as ProjectPackageManifest; } catch { packageData = null; }
       }
       const result = {
         root: listing.root,
