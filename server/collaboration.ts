@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { AgentMessageRecord, TaskRecord } from '../src/shared/types.ts';
+import type { AgentInstance, AgentMessageRecord, TaskRecord, WorkspaceFileLock } from '../src/shared/types.ts';
 
 export function normalizeWorkspaceLockPath(input: string, platform = process.platform): string | null {
   const raw = input.trim();
@@ -62,4 +62,60 @@ export function dependencyResultContext(tasks: TaskRecord[], task: TaskRecord): 
   return dependencies.map((item) =>
     '- ' + item.title + ' [' + item.status + ']: ' + (item.result ?? item.lastError ?? 'No result recorded.').slice(0, 6000),
   ).join('\n');
+}
+
+
+export function canAcquireWorkspaceLock(
+  locks: WorkspaceFileLock[],
+  lockPath: string,
+  taskId: string,
+): boolean {
+  const existing = locks.find((lock) => lock.path === lockPath);
+  return !existing || existing.taskId === taskId;
+}
+
+export function validatePlanDependencyIndexes(
+  taskCount: number,
+  taskIndex: number,
+  dependencies: number[],
+): string | null {
+  if (new Set(dependencies).size !== dependencies.length) return 'Task dependencies cannot contain duplicates.';
+  for (const dependency of dependencies) {
+    if (!Number.isInteger(dependency) || dependency < 0 || dependency >= taskCount || dependency >= taskIndex) {
+      return 'Task dependency indexes must point to an earlier task in the same plan.';
+    }
+  }
+  return null;
+}
+
+export function getRetryBudget(retryMaxAttempts: number): number {
+  return Math.max(1, Math.min(11, Math.floor(retryMaxAttempts) + 1));
+}
+
+export function recoverInterruptedWork(
+  tasks: TaskRecord[],
+  agents: AgentInstance[],
+  locks: WorkspaceFileLock[],
+): boolean {
+  let changed = false;
+  for (const task of tasks) {
+    if (task.status === 'in-progress') {
+      task.status = 'queued';
+      task.assignedAgentId = null;
+      task.lastError = 'Recovered after runtime restart; returned to queue.';
+      changed = true;
+    }
+  }
+  for (const agent of agents) {
+    if (agent.status !== 'offline' && agent.status !== 'retiring') {
+      if (agent.status !== 'idle' || agent.currentTaskId !== null) changed = true;
+      agent.status = 'idle';
+      agent.currentTaskId = null;
+    }
+  }
+  if (locks.length > 0) {
+    locks.splice(0, locks.length);
+    changed = true;
+  }
+  return changed;
 }
