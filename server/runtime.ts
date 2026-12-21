@@ -5,7 +5,7 @@ import { getSecret } from './vault.ts';
 import { runAgentCompletionCall, type ProviderMessagePart } from './providers.ts';
 import { prepareProjectMedia, normalizeYouTubeVideoUrl } from './media-perception.ts';
 import { searchWeb, openWeb } from './web.ts';
-import { classifyProviderFailure, isModelEligibleForRole, roleCapabilityScore } from './model-routing.ts';
+import { classifyProviderFailure, isGeminiVideoInputModel, isModelEligibleForRole, roleCapabilityScore } from './model-routing.ts';
 import {
   listAgentSkills,
   readAgentSkill,
@@ -607,12 +607,12 @@ class AgentRuntime {
           const youtubeUrl = normalizeYouTubeVideoUrl(request.url ?? '');
           const state = store.getState();
           const candidates = state.models
-            .filter((item) => item.enabled && item.provider === 'google-gemini' && item.capabilities.includes('vision'))
+            .filter((item) => item.enabled && isGeminiVideoInputModel(item))
             .filter((item) => state.credentials.some((credential) => credential.id === item.credentialId && credential.enabled))
             .sort((a, b) => a.priority - b.priority || a.displayName.localeCompare(b.displayName));
           const selected = candidates[0];
           if (!selected) {
-            throw new Error('Watching online YouTube videos requires an enabled Google Gemini model with vision capability and an enabled credential.');
+            throw new Error('Watching online YouTube videos requires an enabled video-capable Google Gemini model and an enabled credential.');
           }
           const credential = state.credentials.find((item) => item.id === selected.credentialId);
           const apiKey = credential ? getSecret(credential.id) : null;
