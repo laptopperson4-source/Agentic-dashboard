@@ -284,7 +284,10 @@ class AgentRuntime {
             ? '\n\nYou have a scoped project workspace tool interface. When an actual file or command operation is needed, respond with ONLY one JSON object: {"type":"tool","name":"list_files","path":""}, {"type":"tool","name":"read_file","path":"relative/path"}, {"type":"tool","name":"write_file","path":"relative/path","content":"complete file contents"}, or {"type":"tool","name":"run_command","command":"project-build"}. Approved command IDs are node-version, npm-version, project-build, project-lint, install-dependencies, git-status, git-diff. For manifest-aware setup, request {"type":"tool","name":"install_dependencies"}; it detects supported package manifests and installs dependencies only when the dependency-install permission is enabled. Paths are relative to the configured project root. Never use absolute paths, parent traversal, secrets, .env files, or hidden credential stores. Tool calls are executed under the user\'s project permissions and approval policy. After receiving a tool result, continue with the next tool call or return a concise final answer. Do not claim an operation succeeded unless its tool result confirms success. Limit changes to files required by the task; inspect before editing and verify after editing.'
             : '') +
           (canUseCollaboration
-            ? '\\n\\nCollaboration tools: {\"type\":\"tool\",\"name\":\"send_message\",\"kind\":\"finding|question|answer|status\",\"content\":\"...\",\"toAgentId\":null} shares durable findings; {\"type\":\"tool\",\"name\":\"get_task_results\"} reads completed results and objective task status; {\"type\":\"tool\",\"name\":\"list_messages\"} reads messages. The Coordinator alone may delegate with {\"type\":\"tool\",\"name\":\"delegate_task\",\"title\":\"...\",\"description\":\"...\",\"requiredRole\":\"researcher|developer|reviewer|tester|debugger|architect\",\"dependsOnTaskIds\":[],\"useHelperPool\":true}. Delegated tasks execute independently and return durable results. Do not duplicate work already delegated; inspect results before finalizing.'
+            ? '\n\nCollaboration tools: {"type":"tool","name":"send_message","kind":"finding|question|answer|status","content":"...","toAgentId":null} shares durable findings; {"type":"tool","name":"get_task_results"} reads objective task status and results; {"type":"tool","name":"list_messages"} reads messages. The Coordinator alone may delegate with {"type":"tool","name":"delegate_task","title":"...","description":"...","requiredRole":"researcher|developer|reviewer|tester|debugger|architect","dependsOnTaskIds":[],"useHelperPool":true}. After delegating all work, call {"type":"tool","name":"finalize_objective"} exactly once to queue the final Coordinator synthesis task. Delegated tasks execute independently. Do not duplicate work already delegated; inspect results before finalizing.'
+            : '') +
+          (params.role === 'coordinator' && params.task.title.startsWith('Synthesize objective results:')
+            ? '\n\nThis is the final synthesis task. Do not delegate or create more tasks. Read all task results and shared messages, resolve contradictions, and produce the complete integrated deliverable.'
             : ''),
       },
       ...(canInspectMedia
@@ -312,7 +315,8 @@ class AgentRuntime {
           params.task.title +
           '\n\nContext:\n' +
           params.task.description +
-          '\n\nPerform the task using the available project tools when necessary. Return a substantive result, assumptions, blockers and verifiable next steps.',
+          this.buildCollaborationContext(params.task) +
+          '\n\nPerform the task using the available project and collaboration tools when necessary. Return a substantive result, assumptions, blockers and verifiable next steps.',
       },
     ];
 
