@@ -325,7 +325,7 @@ function mergeDiscoveredModels(
         createdAt: now,
         updatedAt: now,
       };
-      record.assignedRole = allocateNextModelRole(state.models, record);
+      record.assignedRole = null;
       state.models.push(record);
       added += 1;
     }
