@@ -106,7 +106,7 @@ function parseToolRequest(
       return { name: value.name, command: value.command };
     }
     if (value.name === 'delegate_task' && typeof value.title === 'string') {
-      const validRoles = ['architect', 'researcher', 'developer', 'reviewer', 'tester', 'debugger', 'coordinator'];
+      const validRoles = ['architect', 'researcher', 'developer', 'reviewer', 'tester', 'debugger'];
       return {
         name: value.name,
         title: value.title.trim().slice(0, 160),
@@ -432,7 +432,7 @@ class AgentRuntime {
             toolResult = { task: existing, alreadyQueued: true };
           } else {
             const now = new Date().toISOString();
-            const dependencies = [params.task.id, ...state.tasks.filter((item) => item.objectiveId === params.task.objectiveId && item.id !== params.task.id && item.requiredRole !== 'coordinator').map((item) => item.id)];
+            const dependencies = [params.task.id, ...state.tasks.filter((item) => item.objectiveId === params.task.objectiveId && item.id !== params.task.id && !item.title.startsWith('Synthesize objective results:')).map((item) => item.id)];
             const synthesis: TaskRecord = {
               id: 'tsk_' + crypto.randomUUID().slice(0, 10),
               objectiveId: params.task.objectiveId,
@@ -633,6 +633,7 @@ class AgentRuntime {
     const hasUsableCredential = (model: ModelRecord) =>
       model.enabled &&
       model.available &&
+      model.healthStatus !== 'unreachable' &&
       s.credentials.some((credential) => credential.id === model.credentialId && credential.enabled && getSecret(credential.id));
     const hasCapacity = (model: ModelRecord) => {
       const live = s.agents.filter((agent) => agent.status !== 'offline' && agent.status !== 'retiring' && agent.assignedModelId === model.id);
@@ -778,7 +779,7 @@ class AgentRuntime {
       initial,
       ...(initial.fallbackModelId ? s.models.filter((m) => m.id === initial.fallbackModelId) : []),
       ...s.models
-        .filter((m) => m.id !== initial.id && m.enabled && m.available)
+        .filter((m) => m.id !== initial.id && m.enabled && m.available && m.healthStatus !== 'unreachable')
         .sort((a, b) => {
           const fallbackRank = (model: ModelRecord) =>
             model.assignedRole === 'helper' ? 0 : model.assignedRole === null ? 1 : 2;
@@ -792,7 +793,9 @@ class AgentRuntime {
     const attemptModels = models.length
       ? Array.from({ length: maxAttempts }, (_, index) => models[index % models.length])
       : [];
+    const nonRetryableModels = new Set<string>();
     for (const m of attemptModels) {
+      if (nonRetryableModels.has(m.id)) continue;
       const c = s.credentials.find((x) => x.id === m.credentialId && x.enabled);
       const key = c ? getSecret(c.id) : null;
       if (!c || !key) continue;
@@ -912,6 +915,9 @@ class AgentRuntime {
       }
 
       error = result.error ?? 'Provider returned no output.';
+      if (result.statusCode !== null && result.statusCode >= 400 && result.statusCode < 500 && ![408, 409, 425, 429].includes(result.statusCode)) {
+        nonRetryableModels.add(m.id);
+      }
       m.healthStatus = result.rateLimited ? 'degraded' : 'unreachable';
       m.lastCheckedAt = new Date().toISOString();
       m.lastError = error;
