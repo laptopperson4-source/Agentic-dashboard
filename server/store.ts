@@ -2,9 +2,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Response } from 'express';
+import { ALL_AGENT_ROLES } from '../src/shared/types.ts';
 import type {
   ActivityEvent,
-  ALL_AGENT_ROLES,
   ActivityEventType,
   AgentInstance,
   AgentLogEntry,
