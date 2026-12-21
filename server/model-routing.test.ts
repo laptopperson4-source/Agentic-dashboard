@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { allocateNextModelRole, classifyModelTaskType, classifyProviderFailure, inferModelCapabilities, isModelEligibleForRole, normalizeModelRoleAssignments, roleCapabilityScore } from './model-routing.ts';
+import { classifyModelTaskType, classifyProviderFailure, inferModelCapabilities, isModelEligibleForRole, normalizeModelRoleAssignments, roleCapabilityScore } from './model-routing.ts';
 import type { ModelRecord } from '../src/shared/types.ts';
 
 const model = (modelId: string, capabilities: ModelRecord['capabilities'] = [], capabilitiesSource: ModelRecord['capabilitiesSource'] = 'unknown'): Pick<ModelRecord, 'modelId' | 'capabilities' | 'capabilitiesSource'> => ({ modelId, capabilities, capabilitiesSource });
@@ -42,21 +42,44 @@ test('provider failures are classified into credential, model, rate-limit and tr
 });
 
 
-test('role allocation skips non-chat models and fills core roles only with eligible chat models', () => {
+test('automatic role assignments match model capabilities and exclude non-chat endpoints', () => {
+  const makeRecord = (modelId: string, capabilities: ModelRecord['capabilities'], assignedRole: ModelRecord['assignedRole'], source: ModelRecord['roleAssignmentSource'] = 'automatic'): ModelRecord => ({
+    id: modelId,
+    modelId,
+    displayName: modelId,
+    provider: 'groq',
+    credentialId: 'cred',
+    enabled: true,
+    isCustom: false,
+    available: true,
+    capabilities,
+    capabilitiesSource: 'provider-reported',
+    contextWindow: null,
+    preferredRoles: [],
+    assignedRole,
+    roleAssignmentSource: source,
+    priority: 1,
+    fallbackModelId: null,
+    healthStatus: 'healthy',
+    lastCheckedAt: null,
+    lastError: null,
+    createdAt: '',
+    updatedAt: '',
+  });
   const models = [
-    { ...model('whisper-large-v3'), assignedRole: 'developer' as const },
-    { ...model('canopylabs/orpheus-v1-english'), assignedRole: 'architect' as const },
+    makeRecord('whisper-large-v3', ['transcription'], 'developer'),
+    makeRecord('canopylabs/orpheus-v1-english', ['audio-output'], 'architect'),
+    makeRecord('generic-chat', ['general-text'], 'reviewer'),
+    makeRecord('coding-model', ['coding', 'general-text'], 'architect'),
+    makeRecord('tool-aware-model', ['tool-calling', 'general-text'], 'developer'),
+    makeRecord('manually-selected-model', ['general-text'], 'coordinator', 'manual'),
   ];
-  assert.equal(allocateNextModelRole(models, model('openai/gpt-oss-20b')), 'researcher');
-  assert.equal(allocateNextModelRole([], model('coding-model', ['coding'])), 'developer');
-  assert.equal(allocateNextModelRole([], model('tool-aware-model', ['tool-calling'])), 'coordinator');
-  assert.equal(allocateNextModelRole(models, model('whisper-large-v3')), null);
-  const normalized = [
-    ...models,
-    { ...model('openai/gpt-oss-20b'), assignedRole: null },
-  ].map((item) => ({ ...item, id: item.modelId, displayName: item.modelId, provider: 'groq' as const, credentialId: 'cred', enabled: true, isCustom: false, available: true, contextWindow: null, preferredRoles: [], priority: 1, fallbackModelId: null, healthStatus: 'healthy' as const, lastCheckedAt: null, lastError: null, createdAt: '', updatedAt: '' }));
-  normalizeModelRoleAssignments(normalized);
-  assert.equal(normalized[0].assignedRole, null);
-  assert.equal(normalized[1].assignedRole, null);
-  assert.equal(normalized[2].assignedRole, 'researcher');
+  normalizeModelRoleAssignments(models);
+  assert.equal(models[0].assignedRole, null);
+  assert.equal(models[1].assignedRole, null);
+  assert.equal(models[3].assignedRole, 'developer');
+  assert.equal(models[4].assignedRole, 'coordinator');
+  assert.equal(models[5].assignedRole, 'coordinator');
+  assert.equal(models[5].roleAssignmentSource, 'manual');
+  assert.equal(models[2].assignedRole, 'architect');
 });
