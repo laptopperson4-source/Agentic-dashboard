@@ -141,6 +141,7 @@ test('scheduler wait diagnostics explain dependencies, model eligibility, creden
   assert.match(getDispatchWaitReason({ ...base, dependencyPending: true }) ?? '', /dependencies/);
   assert.match(getDispatchWaitReason({ ...base, eligibleModelCount: 0 }) ?? '', /compatible chat model/);
   assert.match(getDispatchWaitReason({ ...base, credentialedModelCount: 0 }) ?? '', /credential/);
+  assert.match(getDispatchWaitReason({ ...base, coolingModelCount: 1 }) ?? '', /cooling down/);
   assert.match(getDispatchWaitReason({ ...base, capacityAvailable: false }) ?? '', /concurrent-instance/);
   assert.match(getDispatchWaitReason({ ...base, agentAvailable: false, autoSpawn: false }) ?? '', /spawning/);
 });
