@@ -383,13 +383,13 @@ export const CliView: React.FC = () => {
     <div className="space-y-6">
       <SectionHeading
         title="CLI command reference"
-        description="Complete terminal reference for Agentic Systems. Every dashboard operation, safety policy, log stream, and objective workflow is available through the CLI."
+        description="Reference for the supported Agentic Systems terminal commands, including runtime status, providers, models, agents, tasks, safety approvals, usage, and activity."
       />
 
       {/* Quick invocation bar */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
         <CliSnippet label="Run" command="npm run agentic -- <command>" />
-        <CliSnippet label="URL" command="AGENTIC_URL=http://127.0.0.1:3000 npm run agentic -- status" />
+        <CliSnippet label="Custom URL" command="npm run agentic -- --url http://127.0.0.1:7331 status" />
       </div>
 
       {/* Global flags strip */}
