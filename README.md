@@ -43,6 +43,10 @@ npm run agentic -- work resume <objective-or-task-id>
 npm run agentic -- work follow <objective-or-task-id>
 npm run agentic -- skills list
 npm run agentic -- skills read <skill-name>
+npm run agentic -- files search "function createTask" --glob "*.ts"
+npm run agentic -- build
+npm run agentic -- test
+npm run agentic -- lint
 npm run agentic -- work list
 ```
 
