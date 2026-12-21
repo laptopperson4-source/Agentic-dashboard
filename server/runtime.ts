@@ -720,7 +720,7 @@ class AgentRuntime {
         : undefined;
       const role = t.requiredRole ?? agent?.role ?? 'developer';
       let model = agent?.assignedModelId
-        ? s.models.find((m) => m.id === agent!.assignedModelId && m.enabled && m.available)
+        ? s.models.find((m) => m.id === agent!.assignedModelId && m.enabled && m.available && m.healthStatus !== 'unreachable')
         : undefined;
       model = model ?? this.modelFor(role, t.useHelperPool === true);
       if (!model) continue;
@@ -786,7 +786,7 @@ class AgentRuntime {
 
     const models = [
       initial,
-      ...(initial.fallbackModelId ? s.models.filter((m) => m.id === initial.fallbackModelId) : []),
+      ...(initial.fallbackModelId ? s.models.filter((m) => m.id === initial.fallbackModelId && m.enabled && m.available && m.healthStatus !== 'unreachable') : []),
       ...s.models
         .filter((m) => m.id !== initial.id && m.enabled && m.available && m.healthStatus !== 'unreachable')
         .sort((a, b) => {
@@ -797,7 +797,7 @@ class AgentRuntime {
     ].filter((m, i, arr) => arr.findIndex((x) => x.id === m.id) === i);
 
     let error = 'No usable provider credential or model endpoint.';
-    const maxAttempts = Math.max(1, s.settings.runtime.retryMaxAttempts + 1);
+    const maxAttempts = getRetryBudget(s.settings.runtime.retryMaxAttempts);
     let attempts = 0;
     const attemptModels = models.length
       ? Array.from({ length: maxAttempts }, (_, index) => models[index % models.length])
