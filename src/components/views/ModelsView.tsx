@@ -137,7 +137,7 @@ export const ModelsView: React.FC<ModelsViewProps> = ({ snapshot, onSnapshot, on
     setEditFallback(model.fallbackModelId ?? '');
     setEditCaps(model.capabilities);
     setEditRoles(model.preferredRoles);
-    setEditAssignedRole(model.assignedRole ?? 'helper');
+    setEditAssignedRole(model.assignedRole);
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
@@ -511,9 +511,10 @@ export const ModelsView: React.FC<ModelsViewProps> = ({ snapshot, onSnapshot, on
             </div>
           </Field>
           <Field label="Exclusive agent role (occupied roles swap assignments)">
-            <Select value={editAssignedRole ?? 'helper'} onChange={(value) => setEditAssignedRole(value as ModelRecord['assignedRole'])} options={[
+            <Select value={editAssignedRole ?? 'unassigned'} onChange={(value) => setEditAssignedRole(value === 'unassigned' ? null : value as ModelRecord['assignedRole'])} options={[
               ...ALL_AGENT_ROLES.map((role) => { const owner = snapshot.models.find((candidate) => candidate.id !== editTarget?.id && candidate.assignedRole === role.id); return { value: role.id, label: owner ? `${role.label} — swap with ${owner.displayName}` : role.label }; }),
               { value: 'helper', label: 'Helper (shared role)' },
+              { value: 'unassigned', label: 'Unassigned (general fallback)' },
             ]} />
           </Field>
           <Field label="Preferred agent roles (legacy routing hints)">
