@@ -48,11 +48,28 @@ export function roleCapabilityScore(model: Pick<ModelRecord, 'capabilities'>, ro
   return index < 0 ? preference[role].length : index;
 }
 
+function getRateLimitCooldownMs(error: string | null): number {
+  const message = error ?? '';
+  const retryHints = [
+    /please try again in\s+([\d.]+)\s*(?:seconds?|secs?|s)\b/i,
+    /retry(?:\s+after|\s+in)\s+([\d.]+)\s*(?:seconds?|secs?|s)\b/i,
+    /retry-after\s*[:=]\s*([\d.]+)/i,
+  ];
+  for (const pattern of retryHints) {
+    const match = message.match(pattern);
+    const seconds = match ? Number(match[1]) : Number.NaN;
+    if (Number.isFinite(seconds) && seconds > 0) {
+      return Math.min(15 * 60_000, Math.max(20_000, Math.ceil(seconds * 1000) + 2_000));
+    }
+  }
+  return 20_000;
+}
+
 export function classifyProviderFailure(statusCode: number | null, error: string | null, rateLimited = false): {
   kind: ProviderFailureKind; retryable: boolean; modelScoped: boolean; cooldownMs: number;
 } {
   const message = (error ?? '').toLowerCase();
-  if (rateLimited || statusCode === 429) return { kind: 'rate-limited', retryable: true, modelScoped: false, cooldownMs: 20_000 };
+  if (rateLimited || statusCode === 429) return { kind: 'rate-limited', retryable: true, modelScoped: false, cooldownMs: getRateLimitCooldownMs(error) };
   if (statusCode === 401 || statusCode === 403 || /invalid api key|unauthorized|authentication failed/.test(message)) {
     return { kind: 'authentication', retryable: false, modelScoped: false, cooldownMs: 60_000 };
   }

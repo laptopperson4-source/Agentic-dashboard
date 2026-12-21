@@ -10,6 +10,7 @@ import {
   getDispatchWaitReason,
   normalizeWorkspaceLockPath,
   isHelperCrossCheckTitle,
+  isCoordinatorSynthesisTitle,
   normalizeCoordinatorPlan,
   validateCoordinatorDelegation,
   recoverInterruptedWork,
@@ -173,4 +174,18 @@ test('helper cross-check plan titles are recognized regardless of capitalization
   assert.equal(isHelperCrossCheckTitle('Independent Helper cross-check'), true);
   assert.equal(isHelperCrossCheckTitle('Independent Helper Cross-Check'), true);
   assert.equal(isHelperCrossCheckTitle('Backend architecture review'), false);
+});
+
+
+test('Coordinator synthesis titles are recognized and excluded from specialist delegation', () => {
+  assert.equal(isCoordinatorSynthesisTitle('Risk Synthesis & Reporting'), true);
+  assert.equal(isCoordinatorSynthesisTitle('Synthesize objective results: Audit'), true);
+  assert.equal(isCoordinatorSynthesisTitle('Backend Architecture Audit'), false);
+  assert.equal(isCoordinatorSynthesisTitle('Review the synthesis engine architecture'), false);
+  const root = { ...task('coordinator'), status: 'in-progress' as const };
+  const backend = { ...task('backend'), parentTaskId: root.id, useHelperPool: false };
+  const frontend = { ...task('frontend'), parentTaskId: root.id, useHelperPool: false };
+  const helper = { ...task('helper'), parentTaskId: root.id, useHelperPool: true };
+  const synthesis = { ...task('synthesis'), title: 'Risk Synthesis & Reporting', parentTaskId: root.id, useHelperPool: false };
+  assert.equal(validateCoordinatorDelegation([root, backend, frontend, helper, synthesis], root.id), null);
 });

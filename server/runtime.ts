@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { canAcquireWorkspaceMutationLease, canWriteWithWorkspaceLease, dependencyResultContext, evaluateTaskDependencies, getDispatchWaitReason, getRetryBudget, normalizeWorkspaceLockPath, isHelperCrossCheckTitle, normalizeCoordinatorPlan, recoverInterruptedWork, validateCoordinatorDelegation, validateTaskDependencies, visibleAgentMessages } from './collaboration.ts';
+import { canAcquireWorkspaceMutationLease, canWriteWithWorkspaceLease, dependencyResultContext, evaluateTaskDependencies, getDispatchWaitReason, getRetryBudget, normalizeWorkspaceLockPath, isHelperCrossCheckTitle, isCoordinatorSynthesisTitle, normalizeCoordinatorPlan, recoverInterruptedWork, validateCoordinatorDelegation, validateTaskDependencies, visibleAgentMessages } from './collaboration.ts';
 import { store } from './store.ts';
 import { getSecret } from './vault.ts';
 import { runAgentCompletionCall, type ProviderMessagePart } from './providers.ts';
@@ -710,16 +710,18 @@ class AgentRuntime {
     }
 
     const state = store.getState();
+    const plannedSynthesis = planItems.find((item) => isCoordinatorSynthesisTitle(item.title)) ?? null;
+    const workPlanItems = planItems.filter((item) => !isCoordinatorSynthesisTitle(item.title));
     const children = state.tasks.filter((item) =>
       item.objectiveId === task.objectiveId &&
       item.parentTaskId === task.id &&
-      !item.title.startsWith('Synthesize objective results:'),
+      !isCoordinatorSynthesisTitle(item.title),
     );
-    if (planItems.length === 0 && children.length === 0) return null;
+    if (workPlanItems.length === 0 && children.length === 0) return null;
 
     const taskIdsByPlanIndex = new Map<number, string>();
     const existingByTitle = new Map(children.map((item) => [item.title.toLowerCase(), item]));
-    for (const item of planItems) {
+    for (const item of workPlanItems) {
       const helperWorkstream = isHelperCrossCheckTitle(item.title);
       const existing = helperWorkstream
         ? children.find((child) => child.useHelperPool || isHelperCrossCheckTitle(child.title))
@@ -854,15 +856,24 @@ class AgentRuntime {
     if (delegationError) return null;
 
     const synthesisTitle = 'Synthesize objective results:';
-    let synthesis = state.tasks.find((item) => item.objectiveId === task.objectiveId && item.title.startsWith(synthesisTitle));
+    let synthesis = state.tasks.find((item) =>
+      item.objectiveId === task.objectiveId &&
+      item.parentTaskId === task.id &&
+      (item.title.startsWith(synthesisTitle) ||
+        (plannedSynthesis !== null && item.title.toLowerCase() === plannedSynthesis.title.toLowerCase())),
+    );
     const dependencies = [...new Set([task.id, ...children.map((item) => item.id)])];
+    const synthesisDescription = [
+      plannedSynthesis?.description,
+      'Review all delegated task results using get_task_results and list_messages. Resolve contradictions, identify failed or blocked work, explain their impact and produce the best possible integrated deliverable. Clearly mark incomplete work; never claim full completion when any required task failed. Do not delegate further tasks.',
+    ].filter(Boolean).join('\n\n');
     if (!synthesis) {
       const now = new Date().toISOString();
       synthesis = {
         id: 'tsk_' + crypto.randomUUID().slice(0, 10),
         objectiveId: task.objectiveId,
-        title: synthesisTitle + ' ' + (state.objectives.find((item) => item.id === task.objectiveId)?.title ?? 'Objective'),
-        description: 'Review all delegated task results using get_task_results and list_messages. Resolve contradictions, identify failed or blocked work, explain its impact and produce the best possible integrated deliverable. Clearly mark incomplete work; never claim full completion when any required task failed. Do not delegate further tasks.',
+        title: synthesisTitle + ' ' + (plannedSynthesis?.title ?? state.objectives.find((item) => item.id === task.objectiveId)?.title ?? 'Objective'),
+        description: synthesisDescription,
         status: 'queued',
         assignedAgentId: null,
         dependsOnTaskIds: dependencies,
@@ -892,6 +903,9 @@ class AgentRuntime {
       });
       store.recordActivity({ type: 'task.created', summary: 'Coordinator fallback queued final synthesis', taskId: synthesis.id, agentId: agent.id });
     } else {
+      synthesis.title = synthesisTitle + ' ' + (plannedSynthesis?.title ?? synthesis.title.replace(/^Synthesize objective results:\s*/i, ''));
+      synthesis.description = synthesisDescription;
+      synthesis.requiredRole = 'coordinator';
       synthesis.dependsOnTaskIds = dependencies;
       synthesis.runAfterFailures = true;
       synthesis.updatedAt = new Date().toISOString();
