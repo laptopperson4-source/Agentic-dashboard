@@ -330,6 +330,13 @@ function mergeDiscoveredModels(
       added += 1;
     }
   }
+  // Allocate after the complete provider response is processed so specialist models
+  // are matched against all currently vacant roles, not just discovery order.
+  for (const model of state.models) {
+    if (model.assignedRole === null && isModelEligibleForRole(model, 'developer')) {
+      model.assignedRole = allocateNextModelRole(state.models.filter((candidate) => candidate.id !== model.id), model);
+    }
+  }
   return added;
 }
 
