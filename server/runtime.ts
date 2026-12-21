@@ -3,7 +3,8 @@ import { canAcquireWorkspaceMutationLease, canWriteWithWorkspaceLease, dependenc
 import { store } from './store.ts';
 import { getSecret } from './vault.ts';
 import { runAgentCompletionCall, type ProviderMessagePart } from './providers.ts';
-import { prepareProjectMedia } from './media-perception.ts';
+import { prepareProjectMedia, normalizeYouTubeVideoUrl } from './media-perception.ts';
+import { searchWeb, openWeb } from './web.ts';
 import { classifyProviderFailure, isModelEligibleForRole, roleCapabilityScore } from './model-routing.ts';
 import {
   listAgentSkills,
@@ -51,6 +52,9 @@ function parseToolRequest(
   command?: string;
   skill?: string;
   url?: string;
+  query?: string;
+  prompt?: string;
+  limit?: number;
   args?: string[];
   title?: string;
   description?: string;
@@ -74,6 +78,21 @@ function parseToolRequest(
         name: value.name,
         path: typeof value.path === 'string' ? value.path : '',
         skill: typeof value.skill === 'string' ? value.skill : '',
+      };
+    }
+    if (value.name === 'web_search' && typeof value.query === 'string') {
+      return {
+        name: value.name,
+        query: value.query.trim().slice(0, 500),
+        limit: typeof value.limit === 'number' && Number.isInteger(value.limit)
+          ? Math.max(1, Math.min(8, value.limit)) : 5,
+      };
+    }
+    if ((value.name === 'open_web' || value.name === 'watch_video') && typeof value.url === 'string') {
+      return {
+        name: value.name,
+        url: value.url.trim().slice(0, 2048),
+        prompt: typeof value.prompt === 'string' ? value.prompt.trim().slice(0, 4000) : '',
       };
     }
     if (value.name === 'list_skills' || value.name === 'install_dependencies') {
@@ -280,6 +299,7 @@ class AgentRuntime {
     const canCoordinate = params.role === 'coordinator';
     const canUseCollaboration = true;
     const canInspectMedia = true;
+    const canUseResearchTools = true;
     const canUseSkillTools = true;
     const messages: RuntimeMessage[] = [
       {
@@ -302,6 +322,15 @@ class AgentRuntime {
               role: 'system' as const,
               content:
                 'You can inspect project media using ONLY this tool request: {"type":"tool","name":"inspect_media","path":"relative/path/to/file"}. Use it for images, audio and video. Video is returned as timestamped sampled frames; audio is passed to a provider with native audio input support. Do not claim to have seen or heard media until the tool returns a successful result. Media paths must be relative to the configured project root.',
+            },
+          ]
+        : []),
+      ...(canUseResearchTools
+        ? [
+            {
+              role: 'system' as const,
+              content:
+                'Public web research tools are available to every agent. Search with {"type":"tool","name":"web_search","query":"...","limit":5}; inspect a result page with {"type":"tool","name":"open_web","url":"https://..."}; and watch a public YouTube video with {"type":"tool","name":"watch_video","url":"https://www.youtube.com/watch?v=...","prompt":"What happens in this video?"}. Use search results to discover relevant source pages and videos, then open or watch the specific source before making claims about its contents. YouTube video analysis is sent directly as a video URL to an enabled Gemini vision model; Agentic does not download or rehost YouTube video files. Only public YouTube videos are supported, one video per watch request. Do not claim to have watched a video unless watch_video returns a successful analysis. Other platform page URLs are not yet supported by watch_video.',
             },
           ]
         : []),
@@ -386,6 +415,9 @@ class AgentRuntime {
         if (
           ![
             'inspect_media',
+            'web_search',
+            'open_web',
+            'watch_video',
             'list_skills',
             'read_skill',
             'read_skill_resource',
@@ -567,6 +599,99 @@ class AgentRuntime {
         } else if (request.name === 'install_dependencies') {
           this.acquireWorkspaceMutationLease(params.task, params.agent);
           toolResult = await installProjectDependencies();
+        } else if (request.name === 'web_search') {
+          toolResult = await searchWeb(request.query ?? '', request.limit ?? 5);
+        } else if (request.name === 'open_web') {
+          toolResult = await openWeb(request.url ?? '');
+        } else if (request.name === 'watch_video') {
+          const youtubeUrl = normalizeYouTubeVideoUrl(request.url ?? '');
+          const state = store.getState();
+          const candidates = state.models
+            .filter((item) => item.enabled && item.provider === 'google-gemini' && item.capabilities.includes('vision'))
+            .filter((item) => state.credentials.some((credential) => credential.id === item.credentialId && credential.enabled))
+            .sort((a, b) => a.priority - b.priority || a.displayName.localeCompare(b.displayName));
+          const selected = candidates[0];
+          if (!selected) {
+            throw new Error('Watching online YouTube videos requires an enabled Google Gemini model with vision capability and an enabled credential.');
+          }
+          const credential = state.credentials.find((item) => item.id === selected.credentialId);
+          const apiKey = credential ? getSecret(credential.id) : null;
+          if (!credential || !apiKey) {
+            throw new Error('The selected Gemini model has no readable API key in the local vault.');
+          }
+          const videoPrompt = request.prompt ||
+            'Watch the complete supplied video. Summarize the sequence of events, important visual details, spoken content and useful timestamps. Distinguish direct observations from inference and state any limitations.';
+          const videoResult = await runAgentCompletionCall({
+            provider: selected.provider,
+            apiKey,
+            baseUrl: credential.baseUrl,
+            modelId: selected.modelId,
+            messages: [
+              {
+                role: 'system',
+                content: 'You are Agentic Systems video perception. Analyze the actual public YouTube video supplied as video input, including visual content and audio where available. Do not infer unseen events from the title, description or prior knowledge. Cite timestamps when the video provides enough temporal detail, distinguish observations from inference, and disclose unavailable portions.',
+              },
+              {
+                role: 'user',
+                content: [
+                  { kind: 'text', text: videoPrompt },
+                  { kind: 'video', url: youtubeUrl, mimeType: 'video/mp4' },
+                ],
+              },
+            ],
+            allowLoopback: state.settings.security.allowCustomLoopbackEndpoints,
+            timeoutMs: state.settings.runtime.requestTimeoutSeconds * 1000,
+          });
+          credential.requestCount += 1;
+          const videoUsage = calculateUsageCost({
+            provider: credential.provider,
+            modelId: selected.modelId,
+            inputTokens: videoResult.inputTokens,
+            outputTokens: videoResult.outputTokens,
+            cachedTokens: videoResult.cachedTokens,
+          }, state.pricing);
+          if (videoResult.ok) {
+            credential.lastSuccessAt = new Date().toISOString();
+            credential.status = 'connected';
+            credential.lastError = null;
+          } else if (videoResult.rateLimited) {
+            credential.rateLimitHits += 1;
+            credential.status = 'rate-limited';
+            credential.lastError = videoResult.error;
+          } else {
+            credential.failedRequests += 1;
+            credential.status = 'error';
+            credential.lastError = videoResult.error;
+          }
+          store.recordUsage({
+            provider: credential.provider,
+            credentialId: credential.id,
+            modelId: selected.modelId,
+            agentId: params.agent.id,
+            taskId: params.task.id,
+            inputTokens: videoResult.inputTokens,
+            outputTokens: videoResult.outputTokens,
+            cachedTokens: videoResult.cachedTokens,
+            totalTokens: videoResult.inputTokens + videoResult.outputTokens,
+            costUsd: videoUsage.costUsd,
+            costSource: videoUsage.costUsd === null ? 'unpriced' : videoResult.usageSource,
+            usageSource: videoResult.usageSource,
+            latencyMs: videoResult.latencyMs,
+            status: videoResult.ok ? 'ok' : videoResult.rateLimited ? 'rate-limited' : 'error',
+            errorMessage: videoResult.error,
+          });
+          store.commit();
+          if (!videoResult.ok || !videoResult.text) {
+            throw new Error(videoResult.error || 'Gemini did not return a video analysis.');
+          }
+          toolResult = {
+            platform: 'YouTube',
+            url: youtubeUrl,
+            visibilityRequirement: 'The video must be public or owned by the configured Google account.',
+            model: { id: selected.id, provider: selected.provider, modelId: selected.modelId, displayName: selected.displayName },
+            analysis: videoResult.text.slice(0, 24000),
+            usage: { inputTokens: videoResult.inputTokens, outputTokens: videoResult.outputTokens, latencyMs: videoResult.latencyMs, costUsd: videoUsage.costUsd },
+          };
         } else if (request.name === 'inspect_media') {
           const media = await prepareProjectMedia(request.path ?? '');
           toolResult = {
