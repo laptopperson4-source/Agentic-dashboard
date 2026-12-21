@@ -452,9 +452,8 @@ class AgentRuntime {
     return s.models
       .filter((m) => m.enabled && m.available && s.credentials.some((c) => c.id === m.credentialId && c.enabled && getSecret(c.id)))
       .sort(
-        (a, b) =>
-          Number(b.preferredRoles.includes(role)) - Number(a.preferredRoles.includes(role)) || a.priority - b.priority,
-      )[0];
+        (a, b) => Number(b.assignedRole === role) - Number(a.assignedRole === role) || Number(b.preferredRoles.includes(role)) - Number(a.preferredRoles.includes(role)) || a.priority - b.priority,
+      )[0] ?? s.models.filter((m) => m.enabled && m.available && m.assignedRole === 'helper' && s.credentials.some((c) => c.id === m.credentialId && c.enabled && getSecret(c.id))).sort((a, b) => a.priority - b.priority)[0];
   }
 
   private spawn(role: AgentRole, model: ModelRecord): AgentInstance | null {
