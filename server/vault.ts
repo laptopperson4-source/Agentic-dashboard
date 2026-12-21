@@ -32,8 +32,12 @@ function loadOrCreateMasterKey(): Buffer {
   ensureDataDir();
   assertInsideDataDir(KEY_PATH);
   const envKey = process.env.AGENTIC_VAULT_KEY;
-  if (envKey && /^[0-9a-fA-F]{64}$/.test(envKey.trim())) {
-    return Buffer.from(envKey.trim(), 'hex');
+  if (envKey !== undefined) {
+    const normalizedEnvKey = envKey.trim();
+    if (!/^[0-9a-fA-F]{64}$/.test(normalizedEnvKey)) {
+      throw new Error('AGENTIC_VAULT_KEY must contain exactly 64 hexadecimal characters (32 bytes).');
+    }
+    return Buffer.from(normalizedEnvKey, 'hex');
   }
   if (fs.existsSync(KEY_PATH)) {
     const raw = fs.readFileSync(KEY_PATH, 'utf8').trim();
