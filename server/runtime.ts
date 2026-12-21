@@ -680,7 +680,7 @@ class AgentRuntime {
     if (agent.role !== 'coordinator' || !task.title.startsWith('Coordinate objective:') || !task.objectiveId) return null;
 
     const planPrefix = 'Proposed work plan (JSON): ';
-    const planLine = task.description.split('\\n').find((line) => line.startsWith(planPrefix));
+    const planLine = task.description.split(String.fromCharCode(10)).find((line) => line.startsWith(planPrefix));
     let planItems: ReturnType<typeof normalizeCoordinatorPlan> = [];
     if (planLine) {
       try {
