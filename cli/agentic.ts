@@ -231,7 +231,8 @@ function printUsage(): void {
 Usage: agentic [--url <url>] [--json] <command> [options]
 
 Environment:
-  AGENTIC_URL   Runtime base URL (default: http://127.0.0.1:7331)
+  AGENTIC_URL         Runtime base URL (default: http://127.0.0.1:7331)
+  AGENTIC_API_TOKEN   Bearer token for a remote server that requires API authentication
 
 Commands:
   status                               Show overview metrics and runtime health
