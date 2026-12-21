@@ -444,7 +444,7 @@ async function main(): Promise<void> {
       if (!projectPath) throw new Error(`Usage: agentic project ${sub} <project-path>`);
       const result = await apiRequest<{ projectRootPath: string }>('/api/project/open', {
         method: 'POST',
-        body: JSON.stringify({ path: projectPath }),
+        body: JSON.stringify({ path: path.resolve(projectPath) }),
       });
       out(result, () => process.stdout.write(`Active project workspace: ${result.projectRootPath}\n`));
       return;
