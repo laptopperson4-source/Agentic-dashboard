@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyModelTaskType, classifyProviderFailure, inferModelCapabilities, isModelEligibleForRole, roleCapabilityScore } from './model-routing.ts';
+import { allocateNextModelRole, classifyModelTaskType, classifyProviderFailure, inferModelCapabilities, isModelEligibleForRole, normalizeModelRoleAssignments, roleCapabilityScore } from './model-routing.ts';
 import type { ModelRecord } from '../src/shared/types.ts';
 
 const model = (modelId: string, capabilities: ModelRecord['capabilities'] = [], capabilitiesSource: ModelRecord['capabilitiesSource'] = 'unknown'): Pick<ModelRecord, 'modelId' | 'capabilities' | 'capabilitiesSource'> => ({ modelId, capabilities, capabilitiesSource });
@@ -39,4 +39,18 @@ test('provider failures are classified into credential, model, rate-limit and tr
   assert.equal(classifyProviderFailure(400, 'model_terms_required').kind, 'model-incompatible');
   assert.equal(classifyProviderFailure(400, 'invalid JSON schema').kind, 'request-invalid');
   assert.equal(classifyProviderFailure(503, 'upstream unavailable').kind, 'transient');
+});
+
+
+test('role allocation skips non-chat models and fills core roles only with eligible chat models', () => {
+  const models = [
+    { ...model('whisper-large-v3'), assignedRole: 'developer' as const },
+    { ...model('canopylabs/orpheus-v1-english'), assignedRole: 'architect' as const },
+  ];
+  assert.equal(allocateNextModelRole(models, model('openai/gpt-oss-20b')), 'architect');
+  assert.equal(allocateNextModelRole(models, model('whisper-large-v3')), null);
+  const normalized = models.map((item) => ({ ...item, id: item.modelId, displayName: item.modelId, provider: 'groq' as const, credentialId: 'cred', enabled: true, isCustom: false, available: true, contextWindow: null, preferredRoles: [], priority: 1, fallbackModelId: null, healthStatus: 'healthy' as const, lastCheckedAt: null, lastError: null, createdAt: '', updatedAt: '' }));
+  normalizeModelRoleAssignments(normalized);
+  assert.equal(normalized[0].assignedRole, null);
+  assert.equal(normalized[1].assignedRole, null);
 });
