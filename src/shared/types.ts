@@ -266,6 +266,8 @@ export interface ModelRecord {
   contextWindow: number | null;
   preferredRoles: AgentRole[];
   assignedRole: ModelAssignedRole | null;
+  /** Whether the role was selected automatically or explicitly by the user. Missing means legacy automatic assignment. */
+  roleAssignmentSource?: 'automatic' | 'manual';
   priority: number;
   fallbackModelId: string | null;
   healthStatus: 'healthy' | 'degraded' | 'unreachable' | 'unknown';
