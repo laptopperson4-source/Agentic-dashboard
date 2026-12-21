@@ -746,7 +746,11 @@ class AgentRuntime {
     for (const t of s.tasks
       .filter((x) => x.status === 'queued')
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
-      if (this.active.size >= s.settings.runtime.maxConcurrentAgents) break;
+      if (this.active.size >= s.settings.runtime.maxConcurrentAgents) {
+        const reason = 'Global concurrent-agent limit reached (' + s.settings.runtime.maxConcurrentAgents + ').';
+        if (t.dispatchReason !== reason) { t.dispatchReason = reason; t.updatedAt = new Date().toISOString(); store.recordActivity({ type: 'task.updated', severity: 'warning', summary: 'Task queued: ' + t.title, detail: reason, taskId: t.id }); store.commit(); }
+        break;
+      }
       if (this.active.has(t.id)) continue;
       const dependencyGate = evaluateTaskDependencies(t, s.tasks);
       if (!dependencyGate.ready) {
@@ -818,7 +822,13 @@ class AgentRuntime {
       }
       if (!agent && s.settings.runtime.autoSpawn) agent = this.spawn(role, model) ?? undefined;
       if (!agent) {
-        const reason = getDispatchWaitReason({ dependencyPending: false, eligibleModelCount: 1, credentialedModelCount: 1, capacityAvailable: true, agentAvailable: false, autoSpawn: s.settings.runtime.autoSpawn });
+        const liveCount = s.agents.filter((item) => item.status !== 'offline' && item.status !== 'retiring').length;
+        const modelLiveCount = s.agents.filter((item) => item.status !== 'offline' && item.status !== 'retiring' && item.assignedModelId === model!.id).length;
+        const reason = liveCount >= s.settings.runtime.maxConcurrentAgents
+          ? 'Global concurrent-agent limit reached (' + s.settings.runtime.maxConcurrentAgents + ').'
+          : modelLiveCount >= s.settings.runtime.maxInstancesPerModel
+            ? 'Model ' + model.displayName + ' is at its configured concurrent-instance limit.'
+            : getDispatchWaitReason({ dependencyPending: false, eligibleModelCount: 1, credentialedModelCount: 1, capacityAvailable: true, agentAvailable: false, autoSpawn: s.settings.runtime.autoSpawn });
         if (reason && t.dispatchReason !== reason) { t.dispatchReason = reason; t.updatedAt = new Date().toISOString(); store.recordActivity({ type: 'task.updated', severity: 'warning', summary: 'Task queued: ' + t.title, detail: reason, taskId: t.id }); store.commit(); }
         continue;
       }
