@@ -1,9 +1,10 @@
 import crypto from 'node:crypto';
-import { canAcquireWorkspaceMutationLease, canWriteWithWorkspaceLease, dependencyResultContext, evaluateTaskDependencies, getRetryBudget, normalizeWorkspaceLockPath, recoverInterruptedWork, validateTaskDependencies, visibleAgentMessages } from './collaboration.ts';
+import { canAcquireWorkspaceMutationLease, canWriteWithWorkspaceLease, dependencyResultContext, evaluateTaskDependencies, getDispatchWaitReason, getRetryBudget, normalizeWorkspaceLockPath, recoverInterruptedWork, validateCoordinatorDelegation, validateTaskDependencies, visibleAgentMessages } from './collaboration.ts';
 import { store } from './store.ts';
 import { getSecret } from './vault.ts';
 import { runAgentCompletionCall, type ProviderMessagePart } from './providers.ts';
 import { prepareProjectMedia } from './media-perception.ts';
+import { classifyProviderFailure, isModelEligibleForRole, roleCapabilityScore } from './model-routing.ts';
 import {
   listAgentSkills,
   readAgentSkill,
@@ -142,6 +143,8 @@ class AgentRuntime {
   private active = new Set<string>();
   private activeByModel = new Map<string, number>();
   private activeModelByTask = new Map<string, string>();
+  private modelCooldownUntil = new Map<string, number>();
+  private credentialCooldownUntil = new Map<string, number>();
   private lastTick = 0;
   private approvalWaiters = new Map<string, (decision: 'approved' | 'denied') => void>();
 
@@ -340,10 +343,12 @@ class AgentRuntime {
       const request = parseToolRequest(last.text);
       if (!request) {
         const initialCoordinator = canCoordinate && params.task.title.startsWith('Coordinate objective:');
-        const synthesisQueued = store.getState().tasks.some((item) =>
+        const objectiveTasks = store.getState().tasks;
+        const synthesisQueued = objectiveTasks.some((item) =>
           item.objectiveId === params.task.objectiveId && item.title.startsWith('Synthesize objective results:')
         );
-        if (initialCoordinator && !synthesisQueued) {
+        const delegationError = initialCoordinator ? validateCoordinatorDelegation(objectiveTasks, params.task.id) : null;
+        if (initialCoordinator && (!synthesisQueued || delegationError)) {
           if (coordinationNudgeSent) {
             return { ...last, ok: false, text: null, error: 'Coordinator returned without delegating work or queuing final synthesis.', inputTokens, outputTokens, cachedTokens };
           }
@@ -351,7 +356,9 @@ class AgentRuntime {
           messages.push({ role: 'assistant', content: last.text });
           messages.push({
             role: 'user',
-            content: 'Your coordinator task is not complete. You must delegate concrete work using delegate_task and then call finalize_objective. Do not return a prose-only plan. Start by delegating the first independent work item now.',
+            content: delegationError
+              ? 'Your coordination is incomplete: ' + delegationError + ' Delegate the missing specialist or Helper task, then call finalize_objective.'
+              : 'Your coordinator task is not complete. You must delegate concrete work using delegate_task and then call finalize_objective. Do not return a prose-only plan. Start by delegating the first independent work item now.',
           });
           last = await runAgentCompletionCall({
             provider: params.provider, apiKey: params.apiKey, baseUrl: params.baseUrl,
@@ -364,6 +371,9 @@ class AgentRuntime {
           outputTokens += last.outputTokens;
           cachedTokens += last.cachedTokens;
           continue;
+        }
+        if (initialCoordinator && (!synthesisQueued || delegationError)) {
+          return { ...last, ok: false, text: null, error: delegationError ?? 'Coordinator returned without queuing final synthesis.', inputTokens, outputTokens, cachedTokens };
         }
         return { ...last, inputTokens, outputTokens, cachedTokens };
       }
@@ -439,6 +449,8 @@ class AgentRuntime {
         if (request.name === 'finalize_objective') {
           if (!canCoordinate) throw new Error('Only the Coordinator may finalize an objective.');
           const state = store.getState();
+          const delegationError = validateCoordinatorDelegation(state.tasks, params.task.id);
+          if (delegationError) throw new Error(delegationError);
           const existing = state.tasks.find((item) => item.objectiveId === params.task.objectiveId && item.title.startsWith('Synthesize objective results:'));
           if (existing) {
             toolResult = { task: existing, alreadyQueued: true };
@@ -676,11 +688,11 @@ class AgentRuntime {
       return (this.activeByModel.get(model.id) ?? 0) < s.settings.runtime.maxInstancesPerModel &&
         (live.length < s.settings.runtime.maxInstancesPerModel || reusableIdle);
     };
-    const candidates = s.models.filter((model) => hasUsableCredential(model) && hasCapacity(model));
+    const candidates = s.models.filter((model) => hasUsableCredential(model) && hasCapacity(model) && isModelEligibleForRole(model, role));
     const rank = (model: ModelRecord) => helperFirst
       ? model.assignedRole === 'helper' ? 0 : model.assignedRole === null ? 1 : model.assignedRole === role ? 2 : model.preferredRoles.includes(role) ? 3 : 4
       : model.assignedRole === role ? 0 : model.preferredRoles.includes(role) ? 1 : model.assignedRole === 'helper' ? 2 : model.assignedRole === null ? 3 : 4;
-    return candidates.sort((a, b) => rank(a) - rank(b) || a.priority - b.priority)[0];
+    return candidates.sort((a, b) => rank(a) - rank(b) || roleCapabilityScore(a, role) - roleCapabilityScore(b, role) || a.priority - b.priority)[0];
   }
 
   private spawn(role: AgentRole, model: ModelRecord): AgentInstance | null {
@@ -738,6 +750,15 @@ class AgentRuntime {
       if (this.active.has(t.id)) continue;
       const dependencyGate = evaluateTaskDependencies(t, s.tasks);
       if (!dependencyGate.ready) {
+        if (!dependencyGate.blockedBy) {
+          const reason = getDispatchWaitReason({ dependencyPending: true, eligibleModelCount: 0, credentialedModelCount: 0, capacityAvailable: false, agentAvailable: false, autoSpawn: s.settings.runtime.autoSpawn });
+          if (t.dispatchReason !== reason) {
+            t.dispatchReason = reason;
+            t.updatedAt = new Date().toISOString();
+            store.recordActivity({ type: 'task.updated', severity: 'warning', summary: 'Task queued: ' + t.title, detail: reason, taskId: t.id });
+            store.commit();
+          }
+        }
         if (dependencyGate.blockedBy) {
           const now = new Date().toISOString();
           t.status = 'blocked';
@@ -769,8 +790,23 @@ class AgentRuntime {
       let model = agent?.assignedModelId
         ? s.models.find((m) => m.id === agent!.assignedModelId && m.enabled && m.available && m.healthStatus !== 'unreachable')
         : undefined;
+      model = model && isModelEligibleForRole(model, role) ? model : undefined;
       model = model ?? this.modelFor(role, t.useHelperPool === true);
-      if (!model) continue;
+      if (!model) {
+        const roleModels = s.models.filter((item) => isModelEligibleForRole(item, role));
+        const enabledModels = roleModels.filter((item) => item.enabled && item.available && item.healthStatus !== 'unreachable');
+        const credentialedModels = enabledModels.filter((item) => s.credentials.some((credential) => credential.id === item.credentialId && credential.enabled && getSecret(credential.id)));
+        const liveCapacity = credentialedModels.some((item) => {
+          const live = s.agents.filter((agentItem) => agentItem.status !== 'offline' && agentItem.status !== 'retiring' && agentItem.assignedModelId === item.id);
+          return (this.activeByModel.get(item.id) ?? 0) < s.settings.runtime.maxInstancesPerModel && (live.length < s.settings.runtime.maxInstancesPerModel || live.some((agentItem) => agentItem.status === 'idle' && !agentItem.paused));
+        });
+        const reason = getDispatchWaitReason({ dependencyPending: false, eligibleModelCount: roleModels.length, credentialedModelCount: credentialedModels.length, capacityAvailable: liveCapacity, agentAvailable: false, autoSpawn: s.settings.runtime.autoSpawn });
+        if (reason && t.dispatchReason !== reason) {
+          t.dispatchReason = reason; t.updatedAt = new Date().toISOString();
+          store.recordActivity({ type: 'task.updated', severity: 'warning', summary: 'Task queued: ' + t.title, detail: reason, taskId: t.id }); store.commit();
+        }
+        continue;
+      }
       if (!agent) {
         agent = s.agents.find(
           (a) =>
@@ -781,8 +817,17 @@ class AgentRuntime {
         );
       }
       if (!agent && s.settings.runtime.autoSpawn) agent = this.spawn(role, model) ?? undefined;
-      if (!agent) continue;
-      if ((this.activeByModel.get(model.id) ?? 0) >= s.settings.runtime.maxInstancesPerModel) continue;
+      if (!agent) {
+        const reason = getDispatchWaitReason({ dependencyPending: false, eligibleModelCount: 1, credentialedModelCount: 1, capacityAvailable: true, agentAvailable: false, autoSpawn: s.settings.runtime.autoSpawn });
+        if (reason && t.dispatchReason !== reason) { t.dispatchReason = reason; t.updatedAt = new Date().toISOString(); store.recordActivity({ type: 'task.updated', severity: 'warning', summary: 'Task queued: ' + t.title, detail: reason, taskId: t.id }); store.commit(); }
+        continue;
+      }
+      if ((this.activeByModel.get(model.id) ?? 0) >= s.settings.runtime.maxInstancesPerModel) {
+        const reason = 'Model ' + model.displayName + ' is at its concurrent-instance limit.';
+        if (t.dispatchReason !== reason) { t.dispatchReason = reason; t.updatedAt = new Date().toISOString(); store.recordActivity({ type: 'task.updated', severity: 'warning', summary: 'Task queued: ' + t.title, detail: reason, taskId: t.id }); store.commit(); }
+        continue;
+      }
+      t.dispatchReason = null;
       if (agent.role !== role && s.settings.runtime.autoRoleSwitch) agent.role = role;
       agent.assignedModelId = model.id;
       agent.assignedCredentialId = model.credentialId;
@@ -836,9 +881,9 @@ class AgentRuntime {
 
     const models = [
       initial,
-      ...(initial.fallbackModelId ? s.models.filter((m) => m.id === initial.fallbackModelId && m.enabled && m.available && m.healthStatus !== 'unreachable') : []),
+      ...(initial.fallbackModelId ? s.models.filter((m) => m.id === initial.fallbackModelId && m.enabled && m.available && m.healthStatus !== 'unreachable' && isModelEligibleForRole(m, task.requiredRole ?? agent.role)) : []),
       ...s.models
-        .filter((m) => m.id !== initial.id && m.enabled && m.available && m.healthStatus !== 'unreachable')
+        .filter((m) => m.id !== initial.id && m.enabled && m.available && m.healthStatus !== 'unreachable' && isModelEligibleForRole(m, task.requiredRole ?? agent.role))
         .sort((a, b) => {
           const fallbackRank = (model: ModelRecord) =>
             model.assignedRole === 'helper' ? 0 : model.assignedRole === null ? 1 : 2;
@@ -853,8 +898,10 @@ class AgentRuntime {
       ? Array.from({ length: maxAttempts }, (_, index) => models[index % models.length])
       : [];
     const nonRetryableModels = new Set<string>();
+    const failedCredentials = new Set<string>();
     for (const m of attemptModels) {
-      if (nonRetryableModels.has(m.id)) continue;
+      if (nonRetryableModels.has(m.id) || failedCredentials.has(m.credentialId)) continue;
+      if ((this.modelCooldownUntil.get(m.id) ?? 0) > Date.now() || (this.credentialCooldownUntil.get(m.credentialId) ?? 0) > Date.now()) continue;
       const c = s.credentials.find((x) => x.id === m.credentialId && x.enabled);
       const key = c ? getSecret(c.id) : null;
       if (!c || !key) continue;
@@ -988,16 +1035,23 @@ class AgentRuntime {
       }
 
       error = result.error ?? 'Provider returned no output.';
-      if (result.statusCode !== null && result.statusCode >= 400 && result.statusCode < 500 && ![408, 409, 425, 429].includes(result.statusCode)) {
-        nonRetryableModels.add(m.id);
+      const failure = classifyProviderFailure(result.statusCode, error, result.rateLimited);
+      if (failure.kind === 'model-incompatible' || failure.kind === 'request-invalid') nonRetryableModels.add(m.id);
+      if (failure.kind === 'authentication') failedCredentials.add(c.id);
+      if (failure.cooldownMs > 0) {
+        const until = Date.now() + failure.cooldownMs;
+        if (failure.modelScoped) this.modelCooldownUntil.set(m.id, until);
+        else this.credentialCooldownUntil.set(c.id, until);
       }
-      m.healthStatus = result.rateLimited ? 'degraded' : 'unreachable';
+      if (failure.kind === 'model-incompatible') m.healthStatus = 'unreachable';
+      else if (failure.kind === 'rate-limited' || failure.kind === 'transient') m.healthStatus = 'degraded';
       m.lastCheckedAt = new Date().toISOString();
       m.lastError = error;
       c.lastError = error;
-      c.status = result.rateLimited ? 'rate-limited' : 'error';
-      if (result.rateLimited) c.rateLimitHits++;
-      else c.failedRequests++;
+      if (failure.kind === 'rate-limited') { c.status = 'rate-limited'; c.rateLimitHits++; }
+      else if (failure.kind === 'authentication') { c.status = 'error'; c.failedRequests++; }
+      else { c.failedRequests++; }
+      store.recordActivity({ type: failure.kind === 'rate-limited' ? 'provider.rate-limit' : 'provider.error', severity: failure.kind === 'rate-limited' ? 'warning' : 'error', summary: 'Classified provider failure: ' + failure.kind + ' (' + m.modelId + ')', detail: error, provider: c.provider, modelId: m.modelId, credentialId: c.id, taskId: task.id });
       store.recordAgentLog({
         agentId: agent.id,
         taskId: task.id,
