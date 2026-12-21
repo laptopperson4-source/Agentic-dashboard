@@ -223,9 +223,6 @@ export function rankSearchResults(
   candidates.forEach((item, index) => {
     let canonicalUrl: string;
     try { canonicalUrl = canonicalSearchUrl(item.url); } catch { return; }
-    if (seen.has(canonicalUrl)) return;
-    seen.add(canonicalUrl);
-
     let hostnameAndPath = '';
     try {
       const parsed = new URL(item.url);
@@ -252,6 +249,11 @@ export function rankSearchResults(
 
   const boundedLimit = Math.max(1, Math.min(20, Math.floor(limit) || 8));
   return ranked.sort((a, b) => b.score - a.score || a.index - b.index)
+    .filter(({ canonicalUrl }) => {
+      if (seen.has(canonicalUrl)) return false;
+      seen.add(canonicalUrl);
+      return true;
+    })
     .slice(0, boundedLimit).map(({ item }) => item);
 }
 
