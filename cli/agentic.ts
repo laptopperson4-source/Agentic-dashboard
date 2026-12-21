@@ -354,6 +354,15 @@ async function main(): Promise<void> {
     return payload as T;
   }
 
+  async function selectDecompositionModel(requested?: string): Promise<string | null> {
+    if (requested) return requested;
+    const snapshot = await apiRequest<DashboardSnapshot>('/api/state');
+    const candidates = snapshot.models
+      .filter((model) => model.enabled && snapshot.credentials.some((credential) => credential.id === model.credentialId && credential.enabled))
+      .sort((a, b) => a.priority - b.priority || a.displayName.localeCompare(b.displayName));
+    return candidates[0]?.id ?? null;
+  }
+
   const out = (data: unknown, humanFn: () => void) => {
     if (jsonMode) {
       process.stdout.write(`${JSON.stringify(data, null, 2)}\n`);
@@ -463,6 +472,11 @@ async function main(): Promise<void> {
     if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 86400) {
       throw new Error('--timeout must be a whole number from 1 to 86400 seconds.');
     }
+    const manualTasks = flagList(flags, 'task').map((taskTitle) => ({ title: taskTitle }));
+    const modelId = await selectDecompositionModel(flagString(flags, 'model'));
+    if (!modelId && manualTasks.length === 0) {
+      throw new Error('No enabled model is available for automatic task decomposition. Configure a model or supply one or more --task values.');
+    }
     const created = await apiRequest<{
       objective: DashboardSnapshot['objectives'][number];
       tasks: DashboardSnapshot['tasks'];
@@ -472,8 +486,8 @@ async function main(): Promise<void> {
       body: JSON.stringify({
         title,
         description: flagString(flags, 'desc') || '',
-        decomposeWithModelId: flagString(flags, 'model') ?? null,
-        manualTasks: flagList(flags, 'task').map((taskTitle) => ({ title: taskTitle })),
+        decomposeWithModelId: modelId,
+        manualTasks,
       }),
     });
     if (flagBool(flags, 'background') || created.tasks.length === 0) {
@@ -1036,6 +1050,10 @@ async function main(): Promise<void> {
     const title = positionals.slice(1).join(' ').trim();
     if (!title) throw new Error('Usage: agentic objective "<title>" [--desc "..."] [--model <id>] [--task "..." ...]');
     const manualTasks = flagList(flags, 'task').map((t) => ({ title: t }));
+    const modelId = await selectDecompositionModel(flagString(flags, 'model'));
+    if (!modelId && manualTasks.length === 0) {
+      throw new Error('No enabled model is available for automatic task decomposition. Configure a model or supply one or more --task values.');
+    }
     const res = await apiRequest<{
       objective: DashboardSnapshot['objectives'][number];
       tasks: DashboardSnapshot['tasks'];
@@ -1045,7 +1063,7 @@ async function main(): Promise<void> {
       body: JSON.stringify({
         title,
         description: flagString(flags, 'desc') || '',
-        decomposeWithModelId: flagString(flags, 'model') ?? null,
+        decomposeWithModelId: modelId,
         manualTasks,
       }),
     });
