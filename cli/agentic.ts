@@ -448,7 +448,7 @@ async function main(): Promise<void> {
     }
     if (sub === 'restart') {
       const result = await apiRequest<{ restarted: boolean; running: boolean }>('/api/runtime/restart', { method: 'POST' });
-      out(result, () => process.stdout.write('Agent scheduler restarted. No active executions were interrupted.\\n'));
+      out(result, () => process.stdout.write('Agent scheduler restarted. No active executions were interrupted.\n'));
       return;
     }
     throw new Error('Usage: agentic runtime <info|health|restart>');
@@ -459,21 +459,21 @@ async function main(): Promise<void> {
       const query = positionals.slice(2).join(' ').trim();
       if (!query) throw new Error('Usage: agentic web search <query> [--limit N]');
       const result = await apiRequest<{ query: string; provider: string; results: Array<{ title: string; url: string; snippet: string }> }>('/api/web/search', { method: 'POST', body: JSON.stringify({ query, limit: Number(flagString(flags, 'limit') ?? 8) }) });
-      out(result, () => { process.stdout.write('Search: ' + result.query + ' (' + result.provider + ')\\n'); for (const item of result.results) process.stdout.write('\\n' + item.title + '\\n' + item.url + '\\n' + item.snippet + '\\n'); });
+      out(result, () => { process.stdout.write('Search: ' + result.query + ' (' + result.provider + ')\n'); for (const item of result.results) process.stdout.write('\n' + item.title + '\n' + item.url + '\n' + item.snippet + '\n'); });
       return;
     }
     if (sub === 'open') {
       const url = positionals[2];
       if (!url) throw new Error('Usage: agentic web open <https-url>');
       const result = await apiRequest<{ url: string; title: string; content: string; truncated: boolean }>('/api/web/open', { method: 'POST', body: JSON.stringify({ url }) });
-      out(result, () => process.stdout.write(result.title + '\\n' + result.url + '\\n\\n' + result.content + (result.truncated ? '\\n[Content truncated]' : '') + '\\n'));
+      out(result, () => process.stdout.write(result.title + '\n' + result.url + '\n\n' + result.content + (result.truncated ? '\n[Content truncated]' : '') + '\n'));
       return;
     }
     if (sub === 'download') {
       const url = positionals[2];
       if (!url) throw new Error('Usage: agentic web download <https-url>');
       const result = await apiRequest<{ url: string; path: string; bytes: number; contentType: string }>('/api/web/download', { method: 'POST', body: JSON.stringify({ url }) });
-      out(result, () => process.stdout.write('Downloaded ' + result.bytes + ' bytes to ' + result.path + ' (' + result.contentType + ').\\n'));
+      out(result, () => process.stdout.write('Downloaded ' + result.bytes + ' bytes to ' + result.path + ' (' + result.contentType + ').\n'));
       return;
     }
     throw new Error('Usage: agentic web <search|open|download>');
@@ -487,7 +487,7 @@ async function main(): Promise<void> {
     const target = path.resolve(outputPath);
     await fs.mkdir(path.dirname(target), { recursive: true });
     await fs.writeFile(target, JSON.stringify({ ...response, checksum }, null, 2), { flag: 'wx', mode: 0o600 });
-    out({ path: target, checksum, createdAt: response.createdAt }, () => process.stdout.write('Backup created: ' + target + '\\nChecksum: ' + checksum + '\\nVault secrets and key material were not included.\\n'));
+    out({ path: target, checksum, createdAt: response.createdAt }, () => process.stdout.write('Backup created: ' + target + '\nChecksum: ' + checksum + '\nVault secrets and key material were not included.\n'));
     return;
   }
 
@@ -502,7 +502,7 @@ async function main(): Promise<void> {
     const received = Buffer.from(actual, 'hex');
     if (expected.length !== received.length || !crypto.timingSafeEqual(expected, received)) throw new Error('Backup checksum validation failed; the file may be damaged or modified.');
     const result = await apiRequest<{ preview: Record<string, unknown>; applied: boolean }>('/api/backup/restore', { method: 'POST', body: JSON.stringify({ snapshot: envelope.snapshot, dryRun: !flagBool(flags, 'apply'), includeSettings: !flagBool(flags, 'no-settings'), includeHistory: !flagBool(flags, 'no-history') }) });
-    out(result, () => { process.stdout.write('Restore ' + (result.applied ? 'applied' : 'preview') + ' for ' + target + '.\\n'); process.stdout.write(JSON.stringify(result.preview, null, 2) + '\\n'); if (!result.applied) process.stdout.write('No changes were made. Re-run with --apply to restore.\\n'); });
+    out(result, () => { process.stdout.write('Restore ' + (result.applied ? 'applied' : 'preview') + ' for ' + target + '.\n'); process.stdout.write(JSON.stringify(result.preview, null, 2) + '\n'); if (!result.applied) process.stdout.write('No changes were made. Re-run with --apply to restore.\n'); });
     return;
   }
 
