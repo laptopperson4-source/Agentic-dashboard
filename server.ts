@@ -385,7 +385,8 @@ async function decomposeObjectiveWithFallback(
       if (a.id === preferredModelId) return -1;
       if (b.id === preferredModelId) return 1;
       return a.priority - b.priority;
-    });
+    })
+    .slice(0, 4);
   let lastError = 'No enabled, available model with a usable credential is available for objective decomposition.';
 
   for (const model of candidates) {
