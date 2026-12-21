@@ -335,9 +335,38 @@ class AgentRuntime {
     let outputTokens = last.outputTokens;
     let cachedTokens = last.cachedTokens;
 
+    let coordinationNudgeSent = false;
     for (let step = 0; step < 8; step++) {
       const request = parseToolRequest(last.text);
-      if (!request) return { ...last, inputTokens, outputTokens, cachedTokens };
+      if (!request) {
+        const initialCoordinator = canCoordinate && params.task.title.startsWith('Coordinate objective:');
+        const synthesisQueued = store.getState().tasks.some((item) =>
+          item.objectiveId === params.task.objectiveId && item.title.startsWith('Synthesize objective results:')
+        );
+        if (initialCoordinator && !synthesisQueued) {
+          if (coordinationNudgeSent) {
+            return { ...last, ok: false, text: null, error: 'Coordinator returned without delegating work or queuing final synthesis.', inputTokens, outputTokens, cachedTokens };
+          }
+          coordinationNudgeSent = true;
+          messages.push({ role: 'assistant', content: last.text });
+          messages.push({
+            role: 'user',
+            content: 'Your coordinator task is not complete. You must delegate concrete work using delegate_task and then call finalize_objective. Do not return a prose-only plan. Start by delegating the first independent work item now.',
+          });
+          last = await runAgentCompletionCall({
+            provider: params.provider, apiKey: params.apiKey, baseUrl: params.baseUrl,
+            modelId: params.modelId, messages, allowLoopback: params.allowLoopback, timeoutMs: params.timeoutMs,
+          });
+          if (!last.ok || !last.text) {
+            return { ...last, inputTokens: inputTokens + last.inputTokens, outputTokens: outputTokens + last.outputTokens, cachedTokens: cachedTokens + last.cachedTokens };
+          }
+          inputTokens += last.inputTokens;
+          outputTokens += last.outputTokens;
+          cachedTokens += last.cachedTokens;
+          continue;
+        }
+        return { ...last, inputTokens, outputTokens, cachedTokens };
+      }
       messages.push({ role: 'assistant', content: last.text });
       let toolResult: unknown;
 
@@ -769,12 +798,14 @@ class AgentRuntime {
     let error = 'No usable provider credential or model endpoint.';
     const maxAttempts = Math.max(1, s.settings.runtime.retryMaxAttempts + 1);
     let attempts = 0;
-    for (const m of models) {
-      if (attempts >= maxAttempts) break;
-      attempts += 1;
+    const attemptModels = models.length
+      ? Array.from({ length: maxAttempts }, (_, index) => models[index % models.length])
+      : [];
+    for (const m of attemptModels) {
       const c = s.credentials.find((x) => x.id === m.credentialId && x.enabled);
       const key = c ? getSecret(c.id) : null;
       if (!c || !key) continue;
+      attempts += 1;
       task.attemptCount = (task.attemptCount ?? 0) + 1;
       task.maxAttempts = maxAttempts;
       store.commit();
@@ -901,9 +932,12 @@ class AgentRuntime {
         agentId: agent.id,
         taskId: task.id,
         kind: 'system',
-        summary: 'Provider ' + m.modelId + ' failed; routing to fallback',
+        summary: 'Provider ' + m.modelId + ' failed; routing to fallback or retry',
         content: error,
       });
+      if (attempts < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, Math.min(3000, 250 * (2 ** Math.max(0, attempts - 1)))));
+      }
     }
 
     const end = new Date().toISOString();
