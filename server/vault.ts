@@ -44,6 +44,7 @@ function loadOrCreateMasterKey(): Buffer {
     if (/^[0-9a-fA-F]{64}$/.test(raw)) {
       return Buffer.from(raw, 'hex');
     }
+    throw new Error('The existing Agentic vault key file is invalid. Refusing to replace it because doing so could make stored credentials unrecoverable.');
   }
   const generated = crypto.randomBytes(32);
   const tmpPath = `${KEY_PATH}.tmp`;
@@ -64,8 +65,8 @@ function readVaultFile(): VaultFile {
       return parsed as VaultFile;
     }
     return {};
-  } catch {
-    return {};
+  } catch (error) {
+    throw new Error(`The Agentic vault file is unreadable or corrupted: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
