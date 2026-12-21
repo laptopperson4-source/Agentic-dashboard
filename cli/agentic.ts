@@ -244,7 +244,13 @@ Commands:
   project files read <path>            Read a permitted project file
   project files write <path> --content <text>
                                        Create or update a permitted project file
-  project command <command-id>         Run an approved project command (build, lint, git status, etc.)
+  project command <command-id>         Run an approved project command (build, lint, test, git status, etc.)
+  build                                Run the configured project build script
+  lint                                 Run the configured project lint script
+  test                                 Run the configured project test script
+  files search "<query>" [--path <dir>] [--glob <pattern>]
+                                       Search permitted project files
+  files diff                           Show the current Git diff (requires Git permission)
   skills list [--source <source>]       List installed Agent Skills
   skills search "<query>"               Search installed skills by name or description
   skills read <skill-name>              Read skill instructions and file inventory
@@ -472,6 +478,82 @@ async function main(): Promise<void> {
       return;
     }
     throw new Error('Usage: agentic project <info|files|command>');
+  }
+
+  // Project build, test, lint and file search/diff
+  if (cmd === 'build' || cmd === 'lint' || cmd === 'test') {
+    const command = cmd === 'build' ? 'project-build' : cmd === 'lint' ? 'project-lint' : 'project-test';
+    const result = await apiRequest<{ command: string; exitCode: number; stdout: string; stderr: string; durationMs: number }>('/api/project/commands', {
+      method: 'POST',
+      body: JSON.stringify({ command }),
+    });
+    out(result, () => {
+      process.stdout.write(`${result.command}: exit ${result.exitCode} (${result.durationMs}ms)\n`);
+      if (result.stdout) process.stdout.write(result.stdout);
+      if (result.stderr) process.stderr.write(result.stderr);
+    });
+    if (result.exitCode !== 0) process.exitCode = 1;
+    return;
+  }
+
+  if (cmd === 'files') {
+    if (sub === 'diff') {
+      const result = await apiRequest<{ command: string; exitCode: number; stdout: string; stderr: string; durationMs: number }>('/api/project/commands', {
+        method: 'POST',
+        body: JSON.stringify({ command: 'git-diff' }),
+      });
+      out(result, () => {
+        if (result.stdout) process.stdout.write(result.stdout);
+        if (result.stderr) process.stderr.write(result.stderr);
+        if (!result.stdout && !result.stderr) process.stdout.write('No Git diff output.\n');
+      });
+      if (result.exitCode !== 0) process.exitCode = 1;
+      return;
+    }
+    if (sub === 'search') {
+      const query = positionals.slice(2).join(' ').trim();
+      if (!query) throw new Error('Usage: agentic files search "<query>" [--path <directory>] [--glob <pattern>]');
+      const startPath = flagString(flags, 'path') ?? '';
+      const glob = flagString(flags, 'glob')?.toLowerCase();
+      const queue = [startPath];
+      const matches: Array<{ path: string; line: number; preview: string }> = [];
+      let inspected = 0;
+      while (queue.length && inspected < 1000 && matches.length < 100) {
+        const folder = queue.shift() ?? '';
+        const params = new URLSearchParams();
+        if (folder) params.set('path', folder);
+        const listing = await apiRequest<{ entries: Array<{ path: string; type: 'file' | 'directory'; size: number | null }> }>(`/api/project/files?${params.toString()}`);
+        for (const entry of listing.entries) {
+          if (entry.type === 'directory') {
+            queue.push(entry.path);
+            continue;
+          }
+          if (inspected >= 1000 || matches.length >= 100) break;
+          if (entry.size !== null && entry.size > 1_000_000) continue;
+          if (glob && !(glob.startsWith('*.') ? entry.path.toLowerCase().endsWith(glob.slice(1)) : entry.path.toLowerCase().includes(glob.replace(/\*/g, '')))) continue;
+          inspected += 1;
+          try {
+            const params = new URLSearchParams({ path: entry.path });
+            const file = await apiRequest<{ content: string }>(`/api/project/file?${params.toString()}`);
+            const lines = file.content.split(/\r?\n/);
+            for (let index = 0; index < lines.length && matches.length < 100; index += 1) {
+              if (lines[index].toLowerCase().includes(query.toLowerCase())) {
+                matches.push({ path: entry.path, line: index + 1, preview: lines[index].trim().slice(0, 240) });
+              }
+            }
+          } catch {
+            // Skip files that become unavailable or cannot be decoded.
+          }
+        }
+      }
+      out({ query, inspectedFiles: inspected, truncated: queue.length > 0 || matches.length >= 100, matches }, () => {
+        if (!matches.length) process.stdout.write(`No matches found in ${inspected} files.\n`);
+        for (const match of matches) process.stdout.write(`${match.path}:${match.line}: ${match.preview}\n`);
+        if (queue.length || matches.length >= 100) process.stderr.write('Search output was capped for safety. Narrow the path or pattern to inspect more.\n');
+      });
+      return;
+    }
+    throw new Error('Usage: agentic files <search|diff>');
   }
 
   // Agent Skills
