@@ -50,19 +50,48 @@ export function allocateNextModelRole(
 
 export function normalizeModelRoleAssignments(models: ModelRecord[]): void {
   const occupied = new Set<AgentRole>();
+  const automatic: ModelRecord[] = [];
+
   for (const model of models) {
     if (!isModelEligibleForRole(model, 'developer')) {
       model.assignedRole = null;
+      model.roleAssignmentSource = 'automatic';
       continue;
     }
-    if (model.assignedRole === 'helper') continue;
-    if (model.assignedRole && ALL_AGENT_ROLES.some((role) => role.id === model.assignedRole) && !occupied.has(model.assignedRole)) {
-      occupied.add(model.assignedRole);
+    if (model.roleAssignmentSource === 'manual') {
+      if (model.assignedRole && model.assignedRole !== 'helper' && !occupied.has(model.assignedRole)) {
+        occupied.add(model.assignedRole);
+      }
       continue;
     }
-    model.assignedRole = allocateNextModelRole(models.filter((candidate) => candidate.id !== model.id), model);
-    if (model.assignedRole && model.assignedRole !== 'helper') occupied.add(model.assignedRole);
+    model.roleAssignmentSource = 'automatic';
+    model.assignedRole = null;
+    automatic.push(model);
   }
+
+  // Globally match the strongest available model/role pair first. This avoids
+  // assigning a generic model to Developer before a coding-capable model arrives.
+  const availableRoles = ALL_AGENT_ROLES.filter((role) => !occupied.has(role.id));
+  const remaining = [...automatic];
+  while (availableRoles.length > 0 && remaining.length > 0) {
+    let bestModelIndex = 0;
+    let bestRoleIndex = 0;
+    let bestScore = Number.POSITIVE_INFINITY;
+    for (let modelIndex = 0; modelIndex < remaining.length; modelIndex += 1) {
+      for (let roleIndex = 0; roleIndex < availableRoles.length; roleIndex += 1) {
+        const score = roleCapabilityScore(remaining[modelIndex], availableRoles[roleIndex].id);
+        if (score < bestScore) {
+          bestScore = score;
+          bestModelIndex = modelIndex;
+          bestRoleIndex = roleIndex;
+        }
+      }
+    }
+    const [model] = remaining.splice(bestModelIndex, 1);
+    const [role] = availableRoles.splice(bestRoleIndex, 1);
+    model.assignedRole = role.id;
+  }
+  for (const model of remaining) model.assignedRole = 'helper';
 }
 
 export function roleCapabilityScore(model: Pick<ModelRecord, 'capabilities'>, role: AgentRole): number {
