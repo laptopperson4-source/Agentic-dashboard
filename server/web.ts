@@ -140,23 +140,44 @@ export function parseDuckDuckGoResults(html: string, limit = 8): Array<{ title: 
   return results;
 }
 
-export async function searchWeb(query: string, limit = 8) {
-  const clean = query.trim();
-  if (!clean || clean.length > 500) throw new Error('Search query must contain 1–500 characters.');
-  const url = new URL('https://html.duckduckgo.com/html/');
-  url.searchParams.set('q', clean);
-  const { response } = await safeFetch(url.toString(), 'text/html');
-  if (!response.ok) throw new Error('Search provider returned HTTP ' + response.status + '.');
-  const html = (await readBounded(response, MAX_PAGE_BYTES)).toString('utf8');
-  const extracted = parseDuckDuckGoResults(html, limit);
-  if (extracted.length === 0 && /anomaly-modal|captcha|challenge|unfortunately, bots/i.test(html)) {
-    throw new Error('DuckDuckGo returned an anti-bot challenge instead of search results. Try again later.');
-  }
+function decodeXmlText(value: string): string {
+  return value.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&#(\d+);/g, (_m, n: string) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([\da-f]+);/gi, (_m, n: string) => String.fromCodePoint(Number.parseInt(n, 16)))
+    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'").replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+}
 
+function xmlTagValue(xml: string, tag: string): string {
+  return decodeXmlText(new RegExp('<' + tag + '\\b[^>]*>([\\s\\S]*?)<\\/' + tag + '\\s*>', 'i').exec(xml)?.[1] ?? '');
+}
+
+export function parseBingRssResults(xml: string, limit = 8): Array<{ title: string; url: string; snippet: string }> {
+  if (!/<rss\b|<feed\b/i.test(xml)) return [];
+  const results: Array<{ title: string; url: string; snippet: string }> = [];
+  const max = Math.max(1, Math.min(20, limit));
+  for (const match of xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)) {
+    const item = match[1];
+    const title = xmlTagValue(item, 'title').slice(0, 240);
+    const url = xmlTagValue(item, 'link');
+    const snippet = xmlTagValue(item, 'description').slice(0, 600);
+    if (!title || !url) continue;
+    results.push({ title, url, snippet });
+    if (results.length >= max) break;
+  }
+  return results;
+}
+
+async function validateSearchResults(
+  extracted: Array<{ title: string; url: string; snippet: string }>,
+  baseUrl: string,
+  limit: number,
+): Promise<Array<{ title: string; url: string; snippet: string }>> {
   const results: Array<{ title: string; url: string; snippet: string }> = [];
   for (const item of extracted) {
     try {
-      const parsed = new URL(item.url, 'https://duckduckgo.com');
+      const parsed = new URL(item.url, baseUrl);
       const redirect = parsed.searchParams.get('uddg');
       const resultUrl = redirect ? decodeURIComponent(redirect) : parsed.toString();
       const checked = await validatePublicUrl(resultUrl);
@@ -164,7 +185,55 @@ export async function searchWeb(query: string, limit = 8) {
     } catch { /* discard malformed, non-HTTPS, or private destinations */ }
     if (results.length >= Math.max(1, Math.min(20, limit))) break;
   }
-  return { query: clean, provider: 'DuckDuckGo HTML', results };
+  return results;
+}
+
+async function searchDuckDuckGo(clean: string, limit: number) {
+  const url = new URL('https://html.duckduckgo.com/html/');
+  url.searchParams.set('q', clean);
+  const { response } = await safeFetch(url.toString(), 'text/html');
+  if (!response.ok) throw new Error('DuckDuckGo returned HTTP ' + response.status + '.');
+  const html = (await readBounded(response, MAX_PAGE_BYTES)).toString('utf8');
+  if (/anomaly-modal|captcha|challenge|unfortunately, bots/i.test(html)) {
+    throw new Error('DuckDuckGo returned an anti-bot challenge.');
+  }
+  const extracted = parseDuckDuckGoResults(html, limit);
+  const results = await validateSearchResults(extracted, 'https://duckduckgo.com', limit);
+  if (!results.length) throw new Error('DuckDuckGo returned no usable search results.');
+  return { provider: 'DuckDuckGo HTML', results };
+}
+
+async function searchBingRss(clean: string, limit: number) {
+  const url = new URL('https://www.bing.com/search');
+  url.searchParams.set('q', clean);
+  url.searchParams.set('format', 'rss');
+  url.searchParams.set('setmkt', 'en-US');
+  const { response } = await safeFetch(url.toString(), 'application/rss+xml, application/xml;q=0.9, text/xml;q=0.8');
+  if (!response.ok) throw new Error('Bing RSS returned HTTP ' + response.status + '.');
+  const xml = (await readBounded(response, MAX_PAGE_BYTES)).toString('utf8');
+  const extracted = parseBingRssResults(xml, limit);
+  const results = await validateSearchResults(extracted, 'https://www.bing.com', limit);
+  if (!results.length) throw new Error('Bing RSS returned no usable search results.');
+  return { provider: 'Bing RSS', results };
+}
+
+export async function searchWeb(query: string, limit = 8) {
+  const clean = query.trim();
+  if (!clean || clean.length > 500) throw new Error('Search query must contain 1–500 characters.');
+  let duckDuckGoError = 'unknown error';
+  try {
+    const result = await searchDuckDuckGo(clean, limit);
+    return { query: clean, ...result };
+  } catch (error) {
+    duckDuckGoError = error instanceof Error ? error.message : String(error);
+  }
+  try {
+    const result = await searchBingRss(clean, limit);
+    return { query: clean, ...result };
+  } catch (error) {
+    const bingError = error instanceof Error ? error.message : String(error);
+    throw new Error('DuckDuckGo search failed (' + duckDuckGoError + '); Bing RSS fallback failed (' + bingError + ').');
+  }
 }
 
 export async function openWeb(rawUrl: string) {
