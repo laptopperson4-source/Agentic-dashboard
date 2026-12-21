@@ -449,11 +449,21 @@ class AgentRuntime {
 
   private modelFor(role: AgentRole) {
     const s = store.getState();
-    return s.models
-      .filter((m) => m.enabled && m.available && s.credentials.some((c) => c.id === m.credentialId && c.enabled && getSecret(c.id)))
-      .sort(
-        (a, b) => Number(b.assignedRole === role) - Number(a.assignedRole === role) || Number(b.preferredRoles.includes(role)) - Number(a.preferredRoles.includes(role)) || a.priority - b.priority,
-      )[0] ?? s.models.filter((m) => m.enabled && m.available && m.assignedRole === 'helper' && s.credentials.some((c) => c.id === m.credentialId && c.enabled && getSecret(c.id))).sort((a, b) => a.priority - b.priority)[0];
+    const hasUsableCredential = (model: ModelRecord) =>
+      model.enabled &&
+      model.available &&
+      s.credentials.some((credential) => credential.id === model.credentialId && credential.enabled && getSecret(credential.id));
+    const hasCapacity = (model: ModelRecord) =>
+      (this.activeByModel.get(model.id) ?? 0) < s.settings.runtime.maxInstancesPerModel &&
+      s.agents.filter((agent) => agent.status !== 'offline' && agent.status !== 'retiring' && agent.assignedModelId === model.id).length <
+        s.settings.runtime.maxInstancesPerModel;
+    const candidates = s.models.filter((model) => hasUsableCredential(model) && hasCapacity(model));
+    const rank = (model: ModelRecord) =>
+      model.assignedRole === role ? 0 :
+      model.preferredRoles.includes(role) ? 1 :
+      model.assignedRole === 'helper' ? 2 :
+      model.assignedRole === null ? 3 : 4;
+    return candidates.sort((a, b) => rank(a) - rank(b) || a.priority - b.priority)[0];
   }
 
   private spawn(role: AgentRole, model: ModelRecord): AgentInstance | null {
