@@ -3,7 +3,7 @@ import type { AgentInstance, AgentMessageRecord, TaskRecord, WorkspaceFileLock }
 
 export function normalizeWorkspaceLockPath(input: string, platform = process.platform): string | null {
   const raw = input.trim();
-  if (!raw || raw.includes('\0') || path.isAbsolute(raw) || path.win32.isAbsolute(raw)) return null;
+  if (!raw || raw.includes('\0') || path.isAbsolute(raw) || path.win32.isAbsolute(raw) || /^[A-Za-z]:/.test(raw)) return null;
   const portable = raw.replace(/\\/g, '/');
   if (portable.split('/').some((segment) => segment === '..')) return null;
   const normalized = path.posix.normalize(portable).replace(/^\.\//, '');
