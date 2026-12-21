@@ -491,7 +491,18 @@ export const SetupWizard: React.FC<SetupWizardProps> = ({ snapshot, onSnapshot, 
               Back
             </Button>
             {step < TOTAL_STEPS ? (
-              <Button variant="primary" size="sm" onClick={() => setStep((s) => Math.min(TOTAL_STEPS, s + 1))}>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => {
+                  if (step === 2 && snapshot.credentials.length === 0) {
+                    void handleFinish();
+                  } else {
+                    setStep((s) => Math.min(TOTAL_STEPS, s + 1));
+                  }
+                }}
+                disabled={completing}
+              >
                 {step === 2 && snapshot.credentials.length === 0 ? 'Skip for now' : 'Continue'}
                 <ArrowRight className="w-4 h-4" />
               </Button>
