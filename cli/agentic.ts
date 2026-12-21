@@ -243,6 +243,12 @@ Commands:
   health                               Check backend health
   runtime info                         Show runtime state and execution settings
   runtime health                       Check backend health and runtime availability
+  runtime restart                     Restart the task scheduler when no agent is executing
+  web search <query>                  Search the public web
+  web open <https-url>                Open a public HTML/text page
+  web download <https-url>            Download a public resource
+  backup --output <file>              Create a backup without vault secrets
+  restore <backup-file> [--apply]     Preview restore; --apply commits it
   project list                         Show the currently selected workspace
   project open <project-path>           Set the active project workspace
   project switch <project-path>         Switch the active workspace (alias for open)
@@ -440,7 +446,64 @@ async function main(): Promise<void> {
       out(health, () => process.stdout.write(`Runtime health: ${health.ok ? 'ok' : 'unavailable'} (${health.serverTime})\n`));
       return;
     }
-    throw new Error('Usage: agentic runtime <info|health>');
+    if (sub === 'restart') {
+      const result = await apiRequest<{ restarted: boolean; running: boolean }>('/api/runtime/restart', { method: 'POST' });
+      out(result, () => process.stdout.write('Agent scheduler restarted. No active executions were interrupted.\\n'));
+      return;
+    }
+    throw new Error('Usage: agentic runtime <info|health|restart>');
+  }
+
+  if (cmd === 'web') {
+    if (sub === 'search') {
+      const query = positionals.slice(2).join(' ').trim();
+      if (!query) throw new Error('Usage: agentic web search <query> [--limit N]');
+      const result = await apiRequest<{ query: string; provider: string; results: Array<{ title: string; url: string; snippet: string }> }>('/api/web/search', { method: 'POST', body: JSON.stringify({ query, limit: Number(flagString(flags, 'limit') ?? 8) }) });
+      out(result, () => { process.stdout.write('Search: ' + result.query + ' (' + result.provider + ')\\n'); for (const item of result.results) process.stdout.write('\\n' + item.title + '\\n' + item.url + '\\n' + item.snippet + '\\n'); });
+      return;
+    }
+    if (sub === 'open') {
+      const url = positionals[2];
+      if (!url) throw new Error('Usage: agentic web open <https-url>');
+      const result = await apiRequest<{ url: string; title: string; content: string; truncated: boolean }>('/api/web/open', { method: 'POST', body: JSON.stringify({ url }) });
+      out(result, () => process.stdout.write(result.title + '\\n' + result.url + '\\n\\n' + result.content + (result.truncated ? '\\n[Content truncated]' : '') + '\\n'));
+      return;
+    }
+    if (sub === 'download') {
+      const url = positionals[2];
+      if (!url) throw new Error('Usage: agentic web download <https-url>');
+      const result = await apiRequest<{ url: string; path: string; bytes: number; contentType: string }>('/api/web/download', { method: 'POST', body: JSON.stringify({ url }) });
+      out(result, () => process.stdout.write('Downloaded ' + result.bytes + ' bytes to ' + result.path + ' (' + result.contentType + ').\\n'));
+      return;
+    }
+    throw new Error('Usage: agentic web <search|open|download>');
+  }
+
+  if (cmd === 'backup') {
+    const outputPath = flagString(flags, 'output');
+    if (!outputPath) throw new Error('Usage: agentic backup --output <backup-file-path>');
+    const response = await apiRequest<{ format: string; version: number; createdAt: string; snapshot: DashboardSnapshot }>('/api/backup/export');
+    const checksum = crypto.createHash('sha256').update(JSON.stringify(response.snapshot)).digest('hex');
+    const target = path.resolve(outputPath);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, JSON.stringify({ ...response, checksum }, null, 2), { flag: 'wx', mode: 0o600 });
+    out({ path: target, checksum, createdAt: response.createdAt }, () => process.stdout.write('Backup created: ' + target + '\\nChecksum: ' + checksum + '\\nVault secrets and key material were not included.\\n'));
+    return;
+  }
+
+  if (cmd === 'restore') {
+    const backupPath = positionals[1];
+    if (!backupPath) throw new Error('Usage: agentic restore <backup-file-path> [--apply] [--no-settings] [--no-history]');
+    const target = path.resolve(backupPath);
+    const envelope = JSON.parse(await fs.readFile(target, 'utf8')) as { format?: string; version?: number; snapshot?: DashboardSnapshot; checksum?: string };
+    if (envelope.format !== 'agentic-backup' || envelope.version !== 1 || !envelope.snapshot || typeof envelope.checksum !== 'string') throw new Error('Unsupported or malformed Agentic backup file.');
+    const actual = crypto.createHash('sha256').update(JSON.stringify(envelope.snapshot)).digest('hex');
+    const expected = Buffer.from(envelope.checksum, 'hex');
+    const received = Buffer.from(actual, 'hex');
+    if (expected.length !== received.length || !crypto.timingSafeEqual(expected, received)) throw new Error('Backup checksum validation failed; the file may be damaged or modified.');
+    const result = await apiRequest<{ preview: Record<string, unknown>; applied: boolean }>('/api/backup/restore', { method: 'POST', body: JSON.stringify({ snapshot: envelope.snapshot, dryRun: !flagBool(flags, 'apply'), includeSettings: !flagBool(flags, 'no-settings'), includeHistory: !flagBool(flags, 'no-history') }) });
+    out(result, () => { process.stdout.write('Restore ' + (result.applied ? 'applied' : 'preview') + ' for ' + target + '.\\n'); process.stdout.write(JSON.stringify(result.preview, null, 2) + '\\n'); if (!result.applied) process.stdout.write('No changes were made. Re-run with --apply to restore.\\n'); });
+    return;
   }
 
   if (cmd === 'project') {
