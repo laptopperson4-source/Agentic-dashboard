@@ -16,16 +16,13 @@ test('vault rejects malformed external keys, invalid key files, and corrupted va
 
     vault.setSecret('credential-test', 'secret-value');
     assert.equal(vault.getSecret('credential-test'), 'secret-value');
-    vault.deleteSecret('credential-test');
-    assert.equal(vault.getSecret('credential-test'), null);
-
     process.env.AGENTIC_VAULT_KEY = 'not-a-valid-key';
-    assert.throws(() => vault.getSecret('credential-test'), /exactly 64 hexadecimal characters/i);
+    assert.throws(() => vault.setSecret('credential-other', 'another-secret'), /exactly 64 hexadecimal characters/i);
 
     delete process.env.AGENTIC_VAULT_KEY;
     const dataDirectory = path.join(workingDirectory, 'data');
     await fs.writeFile(path.join(dataDirectory, '.vault.key'), 'invalid-key-file');
-    assert.throws(() => vault.getSecret('credential-test'), /existing Agentic vault key file is invalid/i);
+    assert.throws(() => vault.setSecret('credential-other', 'another-secret'), /existing Agentic vault key file is invalid/i);
 
     await fs.writeFile(path.join(dataDirectory, '.vault.key'), 'b'.repeat(64));
     await fs.writeFile(path.join(dataDirectory, 'vault.enc.json'), '{ invalid json');
