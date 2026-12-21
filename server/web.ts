@@ -83,7 +83,7 @@ function htmlToText(html: string): string {
     .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, ' ')
     .replace(/<(?:br|\/p|\/div|\/li|\/h[1-6]|\/tr)\b[^>]*>/gi, '\n')
     .replace(/<[^>]+>/g, ' ').replace(/[ \t\r\f\v]+/g, ' ')
-    .replace(/\n\s+/g, '\n').replace(/\n{3,}/g, '\n\n')).trim();
+    .replace(/\n\s+/g, '\n').replace(/\n{3,}/g, '\n\n')).trim().replace(/\s+([.,!?;:])/g, '$1');
 }
 
 async function readBounded(response: Response, maxBytes: number): Promise<Buffer> {
