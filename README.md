@@ -8,7 +8,7 @@ Agentic Systems is a local-first multi-agent development workspace with a browse
 - npm
 - Git (required for Git-backed skill imports and Git project commands)
 - FFmpeg and FFprobe (required for video frame and audio extraction)
-- yt-dlp (required for online video retrieval; on Windows install with `py -m pip install -U yt-dlp`)
+- yt-dlp with its default extras/EJS scripts (required for online video retrieval; on Windows install with `py -m pip install -U "yt-dlp[default]"`)
 
 ## Development
 
@@ -83,7 +83,7 @@ For higher-relevance agent research, set `TAVILY_API_KEY` in the project-root `.
 
 Agent tasks can use the same research pipeline directly: search the public web, open public HTTPS source pages, and watch online videos. For `watch_video`, Agentic uses the local `yt-dlp` executable to retrieve a supported public video, then FFmpeg/FFprobe extract up to 12 timestamped frames across the full clip and up to ten minutes of mono audio. A configured vision-capable model analyzes the frames; a configured transcription model such as Whisper transcribes the audio. Gemini is not required.
 
-The initial source allowlist includes YouTube, Vimeo, Dailymotion, Twitch, TikTok, Instagram, Facebook, X, Reddit, Streamable and Bilibili. Processing is bounded to videos up to 20 minutes and 150 MB. Videos requiring sign-in, DRM, or access-control circumvention are not supported. yt-dlp and FFmpeg must be installed and available on PATH. Only retrieve and process videos where you have the right and the platform permits it; Agentic does not bypass access controls.
+The initial source allowlist includes YouTube, Vimeo, Dailymotion, Twitch, TikTok, Instagram, Facebook, X, Reddit, Streamable and Bilibili. Processing is bounded to videos up to 20 minutes and 150 MB. Videos requiring sign-in, DRM, or access-control circumvention are not supported. yt-dlp, FFmpeg and FFprobe must be installed and available on PATH. Install yt-dlp with its default extras so the EJS challenge scripts are present; Agentic configures yt-dlp to use the Node.js 22 runtime already required by Agentic Systems. The Python package installation requires Python 3.11 or later. Only retrieve and process videos where you have the right and the platform permits it; Agentic does not bypass access controls.
 
 ## Collaborative multi-agent orchestration
 
