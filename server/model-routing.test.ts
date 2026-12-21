@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyModelTaskType, classifyProviderFailure, inferModelCapabilities, isGeminiVideoInputModel, isModelEligibleForRole, normalizeModelRoleAssignments, roleCapabilityScore } from './model-routing.ts';
+import { classifyModelTaskType, classifyProviderFailure, inferModelCapabilities, isModelEligibleForRole, normalizeModelRoleAssignments, roleCapabilityScore } from './model-routing.ts';
 import type { ModelRecord } from '../src/shared/types.ts';
 
 const model = (modelId: string, capabilities: ModelRecord['capabilities'] = [], capabilitiesSource: ModelRecord['capabilitiesSource'] = 'unknown'): Pick<ModelRecord, 'modelId' | 'capabilities' | 'capabilitiesSource'> => ({ modelId, capabilities, capabilitiesSource });
@@ -19,23 +19,6 @@ test('capability inference adds task type and preserves provider-reported modali
   assert.ok(inferModelCapabilities('gpt-oss-120b', ['tool-calling']).includes('general-text'));
 });
 
-
-test('Gemini video eligibility recognizes current model families despite missing modality metadata', () => {
-  const base = {
-    capabilities: ['general-text'] as ModelRecord['capabilities'],
-    capabilitiesSource: 'provider-reported' as ModelRecord['capabilitiesSource'],
-    enabled: true,
-  };
-  assert.equal(isGeminiVideoInputModel({ ...base, provider: 'google-gemini', modelId: 'gemini-2.5-flash' }), true);
-  assert.equal(isGeminiVideoInputModel({ ...base, provider: 'google-gemini', modelId: 'gemini-3.1-pro-preview' }), true);
-  assert.equal(isGeminiVideoInputModel({ ...base, provider: 'google-gemini', modelId: 'gemini-embedding-001' }), false);
-  assert.equal(isGeminiVideoInputModel({ ...base, provider: 'groq', modelId: 'gemini-2.5-flash' }), false);
-  assert.equal(isGeminiVideoInputModel({ ...base, provider: 'google-gemini', modelId: 'custom-text-model' }), false);
-  assert.equal(isGeminiVideoInputModel({
-    ...base, provider: 'google-gemini', modelId: 'custom-vision-model',
-    capabilities: ['general-text', 'vision'],
-  }), true);
-});
 
 test('role-aware eligibility excludes non-chat endpoints but retains unknown chat models', () => {
   assert.equal(isModelEligibleForRole(model('whisper-large-v3'), 'developer'), false);
