@@ -1,4 +1,5 @@
-import type { AgentRole, ModelCapability, ModelRecord } from '../src/shared/types.ts';
+import { ALL_AGENT_ROLES } from '../src/shared/types.ts';
+import type { AgentRole, ModelAssignedRole, ModelCapability, ModelRecord } from '../src/shared/types.ts';
 
 export type ModelTaskType = 'chat' | 'transcription' | 'audio-generation' | 'classification' | 'embedding';
 export type ProviderFailureKind = 'rate-limited' | 'authentication' | 'model-incompatible' | 'request-invalid' | 'transient' | 'unknown';
@@ -31,6 +32,36 @@ export function isModelEligibleForRole(model: Pick<ModelRecord, 'modelId' | 'cap
   // Model-family classification is authoritative for known non-chat endpoints. Metadata gaps
   // must not exclude valid chat models from older/custom provider catalogs.
   return true;
+}
+
+export function allocateNextModelRole(
+  models: Pick<ModelRecord, 'modelId' | 'capabilities' | 'capabilitiesSource' | 'assignedRole'>[],
+  candidate: Pick<ModelRecord, 'modelId' | 'capabilities' | 'capabilitiesSource'>,
+): ModelAssignedRole | null {
+  if (!isModelEligibleForRole(candidate, 'developer')) return null;
+  const occupied = new Set(models
+    .filter((model) => isModelEligibleForRole(model, 'developer'))
+    .map((model) => model.assignedRole)
+    .filter((role): role is AgentRole => Boolean(role) && role !== 'helper'));
+  return ALL_AGENT_ROLES.find((role) => !occupied.has(role.id))?.id ?? 'helper';
+}
+
+export function normalizeModelRoleAssignments(models: ModelRecord[]): void {
+  const occupied = new Set<AgentRole>();
+  for (const model of models) {
+    if (!isModelEligibleForRole(model, 'developer')) {
+      model.assignedRole = null;
+      continue;
+    }
+    if (model.assignedRole === 'helper') continue;
+    if (model.assignedRole && ALL_AGENT_ROLES.some((role) => role.id === model.assignedRole) && !occupied.has(model.assignedRole)) {
+      occupied.add(model.assignedRole);
+      continue;
+    }
+    const next = ALL_AGENT_ROLES.find((role) => !occupied.has(role.id));
+    model.assignedRole = next?.id ?? 'helper';
+    if (next) occupied.add(next.id);
+  }
 }
 
 export function roleCapabilityScore(model: Pick<ModelRecord, 'capabilities'>, role: AgentRole): number {
