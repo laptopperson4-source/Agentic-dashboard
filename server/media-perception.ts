@@ -100,14 +100,14 @@ async function prepareVideoAtPath(inputPath: string, label: string): Promise<{ p
       });
     }
 
-    // Extract up to ten minutes of compressed mono audio for provider-neutral transcription.
+    // Extract up to twenty minutes of compressed mono audio for provider-neutral transcription.
     let includesAudio = false;
     let audioLimited = false;
     const audioPath = path.join(tempDir, 'audio.mp3');
     try {
       await runFfmpeg([
         '-hide_banner', '-loglevel', 'error', '-i', inputPath,
-        '-vn', '-ac', '1', '-ar', '16000', '-t', '600',
+        '-vn', '-ac', '1', '-ar', '16000', '-t', '1200',
         '-codec:a', 'libmp3lame', '-b:a', '32k', '-f', 'mp3', audioPath,
       ], 120_000);
       const audio = await fs.readFile(audioPath);
@@ -127,7 +127,7 @@ async function prepareVideoAtPath(inputPath: string, label: string): Promise<{ p
       : frames.length + ' frames were sampled across the full video duration at approximately even intervals.';
     const audioNote = includesAudio
       ? audioLimited
-        ? 'Mono audio was extracted for the first ten minutes only.'
+        ? 'Mono audio was extracted for the first twenty minutes only.'
         : 'Mono audio was extracted for transcription.'
       : 'No usable audio stream was extracted.';
     return {
