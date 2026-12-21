@@ -1555,9 +1555,22 @@ async function startServer(): Promise<void> {
         .filter((item) => item.enabled && (!parsed.data.modelId || item.id === parsed.data.modelId || item.modelId === parsed.data.modelId))
         .filter((item) => state.credentials.some((credential) => credential.id === item.credentialId && credential.enabled))
         .sort((a, b) => a.priority - b.priority || a.displayName.localeCompare(b.displayName));
-      const model = candidates[0];
+      const needsVision = media.mediaType === 'image' || media.mediaType === 'video';
+      const includesAudio = media.parts.some((part) => part.kind === 'audio');
+      const compatible = candidates.filter((item) =>
+        (!needsVision || item.capabilities.includes('vision')) &&
+        (!includesAudio || item.provider === 'google-gemini'),
+      );
+      const model = parsed.data.modelId ? candidates[0] : compatible[0];
       if (!model) {
-        res.status(400).json({ ok: false, error: 'No enabled model with an enabled credential is available for media perception.' });
+        res.status(400).json({
+          ok: false,
+          error: includesAudio
+            ? 'No enabled Gemini model with an enabled credential is available for this audio input. Select a Gemini model or choose another media file.'
+            : needsVision
+              ? 'No enabled vision-capable model is available. Enable the vision capability on a configured model or specify a compatible model with --model.'
+              : 'No enabled model with an enabled credential is available for media perception.',
+        });
         return;
       }
       const credential = state.credentials.find((item) => item.id === model.credentialId);
