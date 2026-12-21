@@ -376,6 +376,7 @@ export interface TaskRecord {
   parentTaskId?: string | null;
   delegatedByAgentId?: string | null;
   useHelperPool?: boolean;
+  runAfterFailures?: boolean;
 }
 
 export interface UsageRecord {
