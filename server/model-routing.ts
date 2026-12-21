@@ -51,9 +51,9 @@ export function roleCapabilityScore(model: Pick<ModelRecord, 'capabilities'>, ro
 function getRateLimitCooldownMs(error: string | null): number {
   const message = error ?? '';
   const retryHints = [
-    /please try again in\\s+([\\d.]+)\\s*(?:seconds?|secs?|s)\\b/i,
-    /retry(?:\\s+after|\\s+in)\\s+([\\d.]+)\\s*(?:seconds?|secs?|s)\\b/i,
-    /retry-after\\s*[:=]\\s*([\\d.]+)/i,
+    /please try again in\s+([\d.]+)\s*(?:seconds?|secs?|s)\b/i,
+    /retry(?:\s+after|\s+in)\s+([\d.]+)\s*(?:seconds?|secs?|s)\b/i,
+    /retry-after\s*[:=]\s*([\d.]+)/i,
   ];
   for (const pattern of retryHints) {
     const match = message.match(pattern);
