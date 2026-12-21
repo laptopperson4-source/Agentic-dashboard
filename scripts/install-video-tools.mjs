@@ -85,6 +85,7 @@ const FFMPEG_ASSETS = {
 const key = process.platform + '-' + process.arch;
 const force = process.argv.includes('--force');
 const quiet = process.argv.includes('--quiet');
+const inCi = /^(1|true)$/i.test(process.env.CI ?? '');
 
 function log(message) {
   if (!quiet) console.log('[Agentic video tools] ' + message);
@@ -274,7 +275,7 @@ async function install() {
   }
 }
 
-if (process.env.CI && process.env.AGENTIC_FORCE_VIDEO_TOOL_INSTALL !== '1' && !force) {
+if (inCi && process.env.AGENTIC_FORCE_VIDEO_TOOL_INSTALL !== '1' && !force) {
   log('Skipping binary downloads in CI. Runtime use will install them on demand.');
 } else {
   try {
