@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { dependencyResultContext, getRetryBudget, normalizeWorkspaceLockPath, recoverInterruptedWork, validateTaskDependencies, visibleAgentMessages } from './collaboration.ts';
+import { canAcquireWorkspaceMutationLease, canWriteWithWorkspaceLease, dependencyResultContext, getRetryBudget, normalizeWorkspaceLockPath, recoverInterruptedWork, validateTaskDependencies, visibleAgentMessages } from './collaboration.ts';
 import { store } from './store.ts';
 import { getSecret } from './vault.ts';
 import { runAgentCompletionCall, type ProviderMessagePart } from './providers.ts';
@@ -240,9 +240,9 @@ class AgentRuntime {
 
   private acquireWorkspaceMutationLease(task: TaskRecord, agent: AgentInstance): void {
     const locks = store.getState().workspaceLocks;
-    const conflictingFileLease = locks.find((lock) => lock.taskId !== task.id && lock.path !== '__workspace_mutation__');
-    if (conflictingFileLease) {
-      throw new Error('Workspace mutation is blocked while task ' + conflictingFileLease.taskId + ' holds a file lease for ' + conflictingFileLease.path + '.');
+    if (!canAcquireWorkspaceMutationLease(locks, task.id)) {
+      const conflictingFileLease = locks.find((lock) => lock.taskId !== task.id && lock.path !== '__workspace_mutation__');
+      throw new Error('Workspace mutation is blocked while task ' + (conflictingFileLease?.taskId ?? 'another task') + ' holds a file lease for ' + (conflictingFileLease?.path ?? 'the workspace') + '.');
     }
     const lease = store.acquireWorkspaceLock({ path: '__workspace_mutation__', taskId: task.id, agentId: agent.id });
     if (!lease.acquired) throw new Error('Workspace mutation is already leased by another task.');
@@ -592,8 +592,10 @@ class AgentRuntime {
           const rawPath = request.path ?? '';
           const lockPath = normalizeWorkspaceLockPath(rawPath);
           if (!lockPath) throw new Error('File lock rejected an unsafe or non-relative path.');
-          const globalLease = store.getState().workspaceLocks.find((lock) => lock.path === '__workspace_mutation__' && lock.taskId !== params.task.id);
-          if (globalLease) throw new Error('File write blocked while task ' + globalLease.taskId + ' holds the workspace mutation lease.');
+          if (!canWriteWithWorkspaceLease(store.getState().workspaceLocks, params.task.id)) {
+            const globalLease = store.getState().workspaceLocks.find((lock) => lock.path === '__workspace_mutation__' && lock.taskId !== params.task.id);
+            throw new Error('File write blocked while task ' + (globalLease?.taskId ?? 'another task') + ' holds the workspace mutation lease.');
+          }
           const lease = store.acquireWorkspaceLock({ path: lockPath, taskId: params.task.id, agentId: params.agent.id });
           if (!lease.acquired) {
             const owner = lease.lock;
@@ -605,8 +607,10 @@ class AgentRuntime {
           if (['project-build', 'project-test', 'install-dependencies'].includes(request.command ?? '')) {
             this.acquireWorkspaceMutationLease(params.task, params.agent);
           } else {
-            const globalLease = store.getState().workspaceLocks.find((lock) => lock.path === '__workspace_mutation__' && lock.taskId !== params.task.id);
-            if (globalLease) throw new Error('Command blocked while task ' + globalLease.taskId + ' holds the workspace mutation lease.');
+            if (!canWriteWithWorkspaceLease(store.getState().workspaceLocks, params.task.id)) {
+              const globalLease = store.getState().workspaceLocks.find((lock) => lock.path === '__workspace_mutation__' && lock.taskId !== params.task.id);
+              throw new Error('Command blocked while task ' + (globalLease?.taskId ?? 'another task') + ' holds the workspace mutation lease.');
+            }
           }
           toolResult = await runProjectCommand(request.command ?? '');
         } else {
