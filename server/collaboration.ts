@@ -132,12 +132,13 @@ export function validateCoordinatorDelegation(tasks: TaskRecord[], coordinatorTa
 }
 
 export function getDispatchWaitReason(input: {
-  dependencyPending?: boolean; eligibleModelCount: number; credentialedModelCount: number;
+  dependencyPending?: boolean; eligibleModelCount: number; credentialedModelCount: number; coolingModelCount?: number;
   capacityAvailable: boolean; agentAvailable: boolean; autoSpawn: boolean;
 }): string | null {
   if (input.dependencyPending) return 'Waiting for one or more task dependencies to reach a terminal state.';
   if (input.eligibleModelCount === 0) return 'No compatible chat model is available for this agent role. Enable or discover a general-text model.';
   if (input.credentialedModelCount === 0) return 'Compatible chat models exist, but none has an enabled credential with a usable secret.';
+  if ((input.coolingModelCount ?? 0) >= input.credentialedModelCount && input.credentialedModelCount > 0) return 'All compatible models are temporarily cooling down after provider failures or rate limits.';
   if (!input.capacityAvailable) return 'All compatible models are at their configured concurrent-instance limit.';
   if (!input.agentAvailable && !input.autoSpawn) return 'No idle agent is available and automatic agent spawning is disabled.';
   return null;
