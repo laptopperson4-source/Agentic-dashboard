@@ -244,6 +244,11 @@ Commands:
   project files write <path> --content <text>
                                        Create or update a permitted project file
   project command <command-id>         Run an approved project command (build, lint, git status, etc.)
+  run "<instruction>" [--model <id>] [--task "<title>" ...] [--background] [--timeout <seconds>]
+                                       Create and optionally follow an autonomous objective
+  work list [--status <status>]        List objectives and their tasks
+  work resume <objective-or-task-id>   Requeue blocked or failed tasks
+  work follow <objective-or-task-id>   Follow task progress until it stops
 
   setup complete [--max-agents N] [--max-per-model N] [--auto-spawn bool]
                  [--auto-role-switch bool] [--persistent-recovery bool] [--idle-retirement bool]
@@ -447,6 +452,126 @@ async function main(): Promise<void> {
       return;
     }
     throw new Error('Usage: agentic project <info|files|command>');
+  }
+
+  // Autonomous objective execution and resumable task work
+  if (cmd === 'run') {
+    const title = positionals.slice(1).join(' ').trim();
+    if (!title) throw new Error('Usage: agentic run "<instruction>" [--desc <description>] [--model <id>] [--task "<title>" ...] [--background] [--timeout <seconds>]');
+    const timeoutRaw = flagString(flags, 'timeout');
+    const timeoutSeconds = timeoutRaw === undefined ? 3600 : Number(timeoutRaw);
+    if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 86400) {
+      throw new Error('--timeout must be a whole number from 1 to 86400 seconds.');
+    }
+    const created = await apiRequest<{
+      objective: DashboardSnapshot['objectives'][number];
+      tasks: DashboardSnapshot['tasks'];
+      decompositionError: string | null;
+    }>('/api/objectives', {
+      method: 'POST',
+      body: JSON.stringify({
+        title,
+        description: flagString(flags, 'desc') || '',
+        decomposeWithModelId: flagString(flags, 'model') ?? null,
+        manualTasks: flagList(flags, 'task').map((taskTitle) => ({ title: taskTitle })),
+      }),
+    });
+    if (flagBool(flags, 'background') || created.tasks.length === 0) {
+      out(created, () => {
+        process.stdout.write(`Created objective ${created.objective.id}: ${created.objective.title}\n`);
+        process.stdout.write(`Tasks created: ${created.tasks.length}\n`);
+        if (created.decompositionError) process.stderr.write(`Decomposition notice: ${created.decompositionError}\n`);
+      });
+      return;
+    }
+    const ids = new Set(created.tasks.map((task) => task.id));
+    const startedAt = Date.now();
+    let previous = '';
+    while (Date.now() - startedAt < timeoutSeconds * 1000) {
+      const snapshot = await apiRequest<DashboardSnapshot>('/api/state');
+      const tasks = snapshot.tasks.filter((task) => ids.has(task.id));
+      const summary = tasks.map((task) => `${task.id}:${task.status}`).join('|');
+      if (summary !== previous) {
+        process.stdout.write(`Objective ${created.objective.id}: ${tasks.map((task) => `${task.title} [${task.status}]`).join('; ')}\n`);
+        previous = summary;
+      }
+      if (tasks.length === created.tasks.length && tasks.every((task) => ['completed', 'failed', 'blocked'].includes(task.status))) {
+        const failed = tasks.filter((task) => task.status !== 'completed');
+        if (failed.length) process.exitCode = 1;
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+    process.stderr.write(`Timed out waiting for objective ${created.objective.id}. Work remains available through "agentic work list" and "agentic work follow".\n`);
+    process.exitCode = 1;
+    return;
+  }
+
+  if (cmd === 'work') {
+    const workId = positionals[2];
+    if (!sub || sub === 'list') {
+      const snapshot = await apiRequest<DashboardSnapshot>('/api/state');
+      const statusFilter = flagString(flags, 'status');
+      const tasks = statusFilter ? snapshot.tasks.filter((task) => task.status === statusFilter) : snapshot.tasks;
+      out({ objectives: snapshot.objectives, tasks }, () => {
+        if (!snapshot.objectives.length && !tasks.length) process.stdout.write('No autonomous work found.\n');
+        for (const objective of snapshot.objectives) {
+          const related = tasks.filter((task) => task.objectiveId === objective.id);
+          process.stdout.write(`Objective ${objective.id}: ${objective.title} (${related.length} matching task(s))\n`);
+        }
+        for (const task of tasks) process.stdout.write(`  ${task.id}  ${task.status}  ${task.title}\n`);
+      });
+      return;
+    }
+    if (!workId) throw new Error(`Usage: agentic work ${sub} <objective-or-task-id>`);
+    const snapshot = await apiRequest<DashboardSnapshot>('/api/state');
+    const selectedTasks = snapshot.tasks.filter((task) => task.id === workId || task.objectiveId === workId);
+    if (!selectedTasks.length) throw new Error(`No task or objective found for "${workId}".`);
+    if (sub === 'resume') {
+      const changed: string[] = [];
+      for (const task of selectedTasks) {
+        if (task.status === 'failed' || task.status === 'blocked') {
+          await apiRequest(`/api/tasks/${encodeURIComponent(task.id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ status: 'queued', lastError: null }),
+          });
+          changed.push(task.id);
+        }
+      }
+      out({ workId, requeued: changed }, () => {
+        if (changed.length) process.stdout.write(`Requeued ${changed.length} task(s): ${changed.join(', ')}\n`);
+        else process.stdout.write('No blocked or failed tasks needed resuming.\n');
+      });
+      return;
+    }
+    if (sub === 'follow') {
+      const ids = new Set(selectedTasks.map((task) => task.id));
+      const timeoutRaw = flagString(flags, 'timeout');
+      const timeoutSeconds = timeoutRaw === undefined ? 3600 : Number(timeoutRaw);
+      if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 86400) {
+        throw new Error('--timeout must be a whole number from 1 to 86400 seconds.');
+      }
+      const startedAt = Date.now();
+      let previous = '';
+      while (Date.now() - startedAt < timeoutSeconds * 1000) {
+        const current = await apiRequest<DashboardSnapshot>('/api/state');
+        const tasks = current.tasks.filter((task) => ids.has(task.id));
+        const summary = tasks.map((task) => `${task.id}:${task.status}`).join('|');
+        if (summary !== previous) {
+          for (const task of tasks) process.stdout.write(`${task.id}  ${task.status}  ${task.title}\n`);
+          previous = summary;
+        }
+        if (tasks.length === ids.size && tasks.every((task) => ['completed', 'failed', 'blocked'].includes(task.status))) {
+          if (tasks.some((task) => task.status !== 'completed')) process.exitCode = 1;
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+      process.stderr.write(`Timed out following work "${workId}".\n`);
+      process.exitCode = 1;
+      return;
+    }
+    throw new Error('Usage: agentic work <list|resume|follow>');
   }
 
   // Health
