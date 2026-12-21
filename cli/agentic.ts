@@ -463,6 +463,10 @@ async function main(): Promise<void> {
       const result = await apiRequest<{ query: string; provider: string; results: Array<{ title: string; url: string; snippet: string }> }>('/api/web/search', { method: 'POST', body: JSON.stringify({ query, limit: Number(flagString(flags, 'limit') ?? 8) }) });
       out(result, () => {
         process.stdout.write('Search: ' + result.query + ' (' + result.provider + ')\n');
+        if (result.results.length === 0) {
+          process.stdout.write('No results found.\n');
+          return;
+        }
         for (const item of result.results) process.stdout.write('\n' + item.title + '\n' + item.url + '\n' + item.snippet + '\n');
       });
       return;
