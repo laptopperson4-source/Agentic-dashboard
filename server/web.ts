@@ -13,7 +13,7 @@ function isPrivateIpv4(ip: string): boolean {
   return p[0] === 0 || p[0] === 10 || p[0] === 127 || p[0] >= 224 ||
     (p[0] === 169 && p[1] === 254) || (p[0] === 172 && p[1] >= 16 && p[1] <= 31) ||
     (p[0] === 192 && p[1] === 168) || (p[0] === 100 && p[1] >= 64 && p[1] <= 127) ||
-    (p[0] === 192 && p[1] === 0) || (p[0] === 198 && (p[1] === 18 || p[1] === 19));
+    (p[0] === 192 && (p[1] === 0 || p[1] === 88)) || (p[0] === 198 && (p[1] === 18 || p[1] === 19 || p[1] === 51)) || (p[0] === 203 && p[1] === 0);
 }
 
 function isPrivateIp(ip: string): boolean {
@@ -61,6 +61,7 @@ async function safeFetch(raw: string, accept: string): Promise<{ response: Respo
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       const location = response.headers.get('location');
       if (!location) throw new Error('The remote server returned a redirect without a destination.');
+      await response.body?.cancel();
       current = new URL(location, url).toString();
       continue;
     }
