@@ -39,6 +39,9 @@ npm run agentic -- --help
 npm run agentic -- status
 npm run agentic -- runtime info
 npm run agentic -- project files list
+npm run agentic -- project open <project-path>
+npm run agentic -- project scan
+npm run agentic -- project init
 npm run agentic -- run "Implement the requested feature" --background
 npm run agentic -- work resume <objective-or-task-id>
 npm run agentic -- work follow <objective-or-task-id>
