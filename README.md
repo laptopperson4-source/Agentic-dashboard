@@ -7,6 +7,7 @@ Agentic Systems is a local-first multi-agent development workspace with a browse
 - Node.js 22 or later
 - npm
 - Git (required for Git-backed skill imports and Git project commands)
+- FFmpeg (required for video frame and audio extraction)
 
 ## Development
 
@@ -50,6 +51,9 @@ npm run agentic -- lint
 npm run agentic -- doctor --deep
 npm run agentic -- diagnostics --output agentic-diagnostics.json --redact
 npm run agentic -- export report --output agentic-report.md --format markdown
+npm run agentic -- media image <image-path> "Describe the interface"
+npm run agentic -- media video <video-path> "Summarize the sequence"
+npm run agentic -- media audio <audio-path> "Transcribe the speech"
 npm run agentic -- work list
 ```
 
