@@ -3,6 +3,8 @@
  * Agentic Systems CLI (`agentic`)
  * Full terminal parity with the local Agentic dashboard.
  */
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import readline from 'node:readline';
 import {
   ALL_AGENT_LOG_KINDS,
@@ -251,6 +253,11 @@ Commands:
   files search "<query>" [--path <dir>] [--glob <pattern>]
                                        Search permitted project files
   files diff                           Show the current Git diff (requires Git permission)
+  doctor [--deep]                      Check runtime, models, permissions and project tooling
+  diagnostics [--output <file>] [--redact]
+                                       Write a redacted diagnostic report
+  export <logs|usage|activity|report> --output <file> [--format <json|csv|markdown>]
+                                       Export selected operational data
   skills list [--source <source>]       List installed Agent Skills
   skills search "<query>"               Search installed skills by name or description
   skills read <skill-name>              Read skill instructions and file inventory
@@ -558,6 +565,116 @@ async function main(): Promise<void> {
       return;
     }
     throw new Error('Usage: agentic files <search|diff>');
+  }
+
+  // Diagnostics and data export
+  if (cmd === 'doctor') {
+    const health = await apiRequest<{ ok: boolean; serverTime: string; runtime: string }>('/api/health');
+    const runtime = await apiRequest<{ running: boolean; queuedTasks: number; activeTasks: number; activeAgents: number }>('/api/runtime');
+    const snapshot = await apiRequest<DashboardSnapshot>('/api/state');
+    const checks: Array<{ name: string; status: 'pass' | 'warn' | 'fail'; detail: string }> = [
+      { name: 'API server', status: health.ok ? 'pass' : 'fail', detail: health.ok ? `Reachable at ${baseUrl}` : 'Health check failed.' },
+      { name: 'Agent runtime', status: runtime.running ? 'pass' : 'fail', detail: `${runtime.activeAgents} active agent(s), ${runtime.queuedTasks} queued task(s), ${runtime.activeTasks} active task(s).` },
+      { name: 'Provider credentials', status: snapshot.credentials.some((credential) => credential.enabled) ? 'pass' : 'warn', detail: `${snapshot.credentials.filter((credential) => credential.enabled).length} enabled credential(s).` },
+      { name: 'Enabled models', status: snapshot.models.some((model) => model.enabled) ? 'pass' : 'warn', detail: `${snapshot.models.filter((model) => model.enabled).length} enabled model(s).` },
+      { name: 'Project root', status: snapshot.settings.projectRootPath ? 'pass' : 'fail', detail: snapshot.settings.projectRootPath || 'No project root is configured.' },
+      { name: 'File read permission', status: snapshot.settings.projectPermissions.allowFileReads ? 'pass' : 'warn', detail: snapshot.settings.projectPermissions.allowFileReads ? 'Enabled' : 'Disabled in Settings.' },
+      { name: 'File write permission', status: snapshot.settings.projectPermissions.allowFileWrites ? 'pass' : 'warn', detail: snapshot.settings.projectPermissions.allowFileWrites ? 'Enabled' : 'Disabled in Settings.' },
+      { name: 'Command execution permission', status: snapshot.settings.projectPermissions.allowCommandExecution ? 'pass' : 'warn', detail: snapshot.settings.projectPermissions.allowCommandExecution ? 'Enabled' : 'Disabled in Settings.' },
+    ];
+    if (flagBool(flags, 'deep')) {
+      for (const command of ['node-version', 'npm-version']) {
+        try {
+          const result = await apiRequest<{ exitCode: number; stdout: string; stderr: string }>(
+            '/api/project/commands',
+            { method: 'POST', body: JSON.stringify({ command }) },
+          );
+          checks.push({ name: command, status: result.exitCode === 0 ? 'pass' : 'fail', detail: (result.stdout || result.stderr).trim() || `exit ${result.exitCode}` });
+        } catch (error) {
+          checks.push({ name: command, status: 'warn', detail: error instanceof Error ? error.message : String(error) });
+        }
+      }
+    }
+    const result = { ok: checks.every((check) => check.status !== 'fail'), checks };
+    out(result, () => {
+      for (const check of checks) process.stdout.write(`[${check.status.toUpperCase()}] ${check.name}: ${check.detail}\n`);
+    });
+    if (!result.ok) process.exitCode = 1;
+    return;
+  }
+
+  if (cmd === 'diagnostics') {
+    const [health, runtime, snapshot] = await Promise.all([
+      apiRequest<{ ok: boolean; serverTime: string }>('/api/health'),
+      apiRequest<{ running: boolean; queuedTasks: number; activeTasks: number; activeAgents: number }>('/api/runtime'),
+      apiRequest<DashboardSnapshot>('/api/state'),
+    ]);
+    const report = {
+      generatedAt: new Date().toISOString(),
+      server: { baseUrl, health },
+      runtime,
+      project: {
+        root: flagBool(flags, 'redact') ? '<redacted>' : snapshot.settings.projectRootPath,
+        permissions: snapshot.settings.projectPermissions,
+      },
+      providers: snapshot.credentials.map(({ id, provider, name, enabled, status }) => ({ id, provider, name, enabled, status })),
+      models: snapshot.models.map(({ id, provider, modelId, displayName, enabled, priority }) => ({ id, provider, modelId, displayName, enabled, priority })),
+      counts: {
+        objectives: snapshot.objectives.length,
+        tasks: snapshot.tasks.length,
+        agents: snapshot.agents.length,
+        logs: snapshot.agentLogs.length,
+        activity: snapshot.activity.length,
+        usageRecords: snapshot.usage.length,
+      },
+    };
+    const output = flagString(flags, 'output');
+    if (output) {
+      const target = path.resolve(output);
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.writeFile(target, JSON.stringify(report, null, 2) + '\n', 'utf8');
+      process.stdout.write(`Diagnostic report written to ${target}.\n`);
+    } else {
+      out(report, () => process.stdout.write(`${JSON.stringify(report, null, 2)}\n`));
+    }
+    return;
+  }
+
+  if (cmd === 'export') {
+    const kind = sub;
+    const output = flagString(flags, 'output');
+    const format = flagString(flags, 'format') || 'json';
+    if (!['logs', 'usage', 'activity', 'report'].includes(kind || '') || !output) {
+      throw new Error('Usage: agentic export <logs|usage|activity|report> --output <file> [--format <json|csv|markdown>]');
+    }
+    if (!['json', 'csv', 'markdown'].includes(format)) throw new Error('--format must be json, csv, or markdown.');
+    const snapshot = await apiRequest<DashboardSnapshot>('/api/state');
+    const data: unknown = kind === 'logs' ? snapshot.agentLogs : kind === 'usage' ? snapshot.usage : kind === 'activity' ? snapshot.activity : {
+      generatedAt: new Date().toISOString(),
+      runtime: await apiRequest('/api/runtime'),
+      counts: { objectives: snapshot.objectives.length, tasks: snapshot.tasks.length, agents: snapshot.agents.length, logs: snapshot.agentLogs.length, activity: snapshot.activity.length, usage: snapshot.usage.length },
+      tasks: snapshot.tasks,
+      agents: snapshot.agents,
+    };
+    let content: string;
+    if (format === 'json') {
+      content = JSON.stringify(data, null, 2) + '\n';
+    } else {
+      const rows = Array.isArray(data) ? data as Array<Record<string, unknown>> : [data as Record<string, unknown>];
+      const keys = Array.from(new Set(rows.flatMap((row) => Object.keys(row))));
+      const cell = (value: unknown) => String(value === null || value === undefined ? '' : typeof value === 'object' ? JSON.stringify(value) : value).replace(/\r?\n/g, ' ').replace(/\|/g, '\\|');
+      if (format === 'csv') {
+        const csvCell = (value: unknown) => `"${String(value === null || value === undefined ? '' : typeof value === 'object' ? JSON.stringify(value) : value).replace(/"/g, '""')}"`;
+        content = [keys.map(csvCell).join(','), ...rows.map((row) => keys.map((key) => csvCell(row[key])).join(','))].join('\n') + '\n';
+      } else {
+        content = [`# Agentic export: ${kind}`, '', `Generated: ${new Date().toISOString()}`, '', `| ${keys.join(' | ')} |`, `| ${keys.map(() => '---').join(' | ')} |`, ...rows.map((row) => `| ${keys.map((key) => cell(row[key])).join(' | ')} |`)].join('\n') + '\n';
+      }
+    }
+    const target = path.resolve(output);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.writeFile(target, content, 'utf8');
+    process.stdout.write(`Exported ${kind} as ${format} to ${target}.\n`);
+    return;
   }
 
   // Agent Skills
