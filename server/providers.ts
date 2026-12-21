@@ -391,20 +391,92 @@ export async function runObjectiveDecompositionCall(params: {
 export type ProviderMessagePart =
   | { kind: 'text'; text: string }
   | { kind: 'image'; mimeType: string; data: string; timestampMs?: number }
-  | { kind: 'audio'; mimeType: string; data: string }
-  | { kind: 'video'; url: string; mimeType?: string };
+  | { kind: 'audio'; mimeType: string; data: string };
 
 export type ProviderMessage = { role: 'system' | 'user' | 'assistant'; content: string | ProviderMessagePart[] };
 
-/** Execute one agent turn, including image/audio perception and Gemini URL-backed video input. */
+/** Transcribe an extracted audio track through an OpenAI-compatible speech endpoint. */
+export async function runAudioTranscriptionCall(params: {
+  provider: ProviderKind;
+  apiKey: string;
+  baseUrl: string;
+  modelId: string;
+  audio: Uint8Array;
+  filename: string;
+  mimeType: string;
+  allowLoopback: boolean;
+  timeoutMs?: number;
+}): Promise<ProviderCompletionResult> {
+  const checked = validateProviderBaseUrl(params.baseUrl, { allowLoopback: params.allowLoopback });
+  if (!checked.valid) {
+    return {
+      ok: false, text: null, inputTokens: 0, outputTokens: 0, cachedTokens: 0,
+      usageSource: 'locally-estimated', latencyMs: 0, statusCode: null,
+      rateLimited: false, error: checked.error,
+    };
+  }
+
+  const startedAt = Date.now();
+  try {
+    const form = new FormData();
+    form.set('model', params.modelId);
+    form.set('response_format', 'json');
+    form.set('temperature', '0');
+    form.set('file', new Blob([new Uint8Array(params.audio)], { type: params.mimeType }), params.filename);
+    const response = await fetchWithTimeout(
+      checked.normalized + '/audio/transcriptions',
+      {
+        method: 'POST',
+        headers: buildAuthHeaders(params.provider, params.apiKey),
+        body: form,
+      },
+      params.timeoutMs ?? 120_000,
+    );
+    const latencyMs = Date.now() - startedAt;
+    if (!response.ok) {
+      const body = await response.text().catch(() => '');
+      return {
+        ok: false, text: null, inputTokens: 0, outputTokens: 0, cachedTokens: 0,
+        usageSource: 'locally-estimated', latencyMs, statusCode: response.status,
+        rateLimited: response.status === 429,
+        error: 'Audio transcription provider returned HTTP ' + response.status + ': ' + body.slice(0, 260),
+      };
+    }
+
+    const payload = await response.json() as { text?: unknown };
+    const text = typeof payload.text === 'string' ? payload.text.trim() : '';
+    if (!text) {
+      return {
+        ok: false, text: null, inputTokens: 0, outputTokens: 0, cachedTokens: 0,
+        usageSource: 'locally-estimated', latencyMs, statusCode: response.status,
+        rateLimited: false, error: 'Audio transcription provider returned no transcript text.',
+      };
+    }
+    return {
+      ok: true, text, inputTokens: 0, outputTokens: estimateTokens(text), cachedTokens: 0,
+      usageSource: 'locally-estimated', latencyMs, statusCode: response.status,
+      rateLimited: false, error: null,
+    };
+  } catch (error) {
+    return {
+      ok: false, text: null, inputTokens: 0, outputTokens: 0, cachedTokens: 0,
+      usageSource: 'locally-estimated', latencyMs: Date.now() - startedAt,
+      statusCode: null, rateLimited: false,
+      error: error instanceof Error ? error.message : 'Audio transcription request failed.',
+    };
+  }
+}
+
+
+/** Execute one agent turn with provider-neutral text, image, and Gemini-native audio input. */
 export async function runAgentCompletionCall(params: { provider: ProviderKind; apiKey: string; baseUrl: string; modelId: string; messages: ProviderMessage[]; allowLoopback: boolean; timeoutMs?: number }): Promise<ProviderCompletionResult> {
  const checked=validateProviderBaseUrl(params.baseUrl,{allowLoopback:params.allowLoopback});
  if(!checked.valid)return {ok:false,text:null,inputTokens:0,outputTokens:0,cachedTokens:0,usageSource:'locally-estimated',latencyMs:0,statusCode:null,rateLimited:false,error:checked.error};
  const started=Date.now();
- const estimateInput=()=>params.messages.reduce((n,m)=>n+(typeof m.content==='string'?estimateTokens(m.content):m.content.reduce((sum,p)=>sum+(p.kind==='text'?estimateTokens(p.text):p.kind==='video'?estimateTokens(p.url):Math.ceil(p.data.length/4)),0)),0);
+ const estimateInput=()=>params.messages.reduce((n,m)=>n+(typeof m.content==='string'?estimateTokens(m.content):m.content.reduce((sum,p)=>sum+(p.kind==='text'?estimateTokens(p.text):Math.ceil(p.data.length/4)),0)),0);
  try {
   if(params.provider==='google-gemini'){
-   const contents=params.messages.filter(m=>m.role!=='system').map(m=>({role:m.role==='assistant'?'model':'user',parts:typeof m.content==='string'?[{text:m.content}]:m.content.map(p=>p.kind==='text'?{text:p.text}:p.kind==='video'?{fileData:{fileUri:p.url,mimeType:p.mimeType??'video/mp4'}}:{inline_data:{mime_type:p.mimeType,data:p.data}})}));
+   const contents=params.messages.filter(m=>m.role!=='system').map(m=>({role:m.role==='assistant'?'model':'user',parts:typeof m.content==='string'?[{text:m.content}]:m.content.map(p=>p.kind==='text'?{text:p.text}:{inline_data:{mime_type:p.mimeType,data:p.data}})}));
    const system=params.messages.find(m=>m.role==='system')?.content;
    const systemText=typeof system==='string'?system:system?.map(p=>p.kind==='text'?p.text:'').join('\n')??'';
    const res=await fetchWithTimeout(checked.normalized+'/models/'+encodeURIComponent(params.modelId)+':generateContent',{method:'POST',headers:{...buildAuthHeaders(params.provider,params.apiKey),'Content-Type':'application/json'},body:JSON.stringify({systemInstruction:systemText?{parts:[{text:systemText}]}:undefined,contents,generationConfig:{temperature:0.2}})},params.timeoutMs??60000);
@@ -415,8 +487,6 @@ export async function runAgentCompletionCall(params: { provider: ProviderKind; a
    const u=d.usageMetadata;const reported=typeof u?.promptTokenCount==='number'||typeof u?.candidatesTokenCount==='number';
    return {ok:true,text,inputTokens:reported?(u?.promptTokenCount??0):estimateInput(),outputTokens:reported?(u?.candidatesTokenCount??0):estimateTokens(text),cachedTokens:u?.cachedContentTokenCount??0,usageSource:reported?'provider-reported':'locally-estimated',latencyMs,statusCode:res.status,rateLimited:false,error:null};
   }
-  const hasVideo=params.messages.some(m=>Array.isArray(m.content)&&m.content.some(p=>p.kind==='video'));
-  if(hasVideo)return {ok:false,text:null,inputTokens:0,outputTokens:0,cachedTokens:0,usageSource:'locally-estimated',latencyMs:Date.now()-started,statusCode:null,rateLimited:false,error:'URL-backed video input is currently supported through the Google Gemini adapter only.'};
   const hasAudio=params.messages.some(m=>Array.isArray(m.content)&&m.content.some(p=>p.kind==='audio'));
   if(hasAudio)return {ok:false,text:null,inputTokens:0,outputTokens:0,cachedTokens:0,usageSource:'locally-estimated',latencyMs:Date.now()-started,statusCode:null,rateLimited:false,error:'This provider adapter does not expose a verified audio-input format. Select a Gemini model for native audio perception.'};
   const messages=params.messages.map(m=>({role:m.role,content:typeof m.content==='string'?m.content:m.content.map(p=>p.kind==='text'?{type:'text',text:p.text}:p.kind==='image'?{type:'image_url',image_url:{url:'data:'+p.mimeType+';base64,'+p.data}}:{type:'text',text:'Audio input is unsupported by this adapter.'})}));
