@@ -86,7 +86,7 @@ Set `AGENTIC_URL` to use a different server URL. `AGENTIC_API_TOKEN` is automati
 - Never commit `.env`, vault files, API keys, or provider credentials.
 - Terminal chat history is stored as local JSON under `~/.agentic/sessions`. It is not encrypted; treat those files as sensitive conversation data.
 - Web commands accept public HTTPS destinations only. They reject private/reserved IPs, revalidate redirects, limit page responses to 2 MB and downloads to 25 MB, and store downloads under `.agentic/resources/downloads` without overwriting existing files.
-- `runtime restart` restarts only the in-process task scheduler, not the HTTP server. It refuses to run while agent executions are active.
+- `runtime restart` gracefully restarts the Agentic server process and waits for the health endpoint to return. It refuses to run while agent executions are active.
 - Backups contain application state and credential metadata, but never provider secret values or vault key material. Restore previews by default; `--apply` commits it. Credentials are restored only if matching secret entries already exist in the current local vault, so a backup is not a substitute for separately securing the vault key and vault file.
 
 ## Validation
