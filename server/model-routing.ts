@@ -60,9 +60,8 @@ export function normalizeModelRoleAssignments(models: ModelRecord[]): void {
       occupied.add(model.assignedRole);
       continue;
     }
-    const next = ALL_AGENT_ROLES.find((role) => !occupied.has(role.id));
-    model.assignedRole = next?.id ?? 'helper';
-    if (next) occupied.add(next.id);
+    model.assignedRole = allocateNextModelRole(models.filter((candidate) => candidate.id !== model.id), model);
+    if (model.assignedRole && model.assignedRole !== 'helper') occupied.add(model.assignedRole);
   }
 }
 
