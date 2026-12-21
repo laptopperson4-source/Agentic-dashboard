@@ -422,6 +422,13 @@ test('classifyAgentActionSafety enforces approval modes and capability permissio
   assert.equal(readUnderDestructiveOnly.destructive, false);
   assert.equal(readUnderDestructiveOnly.requiresApproval, false);
 
+  for (const name of ['web_search', 'open_web', 'watch_video']) {
+    const researchAction = classifyAgentActionSafety({ name, url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', query: 'agent orchestration' }, base);
+    assert.equal(researchAction.permitted, true);
+    assert.equal(researchAction.destructive, false);
+    assert.equal(researchAction.requiresApproval, false);
+  }
+
   const writeUnderDestructiveOnly = classifyAgentActionSafety({ name: 'write_file', path: 'src/App.tsx' }, base);
   assert.equal(writeUnderDestructiveOnly.permitted, true);
   assert.equal(writeUnderDestructiveOnly.destructive, true);
@@ -429,6 +436,7 @@ test('classifyAgentActionSafety enforces approval modes and capability permissio
 
   const alwaysMode: ProjectPermissionsSettings = { ...base, approvalMode: 'always' };
   assert.equal(classifyAgentActionSafety({ name: 'read_file', path: 'src/App.tsx' }, alwaysMode).requiresApproval, true);
+  assert.equal(classifyAgentActionSafety({ name: 'watch_video', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' }, alwaysMode).requiresApproval, true);
   assert.equal(
     classifyAgentActionSafety({ name: 'run_command', command: 'git-status' }, alwaysMode).requiresApproval,
     true,
@@ -452,5 +460,9 @@ test('classifyAgentActionSafety enforces approval modes and capability permissio
   const blockedWrite = classifyAgentActionSafety({ name: 'write_file', path: 'src/App.tsx' }, writesDisabled);
   assert.equal(blockedWrite.permitted, false);
   assert.ok(blockedWrite.blockedReason);
+
+  const readsDisabled = { ...base, allowFileReads: false };
+  assert.equal(classifyAgentActionSafety({ name: 'web_search', query: 'agent orchestration' }, readsDisabled).permitted, false);
+  assert.equal(classifyAgentActionSafety({ name: 'watch_video', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' }, readsDisabled).permitted, false);
 });
 

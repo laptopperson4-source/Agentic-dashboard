@@ -601,6 +601,7 @@ export function classifyAgentActionSafety(
     command?: string;
     skill?: string;
     url?: string;
+    query?: string;
   },
   permissions: ProjectPermissionsSettings,
 ): AgentActionSafetyResult {
@@ -613,10 +614,13 @@ export function classifyAgentActionSafety(
     case 'list_files':
     case 'read_file':
     case 'inspect_media':
+    case 'web_search':
+    case 'open_web':
+    case 'watch_video':
     case 'list_skills':
     case 'read_skill':
     case 'read_skill_resource': {
-      const target = action.path || action.skill || '.';
+      const target = action.path || action.skill || action.url || action.query || '.';
       const permitted = permissions.allowFileReads;
       return {
         permitted,

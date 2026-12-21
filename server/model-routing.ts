@@ -21,11 +21,12 @@ export function inferModelCapabilities(modelId: string, reported: ModelCapabilit
   if (type === 'audio-generation') caps.add('audio-output');
   if (type === 'classification') caps.add('classification');
   if (type === 'embedding') caps.add('embeddings');
-  if (inputModalities.includes('image')) caps.add('vision');
+  if (inputModalities.includes('image') || /^gemini-(?:1\.[5-9]|[2-9]\.)/i.test(modelId)) caps.add('vision');
   if (inputModalities.includes('audio')) caps.add('audio-input');
   if (inputModalities.includes('text')) caps.add('general-text');
   return [...caps];
 }
+
 
 export function isModelEligibleForRole(model: Pick<ModelRecord, 'modelId' | 'capabilities' | 'capabilitiesSource'>, _role: AgentRole): boolean {
   if (classifyModelTaskType(model.modelId) !== 'chat') return false;
