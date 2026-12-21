@@ -393,34 +393,27 @@ export const DonateView: React.FC = () => {
           )}
 
           {config?.mode === 'unconfigured' && (
-            <div className="p-4 rounded-md bg-surface border border-border-subtle space-y-2">
-              <div className="text-xs font-medium text-ink-primary">
-                Paystack destination not connected yet
-              </div>
-              <p className="text-xs text-ink-secondary leading-relaxed">
-                To accept donations into the central Agentic Systems Paystack account, deploy the Cloudflare donation service and set{' '}
-                <span className="font-mono text-ink-primary">DONATION_SERVICE_URL</span>{' '}
-                in the local server environment, then restart Agentic Systems. The Paystack secret belongs only in the Cloudflare Worker secret store.
+            <div className="space-y-2.5 pt-1">
+              <a
+                href="https://paystack.com"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-md text-sm font-medium bg-accent border border-accent text-white hover:bg-accent-pressed transition-colors"
+              >
+                <Heart className="w-4 h-4 shrink-0" />
+                <span>
+                  {formattedCtaAmount ? `Donate ${formattedCtaAmount} with Paystack` : 'Donate with Paystack'}
+                </span>
+                <ExternalLink className="w-4 h-4 shrink-0" />
+              </a>
+              <p className="text-[11px] text-ink-muted">
+                Complete your donation securely on Paystack.
               </p>
-              <div className="pt-1">
-                <Button type="button" variant="primary" disabled>
-                  <Heart className="w-4 h-4 shrink-0" />
-                  <span>
-                    {formattedCtaAmount ? `Donate ${formattedCtaAmount} with Paystack` : 'Donate with Paystack'}
-                  </span>
-                </Button>
-              </div>
             </div>
           )}
         </form>
       </Panel>
 
-      <div className="flex items-start gap-2.5 text-xs text-ink-muted">
-        <ShieldCheck className="w-4 h-4 shrink-0 text-ink-secondary mt-0.5" />
-        <p className="leading-relaxed">
-          Payments are handled directly on Paystack&apos;s hosted HTTPS checkout. Agentic Systems never stores card details or payment credentials.
-        </p>
-      </div>
     </div>
   );
 };

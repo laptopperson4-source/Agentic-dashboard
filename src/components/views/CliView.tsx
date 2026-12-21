@@ -60,9 +60,9 @@ const CLI_COMMANDS: CliCommandDoc[] = [
   // Skills
   { id: 'skills-list', category: 'Skills', command: 'agentic skills list', summary: 'List discovered skills, their descriptions, and source locations.', flags: '[--source <source-name>] [--json]', example: 'agentic skills list', status: 'Planned' },
   { id: 'skills-search', category: 'Skills', command: 'agentic skills search "<query>"', summary: 'Find locally available or supported remote skills by capability and description.', flags: '[--source <source-name>]', example: 'agentic skills search "browser automation"', status: 'Planned' },
-  { id: 'skills-read', category: 'Skills', command: 'agentic skills read <skill-name>', summary: 'Read a skill's instructions and supported resources without executing its scripts.', flags: '', example: 'agentic skills read <skill-name>', status: 'Planned' },
+  { id: 'skills-read', category: 'Skills', command: 'agentic skills read <skill-name>', summary: 'Read a skill\'s instructions and supported resources without executing its scripts.', flags: '', example: 'agentic skills read <skill-name>', status: 'Planned' },
   { id: 'skills-install', category: 'Skills', command: 'agentic skills install <skill-source>', summary: 'Install a skill from a supported local or public source after applying permission checks.', flags: '[--name <skill-name>]', example: 'agentic skills install <skill-source>', status: 'Planned' },
-  { id: 'skills-deps', category: 'Skills', command: 'agentic skills dependencies <skill-name>', summary: 'Inspect and, when permitted, install a skill's declared dependencies.', flags: '[--install]', example: 'agentic skills dependencies <skill-name> --install', status: 'Planned' },
+  { id: 'skills-deps', category: 'Skills', command: 'agentic skills dependencies <skill-name>', summary: 'Inspect and, when permitted, install a skill\'s declared dependencies.', flags: '[--install]', example: 'agentic skills dependencies <skill-name> --install', status: 'Planned' },
   { id: 'skills-run', category: 'Skills', command: 'agentic skills run <skill-name> <script-name>', summary: 'Run a skill-provided script through the permission-controlled execution path.', flags: '[--arg <value> ...]', example: 'agentic skills run <skill-name> <script-name>', status: 'Planned' },
 
   // Runtime and diagnostics
