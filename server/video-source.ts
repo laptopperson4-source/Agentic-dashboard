@@ -99,6 +99,7 @@ export async function downloadPublicVideo(rawUrl: string): Promise<DownloadedVid
   const commonArgs = [
     '--ignore-config',
     '--no-plugin-dirs',
+    '--js-runtimes', 'node',
     '--no-cache-dir',
     '--no-playlist',
     '--no-warnings',
