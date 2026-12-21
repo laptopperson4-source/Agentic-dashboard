@@ -1305,8 +1305,15 @@ async function startServer(): Promise<void> {
       plannedItems = parsed.data.manualTasks.map((item) => ({ ...item, requiredRole: item.requiredRole, dependsOnIndexes: [] }));
     }
 
-    const planDescription = plannedItems.length > 0
-      ? JSON.stringify(plannedItems.map((item, index) => ({ index, title: item.title, description: item.description, requiredRole: item.requiredRole, dependsOnIndexes: item.dependsOnIndexes })))
+    const coordinatorPlan = plannedItems.slice(0, 12).map((item, index) => ({
+      index,
+      title: item.title,
+      description: item.description.slice(0, 500),
+      requiredRole: item.requiredRole,
+      dependsOnIndexes: item.dependsOnIndexes.filter((dependency) => dependency < 12),
+    }));
+    const planDescription = coordinatorPlan.length > 0
+      ? JSON.stringify(coordinatorPlan) + (plannedItems.length > coordinatorPlan.length ? '\\nAdditional plan items were omitted from this compact brief; derive any missing work from the objective and acceptance criteria.' : '')
       : 'No valid initial plan was produced. Create a complete plan from the objective brief, then delegate it to specialist agents.';
     const coordinatorTask: TaskRecord = {
       id: 'tsk_' + crypto.randomUUID().slice(0, 10),
