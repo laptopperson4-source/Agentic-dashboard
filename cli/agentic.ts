@@ -728,7 +728,7 @@ async function main(): Promise<void> {
             process.stderr.write(`Assistant error: ${result.error ?? 'No answer returned.'}\n`);
             continue;
           }
-          messages.push({ role: 'assistant', content: result.answer });
+          messages.push({ role: 'assistant', content: result.answer.slice(0, 30_000) });
           trimHistory();
           await saveSession();
           process.stdout.write(`\nAgentic: ${result.answer}\n`);
