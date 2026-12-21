@@ -58,7 +58,11 @@ export function normalizeModelRoleAssignments(models: ModelRecord[]): void {
       model.roleAssignmentSource = 'automatic';
       continue;
     }
-    if (model.roleAssignmentSource === 'manual') {
+    // Before roleAssignmentSource existed, persisted assignments could be either
+    // user-selected or automatically allocated. Preserve any eligible legacy
+    // assignment rather than guessing and overwriting a user's configuration.
+    if (model.roleAssignmentSource === 'manual' || (model.roleAssignmentSource === undefined && model.assignedRole !== null)) {
+      model.roleAssignmentSource = 'manual';
       if (model.assignedRole && model.assignedRole !== 'helper') {
         if (!occupied.has(model.assignedRole)) occupied.add(model.assignedRole);
         else model.assignedRole = null;
