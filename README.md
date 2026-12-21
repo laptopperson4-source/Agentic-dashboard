@@ -44,6 +44,7 @@ npm run agentic -- project scan
 npm run agentic -- project init
 npm run agentic -- run "Implement the requested feature" --background
 npm run agentic -- work resume <objective-or-task-id>
+npm run agentic -- work cancel <objective-or-task-id>
 npm run agentic -- work follow <objective-or-task-id>
 npm run agentic -- skills list
 npm run agentic -- skills read <skill-name>
@@ -57,6 +58,12 @@ npm run agentic -- export report --output agentic-report.md --format markdown
 npm run agentic -- media image <image-path> "Describe the interface"
 npm run agentic -- media video <video-path> "Summarize the sequence"
 npm run agentic -- media audio <audio-path> "Transcribe the speech"
+npm run agentic -- chat
+npm run agentic -- chat resume <session-id>
+npm run agentic -- ask "Explain this stack trace"
+npm run agentic -- review
+npm run agentic -- debug "Investigate the startup failure" --path server.ts
+npm run agentic -- resource list
 npm run agentic -- work list
 ```
 
@@ -70,6 +77,7 @@ Set `AGENTIC_URL` to use a different server URL. `AGENTIC_API_TOKEN` is automati
 - `AGENTIC_VAULT_KEY`, when supplied, must be exactly 64 hexadecimal characters (32 bytes). Keep it outside the repository and back it up securely. If it is not supplied, Agentic uses the local key file under the ignored `data/` directory.
 - Skill imports require `AGENTIC_TRUSTED_SKILL_REPOS` containing comma-separated `owner/repository` entries. `AGENTIC_ALLOW_UNTRUSTED_SKILLS=true` explicitly disables that allowlist check; do not enable it on an exposed server. Node dependency installation for skills disables npm lifecycle scripts by default.
 - Never commit `.env`, vault files, API keys, or provider credentials.
+- Terminal chat history is stored as local JSON under `~/.agentic/sessions`. It is not encrypted; treat those files as sensitive conversation data.
 
 ## Validation
 

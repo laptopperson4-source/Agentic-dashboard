@@ -3,7 +3,9 @@
  * Agentic Systems CLI (`agentic`)
  * Full terminal parity with the local Agentic dashboard.
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import {
@@ -268,6 +270,14 @@ Commands:
   media video <video-path> "<question>" [--model <model-id>]
   media audio <audio-path> "<instruction>" [--model <model-id>]
                                        Inspect project image, video, or audio with a compatible model
+  chat                                 Start a persistent interactive chat session
+  chat resume <session-id>              Resume a saved local chat session
+  ask "<question>" [--model <model-id>]  Ask a configured model a single-turn question
+  review [--path <file-path>] [--model <model-id>]
+                                       Review a project file or current Git diff
+  debug "<problem>" [--path <file-path>] [--model <model-id>]
+                                       Analyze a problem with optional project-file context
+  resource list                         List files in .agentic/resources
   skills list [--source <source>]       List installed Agent Skills
   skills search "<query>"               Search installed skills by name or description
   skills read <skill-name>              Read skill instructions and file inventory
@@ -282,6 +292,7 @@ Commands:
                                        Create and optionally follow an autonomous objective
   work list [--status <status>]        List objectives and their tasks
   work resume <objective-or-task-id>   Requeue blocked or failed tasks
+  work cancel <objective-or-task-id>   Remove queued/blocked tasks (active interruption unsupported)
   work follow <objective-or-task-id>   Follow task progress until it stops
 
   setup complete [--max-agents N] [--max-per-model N] [--auto-spawn bool]
@@ -640,6 +651,166 @@ async function main(): Promise<void> {
     throw new Error('Usage: agentic files <search|diff>');
   }
 
+  // Persistent local interactive chat sessions
+  if (cmd === 'chat') {
+    const sessionDirectory = path.join(os.homedir(), '.agentic', 'sessions');
+    await fs.mkdir(sessionDirectory, { recursive: true, mode: 0o700 });
+    let sessionId: string;
+    let createdAt: string;
+    let messages: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+    if (sub === 'resume') {
+      sessionId = positionals[2] ?? '';
+      if (!/^chat_[a-f0-9-]{36}$/i.test(sessionId)) throw new Error('Usage: agentic chat resume <session-id>');
+      const sessionFile = path.join(sessionDirectory, `${sessionId}.json`);
+      const raw = JSON.parse(await fs.readFile(sessionFile, 'utf8')) as { id?: unknown; createdAt?: unknown; messages?: unknown };
+      if (raw.id !== sessionId || !Array.isArray(raw.messages)) throw new Error('The saved chat session is invalid or has an unexpected format.');
+      messages = raw.messages.filter((item): item is { role: 'user' | 'assistant'; content: string } =>
+        !!item && typeof item === 'object' &&
+        ((item as { role?: unknown }).role === 'user' || (item as { role?: unknown }).role === 'assistant') &&
+        typeof (item as { content?: unknown }).content === 'string',
+      ).slice(-40);
+      createdAt = typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString();
+    } else if (!sub) {
+      sessionId = `chat_${crypto.randomUUID()}`;
+      createdAt = new Date().toISOString();
+    } else {
+      throw new Error('Usage: agentic chat | agentic chat resume <session-id>');
+    }
+    const sessionFile = path.join(sessionDirectory, `${sessionId}.json`);
+    const trimHistory = () => {
+      messages = messages.slice(-40);
+      while (messages.length > 1 && messages.reduce((total, message) => total + message.content.length, 0) > 75_000) {
+        messages.shift();
+      }
+    };
+    const saveSession = async () => {
+      trimHistory();
+      const session = { id: sessionId, createdAt, updatedAt: new Date().toISOString(), messages };
+      await fs.writeFile(sessionFile, JSON.stringify(session, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+    };
+    await saveSession();
+    process.stdout.write(`Agentic chat session: ${sessionId}\nType /exit to end this terminal session. The conversation is saved locally.\n\n`);
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: Boolean(process.stdin.isTTY) });
+    try {
+      for await (const line of rl) {
+        const input = String(line).trim();
+        if (!input) continue;
+        if (input === '/exit' || input === '/quit') break;
+        if (input.length > 30_000) {
+          process.stderr.write('A single chat message is limited to 30,000 characters.\n');
+          continue;
+        }
+        if (input === '/clear') {
+          messages = [];
+          await saveSession();
+          process.stdout.write('Conversation context cleared.\n');
+          continue;
+        }
+        messages.push({ role: 'user', content: input });
+        messages = messages.slice(-40);
+        await saveSession();
+        try {
+          const result = await apiRequest<{
+            ok: boolean;
+            answer: string | null;
+            error: string | null;
+            model: { displayName: string };
+            usage: { totalTokens: number; latencyMs: number };
+          }>('/api/assistant/ask', {
+            method: 'POST',
+            body: JSON.stringify({
+              messages,
+              systemPrompt: 'You are Agentic Systems, a precise and context-aware software engineering assistant. Maintain continuity across the supplied conversation. Be clear about uncertainty and do not claim to execute actions you have not performed.',
+              modelId: flagString(flags, 'model'),
+            }),
+          });
+          if (!result.ok || !result.answer) {
+            process.stderr.write(`Assistant error: ${result.error ?? 'No answer returned.'}\n`);
+            continue;
+          }
+          messages.push({ role: 'assistant', content: result.answer.slice(0, 30_000) });
+          trimHistory();
+          await saveSession();
+          process.stdout.write(`\nAgentic: ${result.answer}\n`);
+          process.stdout.write(`[${result.model.displayName} · ${result.usage.totalTokens} tokens · ${result.usage.latencyMs}ms]\n\n`);
+        } catch (error) {
+          process.stderr.write(`Request failed: ${error instanceof Error ? error.message : String(error)}\n`);
+        }
+      }
+    } finally {
+      rl.close();
+      await saveSession();
+    }
+    process.stdout.write(`Chat session saved: ${sessionId}\n`);
+    return;
+  }
+
+  // Single-turn model assistance, project review and debugging
+  if (cmd === 'ask' || cmd === 'review' || cmd === 'debug') {
+    let prompt = '';
+    let systemPrompt = 'You are Agentic Systems, a precise software engineering assistant. Base conclusions on supplied context and identify uncertainty.';
+    if (cmd === 'ask') {
+      prompt = positionals.slice(1).join(' ').trim();
+      if (!prompt) throw new Error('Usage: agentic ask "<question>" [--model <model-id>]');
+    } else if (cmd === 'review') {
+      const filePath = flagString(flags, 'path');
+      let context = '';
+      if (filePath) {
+        const params = new URLSearchParams({ path: filePath });
+        const file = await apiRequest<{ content: string }>(`/api/project/file?${params.toString()}`);
+        context = `File: ${filePath}\n\n${file.content.slice(0, 24_000)}`;
+      } else {
+        const diff = await apiRequest<{ stdout: string; stderr: string; exitCode: number }>('/api/project/commands', {
+          method: 'POST',
+          body: JSON.stringify({ command: 'git-diff' }),
+        });
+        context = diff.stdout.slice(0, 24_000);
+        if (!context.trim()) throw new Error('No Git diff is available to review. Supply --path <file-path> to review a file.');
+      }
+      systemPrompt = 'You are a senior software reviewer. Prioritize concrete correctness bugs, security risks, regressions, and missing tests. Do not invent issues. Cite file paths and line references when available. Put the most important findings first.';
+      prompt = `Review the following project change. Report actionable findings, severity, rationale, and recommended fixes. If there are no material findings, say so clearly.\n\n${context}`;
+    } else {
+      const problem = positionals.slice(1).join(' ').trim();
+      if (!problem) throw new Error('Usage: agentic debug "<problem>" [--path <file-path>] [--model <model-id>]');
+      const filePath = flagString(flags, 'path');
+      let context = '';
+      if (filePath) {
+        const params = new URLSearchParams({ path: filePath });
+        const file = await apiRequest<{ content: string }>(`/api/project/file?${params.toString()}`);
+        context = `\n\nRelevant file (${filePath}):\n${file.content.slice(0, 24_000)}`;
+      }
+      systemPrompt = 'You are a debugging engineer. Trace likely causes from evidence, distinguish confirmed facts from hypotheses, and propose the smallest safe diagnostic or corrective steps. Do not claim to have run code.';
+      prompt = `Debug this problem: ${problem}${context}`;
+    }
+    const result = await apiRequest<{
+      ok: boolean;
+      answer: string | null;
+      error: string | null;
+      model: { displayName: string; provider: string; modelId: string };
+      usage: { totalTokens: number; costUsd: number | null; latencyMs: number };
+    }>('/api/assistant/ask', {
+      method: 'POST',
+      body: JSON.stringify({ prompt, systemPrompt, modelId: flagString(flags, 'model') }),
+    });
+    out(result, () => {
+      if (result.answer) process.stdout.write(`${result.answer}\n`);
+      if (result.error) process.stderr.write(`Assistant error: ${result.error}\n`);
+      process.stdout.write(`Model: ${result.model.displayName} | ${result.usage.totalTokens} tokens | ${result.usage.latencyMs}ms\n`);
+    });
+    if (!result.ok) process.exitCode = 1;
+    return;
+  }
+
+  if (cmd === 'resource') {
+    if (sub !== 'list') throw new Error('Usage: agentic resource list');
+    const result = await apiRequest<{ resources: Array<{ path: string; name: string; type: 'file' | 'directory'; size: number | null }> }>('/api/resources');
+    out(result.resources, () => {
+      if (!result.resources.length) process.stdout.write('No project resources found in .agentic/resources.\n');
+      for (const resource of result.resources) process.stdout.write(`${resource.type === 'directory' ? '[dir] ' : '[file] '}${resource.path}${resource.size === null ? '' : ` (${resource.size} bytes)`}\n`);
+    });
+    return;
+  }
+
   // Multimodal project media perception
   if (cmd === 'media') {
     const action = sub;
@@ -976,6 +1147,18 @@ async function main(): Promise<void> {
       });
       return;
     }
+    if (sub === 'cancel') {
+      const active = selectedTasks.filter((task) => task.status === 'in-progress');
+      if (active.length) throw new Error(`Cannot cancel work while task(s) are actively executing: ${active.map((task) => task.id).join(', ')}. Active-task interruption is not supported yet.`);
+      const cancellable = selectedTasks.filter((task) => task.status === 'queued' || task.status === 'blocked');
+      for (const task of cancellable) {
+        await apiRequest(`/api/tasks/${encodeURIComponent(task.id)}`, { method: 'DELETE' });
+      }
+      out({ workId, removedQueuedTasks: cancellable.map((task) => task.id) }, () => {
+        process.stdout.write(`Removed ${cancellable.length} queued/blocked task(s). Completed and failed task history was left unchanged.\n`);
+      });
+      return;
+    }
     if (sub === 'follow') {
       const ids = new Set(selectedTasks.map((task) => task.id));
       const timeoutRaw = flagString(flags, 'timeout');
@@ -1003,7 +1186,7 @@ async function main(): Promise<void> {
       process.exitCode = 1;
       return;
     }
-    throw new Error('Usage: agentic work <list|resume|follow>');
+    throw new Error('Usage: agentic work <list|resume|cancel|follow>');
   }
 
   // Health
