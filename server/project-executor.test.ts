@@ -18,6 +18,7 @@ test('project executor enforces scoped reads, writes, and symlink safety', async
     settings.projectRootPath = root;
     settings.projectPermissions.allowFileReads = true;
     settings.projectPermissions.allowFileWrites = true;
+    await fs.mkdir(path.join(root, 'src'));
 
     const written = await writeProjectFile('src/example.ts', 'export const value = 42;');
     assert.equal(written.path, 'src/example.ts');
