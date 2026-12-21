@@ -1702,7 +1702,7 @@ async function startServer(): Promise<void> {
       res.status(403).json({ error: 'Project file writes are disabled in Settings.' });
       return;
     }
-    const parsed = z.object({ template: z.string().trim().max(80).optional().default('default') }).safeParse(req.body);
+    const parsed = z.object({ template: z.enum(['default']).optional().default('default') }).safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid project initialization template.' });
       return;
