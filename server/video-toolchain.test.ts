@@ -6,9 +6,18 @@ import { resolveVideoToolPaths } from './video-toolchain.ts';
 
 function validManifest() {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     platform: process.platform,
     arch: process.arch,
+    ytDlpVersion: '2026.12.12',
+    ffmpegVersion: ({
+      'win32-x64': '8.1.2',
+      'win32-arm64': '8.1.2 (x64 under Windows emulation)',
+      'darwin-x64': '8.1.2',
+      'darwin-arm64': '8.1.2',
+      'linux-x64': 'n9.1',
+      'linux-arm64': 'n9.1',
+    } as Record<string, string>)[process.platform + '-' + process.arch] ?? '',
     files: {
       ytDlp: 'yt-dlp' + (process.platform === 'win32' ? '.exe' : ''),
       ffmpeg: path.join('ffmpeg-build', 'bin', 'ffmpeg' + (process.platform === 'win32' ? '.exe' : '')),
@@ -29,7 +38,9 @@ test('resolves all installed video tools inside the per-user tool directory', ()
 test('rejects malformed, mismatched and traversal-bearing tool manifests', () => {
   const root = path.join(os.tmpdir(), 'agentic-video-tools');
   assert.equal(resolveVideoToolPaths(root, null), null);
-  assert.equal(resolveVideoToolPaths(root, { ...validManifest(), schemaVersion: 2 }), null);
+  assert.equal(resolveVideoToolPaths(root, { ...validManifest(), schemaVersion: 3 }), null);
+  assert.equal(resolveVideoToolPaths(root, { ...validManifest(), ytDlpVersion: 'older-release' }), null);
+  assert.equal(resolveVideoToolPaths(root, { ...validManifest(), ffmpegVersion: 'older-release' }), null);
   assert.equal(resolveVideoToolPaths(root, { ...validManifest(), platform: 'another-os' }), null);
   assert.equal(resolveVideoToolPaths(root, {
     ...validManifest(),
