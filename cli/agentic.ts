@@ -513,12 +513,14 @@ async function main(): Promise<void> {
     if (sub === 'search') {
       const query = positionals.slice(2).join(' ').trim();
       if (!query) throw new Error('Usage: agentic files search "<query>" [--path <directory>] [--glob <pattern>]');
+      if (query.length > 500) throw new Error('Search query must be 500 characters or fewer.');
       const startPath = flagString(flags, 'path') ?? '';
       const glob = flagString(flags, 'glob')?.toLowerCase();
       const queue = [startPath];
       const matches: Array<{ path: string; line: number; preview: string }> = [];
       let inspected = 0;
-      while (queue.length && inspected < 1000 && matches.length < 100) {
+      let inspectedBytes = 0;
+      while (queue.length && inspected < 1000 && inspectedBytes < 20_000_000 && matches.length < 100) {
         const folder = queue.shift() ?? '';
         const params = new URLSearchParams();
         if (folder) params.set('path', folder);
@@ -528,13 +530,14 @@ async function main(): Promise<void> {
             queue.push(entry.path);
             continue;
           }
-          if (inspected >= 1000 || matches.length >= 100) break;
-          if (entry.size !== null && entry.size > 1_000_000) continue;
+          if (inspected >= 1000 || inspectedBytes >= 20_000_000 || matches.length >= 100) break;
+          if (entry.size !== null && (entry.size > 1_000_000 || inspectedBytes + entry.size > 20_000_000)) continue;
           if (glob && !(glob.startsWith('*.') ? entry.path.toLowerCase().endsWith(glob.slice(1)) : entry.path.toLowerCase().includes(glob.replace(/\*/g, '')))) continue;
           inspected += 1;
           try {
             const params = new URLSearchParams({ path: entry.path });
-            const file = await apiRequest<{ content: string }>(`/api/project/file?${params.toString()}`);
+            const file = await apiRequest<{ content: string; size: number }>(`/api/project/file?${params.toString()}`);
+            inspectedBytes += file.size;
             const lines = file.content.split(/\r?\n/);
             for (let index = 0; index < lines.length && matches.length < 100; index += 1) {
               if (lines[index].toLowerCase().includes(query.toLowerCase())) {
@@ -546,10 +549,11 @@ async function main(): Promise<void> {
           }
         }
       }
-      out({ query, inspectedFiles: inspected, truncated: queue.length > 0 || matches.length >= 100, matches }, () => {
+      const truncated = queue.length > 0 || inspected >= 1000 || inspectedBytes >= 20_000_000 || matches.length >= 100;
+      out({ query, inspectedFiles: inspected, inspectedBytes, truncated, matches }, () => {
         if (!matches.length) process.stdout.write(`No matches found in ${inspected} files.\n`);
         for (const match of matches) process.stdout.write(`${match.path}:${match.line}: ${match.preview}\n`);
-        if (queue.length || matches.length >= 100) process.stderr.write('Search output was capped for safety. Narrow the path or pattern to inspect more.\n');
+        if (truncated) process.stderr.write('Search output was capped at 1,000 files, 20 MB, or 100 matches. Narrow the path or pattern to inspect more.\n');
       });
       return;
     }
