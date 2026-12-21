@@ -398,8 +398,8 @@ async function startServer(): Promise<void> {
 
   app.post('/api/runtime/restart', (_req, res) => {
     try {
-      agentRuntime.restartScheduler();
-      store.recordActivity({ type: 'config.updated', summary: 'Agent runtime process restart requested' });
+      agentRuntime.prepareForProcessRestart();
+      store.recordActivity({ type: 'config.updated', summary: 'Agentic process restart requested' });
       store.commit();
       res.json({ restarting: true });
       res.once('finish', () => {
