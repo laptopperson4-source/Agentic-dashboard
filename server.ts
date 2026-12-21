@@ -1727,7 +1727,21 @@ async function startServer(): Promise<void> {
     state.models = (backup.models as ModelRecord[]).filter((item) => credentialIds.has(item.credentialId));
     state.agents = backup.agents as AgentInstance[];
     state.objectives = backup.objectives as ObjectiveRecord[];
-    state.tasks = backup.tasks as TaskRecord[];
+    state.tasks = (backup.tasks as TaskRecord[]).map((task) =>
+      task.status === 'in-progress'
+        ? { ...task, status: 'queued', assignedAgentId: null, lastError: 'Recovered from backup; queued for execution.' }
+        : task,
+    );
+    state.agents = state.agents.map((agent) => ({
+      ...agent,
+      status: agent.status === 'offline' || agent.status === 'retiring' ? agent.status : 'idle',
+      currentTaskId: null,
+    }));
+    state.pendingApprovals = state.pendingApprovals.map((approval) =>
+      approval.status === 'pending'
+        ? { ...approval, status: 'denied', resolvedAt: new Date().toISOString() }
+        : approval,
+    );
     state.pricing = backup.pricing as PricingVersion[];
     if (parsed.data.includeHistory) {
       state.usage = backup.usage as typeof state.usage;
