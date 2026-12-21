@@ -425,25 +425,19 @@ async function main(): Promise<void> {
   // Runtime and project workspace
   if (cmd === 'runtime') {
     if (sub === 'info') {
-      const runtime = await apiRequest<{
-        running: boolean;
-        queuedTasks: number;
-        activeTasks: number;
-        activeAgents: number;
-        settings: DashboardSnapshot['settings']['runtime'];
-      }>('/api/runtime');
+      const runtime = await apiRequest<{ running: boolean; queuedTasks: number; activeTasks: number; activeAgents: number; settings: DashboardSnapshot['settings']['runtime'] }>('/api/runtime');
       out(runtime, () => {
-        process.stdout.write(`Runtime: ${runtime.running ? 'running' : 'stopped'}\n`);
-        process.stdout.write(`Queued / active tasks: ${runtime.queuedTasks} / ${runtime.activeTasks}\n`);
-        process.stdout.write(`Active agents: ${runtime.activeAgents}\n`);
-        process.stdout.write(`Concurrent agent limit: ${runtime.settings.maxConcurrentAgents}\n`);
-        process.stdout.write(`Persistent recovery: ${runtime.settings.persistentRecovery ? 'enabled' : 'disabled'}\n`);
+        process.stdout.write('Runtime: ' + (runtime.running ? 'running' : 'stopped') + '\n');
+        process.stdout.write('Queued / active tasks: ' + runtime.queuedTasks + ' / ' + runtime.activeTasks + '\n');
+        process.stdout.write('Active agents: ' + runtime.activeAgents + '\n');
+        process.stdout.write('Concurrent agent limit: ' + runtime.settings.maxConcurrentAgents + '\n');
+        process.stdout.write('Persistent recovery: ' + (runtime.settings.persistentRecovery ? 'enabled' : 'disabled') + '\n');
       });
       return;
     }
     if (sub === 'health') {
       const health = await apiRequest<{ ok: boolean; serverTime: string; runtime: string }>('/api/health');
-      out(health, () => process.stdout.write(`Runtime health: ${health.ok ? 'ok' : 'unavailable'} (${health.serverTime})\n`));
+      out(health, () => process.stdout.write('Runtime health: ' + (health.ok ? 'ok' : 'unavailable') + ' (' + health.serverTime + ')\n'));
       return;
     }
     if (sub === 'restart') {
@@ -457,6 +451,20 @@ async function main(): Promise<void> {
       }
       if (!healthy) throw new Error('The server did not become healthy within 30 seconds after restart.');
       out({ restarted: true, healthy: true }, () => process.stdout.write('Agentic server restarted and health check passed.\n'));
+      return;
+    }
+    throw new Error('Usage: agentic runtime <info|health|restart>');
+  }
+
+  if (cmd === 'web') {
+    if (sub === 'search') {
+      const query = positionals.slice(2).join(' ').trim();
+      if (!query) throw new Error('Usage: agentic web search <query> [--limit N]');
+      const result = await apiRequest<{ query: string; provider: string; results: Array<{ title: string; url: string; snippet: string }> }>('/api/web/search', { method: 'POST', body: JSON.stringify({ query, limit: Number(flagString(flags, 'limit') ?? 8) }) });
+      out(result, () => {
+        process.stdout.write('Search: ' + result.query + ' (' + result.provider + ')\n');
+        for (const item of result.results) process.stdout.write('\n' + item.title + '\n' + item.url + '\n' + item.snippet + '\n');
+      });
       return;
     }
     if (sub === 'open') {
