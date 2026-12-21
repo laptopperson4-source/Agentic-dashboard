@@ -54,6 +54,26 @@ export function visibleAgentMessages(
     .slice(0, Math.max(0, Math.min(200, limit)));
 }
 
+export function evaluateTaskDependencies(
+  task: TaskRecord,
+  tasks: TaskRecord[],
+): { ready: boolean; blockedBy: string | null } {
+  if (!task.dependsOnTaskIds.length) return { ready: true, blockedBy: null };
+  const dependencies = task.dependsOnTaskIds.map((id) => tasks.find((item) => item.id === id));
+  const failed = dependencies.find((dependency) => !dependency || dependency.status === 'failed' || dependency.status === 'blocked');
+  if (task.runAfterFailures) {
+    const allTerminal = dependencies.every((dependency) =>
+      !dependency || dependency.status === 'completed' || dependency.status === 'failed' || dependency.status === 'blocked',
+    );
+    return { ready: allTerminal, blockedBy: null };
+  }
+  if (failed) {
+    const title = failed?.title ?? 'missing dependency';
+    return { ready: false, blockedBy: title };
+  }
+  return { ready: dependencies.every((dependency) => dependency?.status === 'completed'), blockedBy: null };
+}
+
 export function dependencyResultContext(tasks: TaskRecord[], task: TaskRecord, maxChars = 10000): string {
   const dependencies = task.dependsOnTaskIds
     .map((id) => tasks.find((item) => item.id === id))
