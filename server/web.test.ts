@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { openWeb, searchWeb, downloadWeb, parseDuckDuckGoResults, parseBingRssResults } from './web.ts';
+import { openWeb, searchWeb, downloadWeb, parseDuckDuckGoResults, parseBingRssResults, rankSearchResults } from './web.ts';
 
 test('web search rejects empty and oversized queries before network access', async () => {
   await assert.rejects(() => searchWeb('   '), /1–500 characters/);
@@ -62,3 +62,66 @@ test('Bing RSS parser handles CDATA, XML entities, and bounded result counts', (
   }]);
   assert.deepEqual(parseBingRssResults('<html>not an RSS feed</html>'), []);
 });
+
+test('search ranking prioritizes multi-term relevance and filters weak matches', () => {
+  const results = rankSearchResults('TypeScript autonomous AI agents', [
+    {
+      title: 'TypeScript: JavaScript With Syntax For Types',
+      url: 'https://www.typescriptlang.org/',
+      snippet: 'TypeScript is JavaScript with syntax for types.',
+    },
+    {
+      title: 'Building autonomous AI agents with TypeScript',
+      url: 'https://example.com/guides/agents',
+      snippet: 'A practical guide to agent orchestration and tool use.',
+    },
+    {
+      title: 'Autonomous AI agents',
+      url: 'https://example.org/agents',
+      snippet: 'Implementing agents in TypeScript applications.',
+    },
+  ]);
+  assert.equal(results.length, 2);
+  assert.equal(results[0].url, 'https://example.com/guides/agents');
+  assert.equal(results[1].url, 'https://example.org/agents');
+});
+
+test('search ranking removes duplicate URLs after choosing the strongest match', () => {
+  const results = rankSearchResults('TypeScript AI agents', [
+    {
+      title: 'TypeScript tutorial',
+      url: 'https://example.com/guide?utm_source=bing',
+      snippet: 'A general programming guide.',
+    },
+    {
+      title: 'Building AI agents with TypeScript',
+      url: 'https://www.example.com/guide?ref=search',
+      snippet: 'Autonomous agent workflows and tool orchestration.',
+    },
+    {
+      title: 'Another AI agent framework',
+      url: 'https://example.org/framework',
+      snippet: 'A TypeScript framework for autonomous agents.',
+    },
+  ]);
+  assert.equal(results.length, 2);
+  assert.equal(results[0].url, 'https://www.example.com/guide?ref=search');
+  assert.equal(results[1].url, 'https://example.org/framework');
+});
+
+test('search ranking returns no results when candidates do not meet query coverage', () => {
+  const results = rankSearchResults('TypeScript autonomous AI agents', [
+    {
+      title: 'TypeScript documentation',
+      url: 'https://www.typescriptlang.org/docs/',
+      snippet: 'Learn the language and compiler.',
+    },
+    {
+      title: 'Autonomous vehicles',
+      url: 'https://example.org/vehicles',
+      snippet: 'Research into self-driving cars.',
+    },
+  ]);
+  assert.deepEqual(results, []);
+});
+
