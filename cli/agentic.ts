@@ -3,7 +3,9 @@
  * Agentic Systems CLI (`agentic`)
  * Full terminal parity with the local Agentic dashboard.
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import {
@@ -268,6 +270,8 @@ Commands:
   media video <video-path> "<question>" [--model <model-id>]
   media audio <audio-path> "<instruction>" [--model <model-id>]
                                        Inspect project image, video, or audio with a compatible model
+  chat                                 Start a persistent interactive chat session
+  chat resume <session-id>              Resume a saved local chat session
   ask "<question>" [--model <model-id>]  Ask a configured model a single-turn question
   review [--path <file-path>] [--model <model-id>]
                                        Review a project file or current Git diff
@@ -645,6 +649,89 @@ async function main(): Promise<void> {
       return;
     }
     throw new Error('Usage: agentic files <search|diff>');
+  }
+
+  // Persistent local interactive chat sessions
+  if (cmd === 'chat') {
+    const sessionDirectory = path.join(os.homedir(), '.agentic', 'sessions');
+    await fs.mkdir(sessionDirectory, { recursive: true, mode: 0o700 });
+    let sessionId: string;
+    let createdAt: string;
+    let messages: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+    if (sub === 'resume') {
+      sessionId = positionals[2] ?? '';
+      if (!/^chat_[a-f0-9-]{36}$/i.test(sessionId)) throw new Error('Usage: agentic chat resume <session-id>');
+      const sessionFile = path.join(sessionDirectory, `${sessionId}.json`);
+      const raw = JSON.parse(await fs.readFile(sessionFile, 'utf8')) as { id?: unknown; createdAt?: unknown; messages?: unknown };
+      if (raw.id !== sessionId || !Array.isArray(raw.messages)) throw new Error('The saved chat session is invalid or has an unexpected format.');
+      messages = raw.messages.filter((item): item is { role: 'user' | 'assistant'; content: string } =>
+        !!item && typeof item === 'object' &&
+        ((item as { role?: unknown }).role === 'user' || (item as { role?: unknown }).role === 'assistant') &&
+        typeof (item as { content?: unknown }).content === 'string',
+      ).slice(-40);
+      createdAt = typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString();
+    } else if (!sub) {
+      sessionId = `chat_${crypto.randomUUID()}`;
+      createdAt = new Date().toISOString();
+    } else {
+      throw new Error('Usage: agentic chat | agentic chat resume <session-id>');
+    }
+    const sessionFile = path.join(sessionDirectory, `${sessionId}.json`);
+    const saveSession = async () => {
+      const session = { id: sessionId, createdAt, updatedAt: new Date().toISOString(), messages: messages.slice(-40) };
+      await fs.writeFile(sessionFile, JSON.stringify(session, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+    };
+    await saveSession();
+    process.stdout.write(`Agentic chat session: ${sessionId}\nType /exit to end this terminal session. The conversation is saved locally.\n\n`);
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: Boolean(process.stdin.isTTY) });
+    try {
+      for await (const line of rl) {
+        const input = String(line).trim();
+        if (!input) continue;
+        if (input === '/exit' || input === '/quit') break;
+        if (input === '/clear') {
+          messages = [];
+          await saveSession();
+          process.stdout.write('Conversation context cleared.\n');
+          continue;
+        }
+        messages.push({ role: 'user', content: input });
+        messages = messages.slice(-40);
+        await saveSession();
+        try {
+          const result = await apiRequest<{
+            ok: boolean;
+            answer: string | null;
+            error: string | null;
+            model: { displayName: string };
+            usage: { totalTokens: number; latencyMs: number };
+          }>('/api/assistant/ask', {
+            method: 'POST',
+            body: JSON.stringify({
+              messages,
+              systemPrompt: 'You are Agentic Systems, a precise and context-aware software engineering assistant. Maintain continuity across the supplied conversation. Be clear about uncertainty and do not claim to execute actions you have not performed.',
+              modelId: flagString(flags, 'model'),
+            }),
+          });
+          if (!result.ok || !result.answer) {
+            process.stderr.write(`Assistant error: ${result.error ?? 'No answer returned.'}\n`);
+            continue;
+          }
+          messages.push({ role: 'assistant', content: result.answer });
+          messages = messages.slice(-40);
+          await saveSession();
+          process.stdout.write(`\nAgentic: ${result.answer}\n`);
+          process.stdout.write(`[${result.model.displayName} · ${result.usage.totalTokens} tokens · ${result.usage.latencyMs}ms]\n\n`);
+        } catch (error) {
+          process.stderr.write(`Request failed: ${error instanceof Error ? error.message : String(error)}\n`);
+        }
+      }
+    } finally {
+      rl.close();
+      await saveSession();
+    }
+    process.stdout.write(`Chat session saved: ${sessionId}\n`);
+    return;
   }
 
   // Single-turn model assistance, project review and debugging
