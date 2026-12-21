@@ -44,6 +44,7 @@ npm run agentic -- project scan
 npm run agentic -- project init
 npm run agentic -- run "Implement the requested feature" --background
 npm run agentic -- work resume <objective-or-task-id>
+npm run agentic -- work cancel <objective-or-task-id>
 npm run agentic -- work follow <objective-or-task-id>
 npm run agentic -- skills list
 npm run agentic -- skills read <skill-name>
