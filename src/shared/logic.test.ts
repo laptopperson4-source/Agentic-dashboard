@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   calculateUsageCost,
+  classifyAgentActionSafety,
   computeObjectiveProgress,
   computeOverviewMetrics,
   evaluateSpendingAlerts,
@@ -10,12 +11,21 @@ import {
   formatDonateAmount,
   formatTimestampWithSeconds,
   maskApiKey,
+  normalizeSafetyPermissions,
   sortCredentialsByPriority,
   toPaystackMinorUnits,
   validatePaystackUrl,
   validateProviderBaseUrl,
 } from './logic.ts';
-import type { AgentLogEntry, DashboardSnapshot, PricingVersion, ProviderCredential, TaskRecord, UsageRecord } from './types.ts';
+import type {
+  AgentLogEntry,
+  DashboardSnapshot,
+  PricingVersion,
+  ProjectPermissionsSettings,
+  ProviderCredential,
+  TaskRecord,
+  UsageRecord,
+} from './types.ts';
 
 test('maskApiKey never returns the full secret', () => {
   assert.equal(maskApiKey('sk-1234567890abcdef'), 'sk-••••••••cdef');
@@ -242,6 +252,7 @@ test('computeOverviewMetrics reports unconfigured on empty snapshot', () => {
     pricing: [],
     activity: [],
     agentLogs: [],
+    pendingApprovals: [],
     settings: {
       workspaceName: 'Agentic',
       projectRootPath: '/tmp',
@@ -260,6 +271,8 @@ test('computeOverviewMetrics reports unconfigured on empty snapshot', () => {
       spendingLimits: { dailyUsd: null, monthlyUsd: null, dailyTokens: null, alertThresholdPercent: 80 },
       security: { bindLocalhostOnly: true, requireConfirmOnDelete: true, allowCustomLoopbackEndpoints: false },
       projectPermissions: {
+        approvalMode: 'destructive-only',
+        allowDestructiveWithoutApproval: false,
         allowFileReads: true,
         allowFileWrites: true,
         allowCommandExecution: false,
@@ -365,5 +378,79 @@ test('toPaystackMinorUnits enforces currency minimums and converts safely', () =
   assert.equal(toPaystackMinorUnits(Number.NaN, 'USD').valid, false);
   assert.equal(formatDonateAmount(5000, 'NGN'), '₦5,000');
   assert.equal(formatDonateAmount(12.5, 'USD'), '$12.50');
+});
+
+test('normalizeSafetyPermissions keeps approvalMode and allowDestructiveWithoutApproval synchronized', () => {
+  const base: ProjectPermissionsSettings = {
+    approvalMode: 'destructive-only',
+    allowDestructiveWithoutApproval: false,
+    allowFileReads: true,
+    allowFileWrites: true,
+    allowCommandExecution: true,
+    allowDependencyInstall: false,
+    allowGitOperations: false,
+  };
+
+  const toAutonomous = normalizeSafetyPermissions(base, { allowDestructiveWithoutApproval: true });
+  assert.equal(toAutonomous.approvalMode, 'autonomous');
+  assert.equal(toAutonomous.allowDestructiveWithoutApproval, true);
+
+  const backToDestructiveOnly = normalizeSafetyPermissions(toAutonomous, {
+    allowDestructiveWithoutApproval: false,
+  });
+  assert.equal(backToDestructiveOnly.approvalMode, 'destructive-only');
+  assert.equal(backToDestructiveOnly.allowDestructiveWithoutApproval, false);
+
+  const toAlways = normalizeSafetyPermissions(toAutonomous, { approvalMode: 'always' });
+  assert.equal(toAlways.approvalMode, 'always');
+  assert.equal(toAlways.allowDestructiveWithoutApproval, false);
+});
+
+test('classifyAgentActionSafety enforces approval modes and capability permissions', () => {
+  const base: ProjectPermissionsSettings = {
+    approvalMode: 'destructive-only',
+    allowDestructiveWithoutApproval: false,
+    allowFileReads: true,
+    allowFileWrites: true,
+    allowCommandExecution: true,
+    allowDependencyInstall: true,
+    allowGitOperations: true,
+  };
+
+  const readUnderDestructiveOnly = classifyAgentActionSafety({ name: 'read_file', path: 'src/App.tsx' }, base);
+  assert.equal(readUnderDestructiveOnly.permitted, true);
+  assert.equal(readUnderDestructiveOnly.destructive, false);
+  assert.equal(readUnderDestructiveOnly.requiresApproval, false);
+
+  const writeUnderDestructiveOnly = classifyAgentActionSafety({ name: 'write_file', path: 'src/App.tsx' }, base);
+  assert.equal(writeUnderDestructiveOnly.permitted, true);
+  assert.equal(writeUnderDestructiveOnly.destructive, true);
+  assert.equal(writeUnderDestructiveOnly.requiresApproval, true);
+
+  const alwaysMode: ProjectPermissionsSettings = { ...base, approvalMode: 'always' };
+  assert.equal(classifyAgentActionSafety({ name: 'read_file', path: 'src/App.tsx' }, alwaysMode).requiresApproval, true);
+  assert.equal(
+    classifyAgentActionSafety({ name: 'run_command', command: 'git-status' }, alwaysMode).requiresApproval,
+    true,
+  );
+
+  const autonomousMode: ProjectPermissionsSettings = {
+    ...base,
+    approvalMode: 'autonomous',
+    allowDestructiveWithoutApproval: true,
+  };
+  assert.equal(
+    classifyAgentActionSafety({ name: 'write_file', path: 'src/App.tsx' }, autonomousMode).requiresApproval,
+    false,
+  );
+  assert.equal(
+    classifyAgentActionSafety({ name: 'run_command', command: 'project-build' }, autonomousMode).requiresApproval,
+    false,
+  );
+
+  const writesDisabled: ProjectPermissionsSettings = { ...autonomousMode, allowFileWrites: false };
+  const blockedWrite = classifyAgentActionSafety({ name: 'write_file', path: 'src/App.tsx' }, writesDisabled);
+  assert.equal(blockedWrite.permitted, false);
+  assert.ok(blockedWrite.blockedReason);
 });
 

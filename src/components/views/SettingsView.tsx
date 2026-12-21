@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { RotateCcw, ShieldCheck } from 'lucide-react';
-import type { AppSettings, DashboardSnapshot } from '../../shared/types';
+import type { AgentApprovalMode, AppSettings, DashboardSnapshot } from '../../shared/types';
+import { normalizeSafetyPermissions } from '../../shared/logic';
 import { api } from '../../lib/api';
 import { Button, CliSnippet, Field, inputClass, Panel, SectionHeading, Select, StatusLabel, Toggle } from '../ui/Primitives';
 
@@ -229,9 +230,53 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ snapshot, onSnapshot
       </Panel>
 
       {/* Project permissions */}
-      <Panel className="p-5 space-y-2">
-        <h3 className="text-sm font-semibold text-ink-primary">Project permissions</h3>
-        <div className="divide-y divide-border-subtle">
+      <Panel className="p-5 space-y-4">
+        <h3 className="text-sm font-semibold text-ink-primary">Project permissions & safety</h3>
+        <Field label="Agent approval policy" htmlFor="set-approval-mode">
+          <Select
+            id="set-approval-mode"
+            value={draft.projectPermissions.approvalMode}
+            onChange={(next) =>
+              setDraft((d) => ({
+                ...d,
+                projectPermissions: normalizeSafetyPermissions(d.projectPermissions, {
+                  approvalMode: next as AgentApprovalMode,
+                }),
+              }))
+            }
+            options={[
+              {
+                value: 'always',
+                label: 'Always require user approval',
+                description: 'Ask before reads, writes, installs, and commands.',
+              },
+              {
+                value: 'destructive-only',
+                label: 'Only require approval for destructive work',
+                description: 'Allow read-only inspection; prompt for writes and commands.',
+              },
+              {
+                value: 'autonomous',
+                label: 'Run destructive commands without approval',
+                description: 'Execute permitted writes, installs, and commands autonomously.',
+              },
+            ]}
+          />
+        </Field>
+        <div className="divide-y divide-border-subtle border-t border-border-subtle pt-1">
+          <Toggle
+            label="Run destructive commands without approval"
+            description="Execute file writes, dependency installs, and build commands without waiting for user confirmation."
+            checked={draft.projectPermissions.allowDestructiveWithoutApproval}
+            onChange={(allowDestructiveWithoutApproval) =>
+              setDraft((d) => ({
+                ...d,
+                projectPermissions: normalizeSafetyPermissions(d.projectPermissions, {
+                  allowDestructiveWithoutApproval,
+                }),
+              }))
+            }
+          />
           <Toggle
             label="Allow file reads"
             checked={draft.projectPermissions.allowFileReads}

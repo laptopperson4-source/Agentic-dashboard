@@ -140,7 +140,7 @@ export async function installSkillFromGitHub(repositoryUrl: string, skillPath = 
 export async function readAgentSkillResource(name: string, relativePath: string): Promise<{ path: string; content: string }> {
   const skill = (await listAgentSkills()).find(item => item.name === name);
   if (!skill) throw new Error('Skill not found.');
-  const normalized = relativePath.replace(/\\\\/g, '/');
+  const normalized = relativePath.replace(/\\/g, '/');
   if (!normalized || normalized.startsWith('/') || normalized.split('/').some(part => !part || part === '.' || part === '..')) throw new Error('Invalid skill resource path.');
   const root = await fs.realpath(skill.directory);
   const target = await fs.realpath(path.resolve(root, normalized));

@@ -12,6 +12,7 @@ import type {
   DashboardSnapshot,
   ModelRecord,
   ObjectiveRecord,
+  PendingApprovalRecord,
   PricingVersion,
   ProviderCredential,
   ProviderKind,
@@ -33,6 +34,7 @@ interface PersistedState {
   pricing: PricingVersion[];
   activity: ActivityEvent[];
   agentLogs: AgentLogEntry[];
+  pendingApprovals: PendingApprovalRecord[];
   settings: AppSettings;
   lastSavedAt: string | null;
 }
@@ -42,6 +44,7 @@ const STATE_PATH = path.resolve(DATA_DIR, 'agentic-state.json');
 const MAX_ACTIVITY_EVENTS = 2000;
 const MAX_USAGE_RECORDS = 5000;
 const MAX_AGENT_LOGS = 5000;
+const MAX_PENDING_APPROVALS = 200;
 
 export function createDefaultSettings(): AppSettings {
   return {
@@ -71,6 +74,8 @@ export function createDefaultSettings(): AppSettings {
       allowCustomLoopbackEndpoints: false,
     },
     projectPermissions: {
+      approvalMode: 'destructive-only',
+      allowDestructiveWithoutApproval: false,
       allowFileReads: true,
       allowFileWrites: true,
       allowCommandExecution: false,
@@ -115,6 +120,7 @@ function createInitialState(): PersistedState {
     pricing: [],
     activity: [],
     agentLogs: [],
+    pendingApprovals: [],
     settings: createDefaultSettings(),
     lastSavedAt: null,
   };
@@ -164,13 +170,24 @@ export class AgenticStore {
         pricing: Array.isArray(raw.pricing) ? raw.pricing : [],
         activity: Array.isArray(raw.activity) ? raw.activity : [],
         agentLogs: Array.isArray(raw.agentLogs) ? raw.agentLogs : [],
+        pendingApprovals: Array.isArray(raw.pendingApprovals) ? raw.pendingApprovals : [],
         settings: {
           ...defaults,
           ...(raw.settings ?? {}),
           runtime: { ...defaults.runtime, ...(raw.settings?.runtime ?? {}) },
           spendingLimits: { ...defaults.spendingLimits, ...(raw.settings?.spendingLimits ?? {}) },
           security: { ...defaults.security, ...(raw.settings?.security ?? {}) },
-          projectPermissions: { ...defaults.projectPermissions, ...(raw.settings?.projectPermissions ?? {}) },
+          projectPermissions: {
+            ...defaults.projectPermissions,
+            ...(raw.settings?.projectPermissions ?? {}),
+            approvalMode:
+              raw.settings?.projectPermissions?.approvalMode ??
+              (raw.settings?.projectPermissions?.allowDestructiveWithoutApproval ? 'autonomous' : 'destructive-only'),
+            allowDestructiveWithoutApproval: Boolean(
+              raw.settings?.projectPermissions?.allowDestructiveWithoutApproval ??
+                raw.settings?.projectPermissions?.approvalMode === 'autonomous',
+            ),
+          },
           startup: {
             ...defaults.startup,
             ...(raw.settings?.startup ?? {}),
@@ -214,6 +231,7 @@ export class AgenticStore {
       pricing: this.state.pricing,
       activity: this.state.activity,
       agentLogs: this.state.agentLogs,
+      pendingApprovals: this.state.pendingApprovals,
       settings: this.state.settings,
       environment: {
         platform: process.platform,
@@ -306,6 +324,23 @@ export class AgenticStore {
     this.state.agentLogs.unshift(record);
     if (this.state.agentLogs.length > MAX_AGENT_LOGS) {
       this.state.agentLogs = this.state.agentLogs.slice(0, MAX_AGENT_LOGS);
+    }
+    return record;
+  }
+
+  recordPendingApproval(
+    entry: Omit<PendingApprovalRecord, 'id' | 'status' | 'createdAt' | 'resolvedAt'>,
+  ): PendingApprovalRecord {
+    const record: PendingApprovalRecord = {
+      id: `apr_${crypto.randomUUID().slice(0, 10)}`,
+      ...entry,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+      resolvedAt: null,
+    };
+    this.state.pendingApprovals.unshift(record);
+    if (this.state.pendingApprovals.length > MAX_PENDING_APPROVALS) {
+      this.state.pendingApprovals = this.state.pendingApprovals.slice(0, MAX_PENDING_APPROVALS);
     }
     return record;
   }

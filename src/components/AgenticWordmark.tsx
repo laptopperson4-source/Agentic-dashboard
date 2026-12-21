@@ -85,3 +85,18 @@ export const AgenticWordmark: React.FC<AgenticWordmarkProps> = ({ size = 'md', c
     </span>
   );
 };
+
+export const AgenticLoader: React.FC<{ label?: string }> = ({ label = 'Loading Agentic Systems' }) => (
+  <div
+    role="status"
+    aria-live="polite"
+    aria-label={label}
+    className="min-h-screen gloss-canvas text-ink-primary flex items-center justify-center p-6"
+  >
+    <div className="overflow-hidden">
+      <div className="agentic-wordmark-wipe">
+        <AgenticWordmark size="lg" />
+      </div>
+    </div>
+  </div>
+);

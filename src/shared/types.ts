@@ -70,7 +70,9 @@ export type ActivityEventType =
   | 'runtime.recovery'
   | 'config.updated'
   | 'pricing.updated'
-  | 'onboarding.completed';
+  | 'onboarding.completed'
+  | 'approval.requested'
+  | 'approval.resolved';
 
 export type NavSection =
   | 'overview'
@@ -80,6 +82,7 @@ export type NavSection =
   | 'tasks'
   | 'usage'
   | 'activity'
+  | 'cli'
   | 'settings'
   | 'donate';
 
@@ -105,6 +108,16 @@ export interface DonateConfig {
   mode: 'api' | 'link' | 'unconfigured';
   paymentUrl: string | null;
   supportedCurrencies: DonateCurrency[];
+}
+
+export interface DonateVerificationResult {
+  verified: boolean;
+  status: string;
+  reference?: string;
+  amount?: number;
+  currency?: string;
+  paidAt?: string | null;
+  channel?: string | null;
 }
 
 
@@ -405,6 +418,47 @@ export interface RuntimeSettings {
   retryMaxAttempts: number;
 }
 
+export type AgentApprovalMode = 'always' | 'destructive-only' | 'autonomous';
+
+export type AgentActionType =
+  | 'list_files'
+  | 'read_file'
+  | 'inspect_media'
+  | 'list_skills'
+  | 'read_skill'
+  | 'read_skill_resource'
+  | 'write_file'
+  | 'run_command'
+  | 'install_dependencies'
+  | 'install_skill'
+  | 'install_skill_dependencies'
+  | 'run_skill_script';
+
+export interface PendingApprovalRecord {
+  id: string;
+  agentId: string;
+  agentName: string;
+  taskId: string | null;
+  actionType: AgentActionType;
+  summary: string;
+  target: string;
+  destructive: boolean;
+  reason: string;
+  status: 'pending' | 'approved' | 'denied';
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export interface ProjectPermissionsSettings {
+  approvalMode: AgentApprovalMode;
+  allowDestructiveWithoutApproval: boolean;
+  allowFileReads: boolean;
+  allowFileWrites: boolean;
+  allowCommandExecution: boolean;
+  allowDependencyInstall: boolean;
+  allowGitOperations: boolean;
+}
+
 export interface AppSettings {
   workspaceName: string;
   projectRootPath: string;
@@ -416,13 +470,7 @@ export interface AppSettings {
     requireConfirmOnDelete: boolean;
     allowCustomLoopbackEndpoints: boolean;
   };
-  projectPermissions: {
-    allowFileReads: boolean;
-    allowFileWrites: boolean;
-    allowCommandExecution: boolean;
-    allowDependencyInstall: boolean;
-    allowGitOperations: boolean;
-  };
+  projectPermissions: ProjectPermissionsSettings;
   startup: {
     startWithWindows: boolean;
     windowsStartupConfigured: boolean;
@@ -473,6 +521,7 @@ export interface DashboardSnapshot {
   pricing: PricingVersion[];
   activity: ActivityEvent[];
   agentLogs: AgentLogEntry[];
+  pendingApprovals: PendingApprovalRecord[];
   settings: AppSettings;
   environment: EnvironmentInfo;
   serverTime: string;

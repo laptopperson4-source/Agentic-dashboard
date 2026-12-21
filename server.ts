@@ -30,6 +30,7 @@ import {
   calculateUsageCost,
   filterAgentLogs,
   maskApiKey,
+  normalizeSafetyPermissions,
   toPaystackMinorUnits,
   validatePaystackUrl,
   validateProviderBaseUrl,
@@ -211,6 +212,8 @@ const appSettingsPatchSchema = z.object({
     .optional(),
   projectPermissions: z
     .object({
+      approvalMode: z.enum(['always', 'destructive-only', 'autonomous']).optional(),
+      allowDestructiveWithoutApproval: z.boolean().optional(),
       allowFileReads: z.boolean().optional(),
       allowFileWrites: z.boolean().optional(),
       allowCommandExecution: z.boolean().optional(),
@@ -1503,7 +1506,10 @@ async function startServer(): Promise<void> {
     if (patch.spendingLimits) state.settings.spendingLimits = { ...state.settings.spendingLimits, ...patch.spendingLimits };
     if (patch.security) state.settings.security = { ...state.settings.security, ...patch.security };
     if (patch.projectPermissions) {
-      state.settings.projectPermissions = { ...state.settings.projectPermissions, ...patch.projectPermissions };
+      state.settings.projectPermissions = normalizeSafetyPermissions(
+        state.settings.projectPermissions,
+        patch.projectPermissions,
+      );
     }
     if (patch.startup) {
       state.settings.startup = {
@@ -1526,6 +1532,31 @@ async function startServer(): Promise<void> {
     });
     store.commit();
     res.json({ settings: state.settings, snapshot: store.getSnapshot() });
+  });
+
+  // Agent safety approvals
+  app.get('/api/approvals', (_req, res) => {
+    res.json({ approvals: store.getState().pendingApprovals });
+  });
+
+  app.post('/api/approvals/:id/approve', (req, res) => {
+    const id = getParamId(req);
+    const resolved = agentRuntime.resolveApproval(id, 'approved');
+    if (!resolved) {
+      res.status(404).json({ error: 'Pending approval not found or already resolved.' });
+      return;
+    }
+    res.json({ approved: id, snapshot: store.getSnapshot() });
+  });
+
+  app.post('/api/approvals/:id/deny', (req, res) => {
+    const id = getParamId(req);
+    const resolved = agentRuntime.resolveApproval(id, 'denied');
+    if (!resolved) {
+      res.status(404).json({ error: 'Pending approval not found or already resolved.' });
+      return;
+    }
+    res.json({ denied: id, snapshot: store.getSnapshot() });
   });
 
   app.post('/api/activity/clear', (_req, res) => {

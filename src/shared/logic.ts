@@ -2,6 +2,7 @@ import {
   DONATE_CURRENCIES,
   type ActivityEvent,
   type ActivityEventType,
+  type AgentActionType,
   type AgentInstance,
   type AgentLogEntry,
   type AgentLogKind,
@@ -9,6 +10,7 @@ import {
   type DonateCurrency,
   type ModelRecord,
   type PricingVersion,
+  type ProjectPermissionsSettings,
   type ProviderCredential,
   type ProviderKind,
   type SpendingLimits,
@@ -556,5 +558,244 @@ export function formatDonateAmount(amount: number, currency: DonateCurrency): st
     minimumFractionDigits: hasDecimals ? 2 : 0,
     maximumFractionDigits: 2,
   })}`;
+}
+
+export function normalizeSafetyPermissions(
+  current: ProjectPermissionsSettings,
+  patch: Partial<ProjectPermissionsSettings>,
+): ProjectPermissionsSettings {
+  const next: ProjectPermissionsSettings = { ...current, ...patch };
+  if (patch.approvalMode !== undefined && patch.allowDestructiveWithoutApproval === undefined) {
+    next.allowDestructiveWithoutApproval = patch.approvalMode === 'autonomous';
+  } else if (patch.allowDestructiveWithoutApproval !== undefined && patch.approvalMode === undefined) {
+    if (patch.allowDestructiveWithoutApproval) {
+      next.approvalMode = 'autonomous';
+    } else if (current.approvalMode === 'autonomous') {
+      next.approvalMode = 'destructive-only';
+    }
+  } else if (patch.approvalMode !== undefined && patch.allowDestructiveWithoutApproval !== undefined) {
+    if (patch.approvalMode === 'autonomous') {
+      next.allowDestructiveWithoutApproval = true;
+    } else if (patch.allowDestructiveWithoutApproval) {
+      next.approvalMode = 'autonomous';
+    }
+  }
+  return next;
+}
+
+export interface AgentActionSafetyResult {
+  permitted: boolean;
+  destructive: boolean;
+  requiresApproval: boolean;
+  actionType: AgentActionType;
+  summary: string;
+  target: string;
+  reason: string;
+  blockedReason: string | null;
+}
+
+export function classifyAgentActionSafety(
+  action: {
+    name: string;
+    path?: string;
+    command?: string;
+    skill?: string;
+    url?: string;
+  },
+  permissions: ProjectPermissionsSettings,
+): AgentActionSafetyResult {
+  const name = action.name as AgentActionType;
+  const requiresAlways = permissions.approvalMode === 'always';
+  const autonomousDestructive =
+    permissions.approvalMode === 'autonomous' || permissions.allowDestructiveWithoutApproval;
+
+  switch (name) {
+    case 'list_files':
+    case 'read_file':
+    case 'inspect_media':
+    case 'list_skills':
+    case 'read_skill':
+    case 'read_skill_resource': {
+      const target = action.path || action.skill || '.';
+      const permitted = permissions.allowFileReads;
+      return {
+        permitted,
+        destructive: false,
+        requiresApproval: permitted && requiresAlways,
+        actionType: name,
+        summary: `${name.replace(/_/g, ' ')}: ${target}`,
+        target,
+        reason: requiresAlways
+          ? 'Approval policy requires user confirmation before all workspace reads and actions.'
+          : 'Read-only workspace inspection.',
+        blockedReason: permitted ? null : 'Project file reads are disabled in Settings.',
+      };
+    }
+
+    case 'write_file': {
+      const target = action.path || 'unknown file';
+      const permitted = permissions.allowFileWrites;
+      return {
+        permitted,
+        destructive: true,
+        requiresApproval: permitted && !autonomousDestructive,
+        actionType: 'write_file',
+        summary: `Write file: ${target}`,
+        target,
+        reason: 'Writing or overwriting project files modifies workspace source state.',
+        blockedReason: permitted ? null : 'Project file writes are disabled in Settings.',
+      };
+    }
+
+    case 'install_dependencies': {
+      const permitted = permissions.allowDependencyInstall;
+      return {
+        permitted,
+        destructive: true,
+        requiresApproval: permitted && !autonomousDestructive,
+        actionType: 'install_dependencies',
+        summary: 'Install project dependencies',
+        target: 'package manifest',
+        reason: 'Installing packages executes package manager scripts and mutates dependencies.',
+        blockedReason: permitted ? null : 'Dependency installation is disabled in Settings.',
+      };
+    }
+
+    case 'install_skill': {
+      const target = action.url || 'repository';
+      const permitted = permissions.allowDependencyInstall;
+      return {
+        permitted,
+        destructive: true,
+        requiresApproval: permitted && !autonomousDestructive,
+        actionType: 'install_skill',
+        summary: `Install skill from ${target}`,
+        target,
+        reason: 'Importing an external skill repository writes files into .agentic/skills.',
+        blockedReason: permitted ? null : 'Skill installation is disabled in Settings.',
+      };
+    }
+
+    case 'install_skill_dependencies': {
+      const target = action.skill || 'skill';
+      const permitted = permissions.allowDependencyInstall;
+      return {
+        permitted,
+        destructive: true,
+        requiresApproval: permitted && !autonomousDestructive,
+        actionType: 'install_skill_dependencies',
+        summary: `Install dependencies for skill "${target}"`,
+        target,
+        reason: 'Installing skill dependencies executes package manager installers locally.',
+        blockedReason: permitted ? null : 'Skill dependency installation is disabled in Settings.',
+      };
+    }
+
+    case 'run_skill_script': {
+      const target = `${action.skill || 'skill'}:${action.path || 'script'}`;
+      const permitted = permissions.allowCommandExecution;
+      return {
+        permitted,
+        destructive: true,
+        requiresApproval: permitted && !autonomousDestructive,
+        actionType: 'run_skill_script',
+        summary: `Execute skill script ${target}`,
+        target,
+        reason: 'Running skill scripts executes code inside the local environment.',
+        blockedReason: permitted ? null : 'Skill script execution is disabled in Settings.',
+      };
+    }
+
+    case 'run_command': {
+      const cmd = action.command || '';
+      const isGitRead = cmd === 'git-status' || cmd === 'git-diff';
+      const isVersionRead = cmd === 'node-version' || cmd === 'npm-version';
+      const isDepInstall = cmd === 'install-dependencies';
+      const isBuildOrLint = cmd === 'project-build' || cmd === 'project-lint';
+
+      if (isGitRead) {
+        const permitted = permissions.allowGitOperations;
+        return {
+          permitted,
+          destructive: false,
+          requiresApproval: permitted && requiresAlways,
+          actionType: 'run_command',
+          summary: `Run ${cmd}`,
+          target: cmd,
+          reason: requiresAlways
+            ? 'Approval policy requires user confirmation before all commands.'
+            : 'Read-only git status inspection.',
+          blockedReason: permitted ? null : 'Permission allowGitOperations is disabled in Settings.',
+        };
+      }
+
+      if (isVersionRead) {
+        const permitted = permissions.allowCommandExecution;
+        return {
+          permitted,
+          destructive: false,
+          requiresApproval: permitted && requiresAlways,
+          actionType: 'run_command',
+          summary: `Run ${cmd}`,
+          target: cmd,
+          reason: requiresAlways
+            ? 'Approval policy requires user confirmation before all commands.'
+            : 'Read-only runtime version check.',
+          blockedReason: permitted ? null : 'Permission allowCommandExecution is disabled in Settings.',
+        };
+      }
+
+      if (isDepInstall) {
+        const permitted = permissions.allowDependencyInstall;
+        return {
+          permitted,
+          destructive: true,
+          requiresApproval: permitted && !autonomousDestructive,
+          actionType: 'run_command',
+          summary: 'Run install-dependencies',
+          target: cmd,
+          reason: 'Installing project dependencies modifies lockfiles and node_modules.',
+          blockedReason: permitted ? null : 'Permission allowDependencyInstall is disabled in Settings.',
+        };
+      }
+
+      if (isBuildOrLint) {
+        const permitted = permissions.allowCommandExecution;
+        return {
+          permitted,
+          destructive: true,
+          requiresApproval: permitted && !autonomousDestructive,
+          actionType: 'run_command',
+          summary: `Run ${cmd}`,
+          target: cmd,
+          reason: 'Running build or lint scripts executes workspace package scripts and may emit build artifacts.',
+          blockedReason: permitted ? null : 'Permission allowCommandExecution is disabled in Settings.',
+        };
+      }
+
+      return {
+        permitted: false,
+        destructive: true,
+        requiresApproval: false,
+        actionType: 'run_command',
+        summary: `Run unapproved command ${cmd}`,
+        target: cmd,
+        reason: 'Command is outside the approved command catalogue.',
+        blockedReason: 'Command is not in the approved command catalogue.',
+      };
+    }
+
+    default:
+      return {
+        permitted: false,
+        destructive: true,
+        requiresApproval: false,
+        actionType: 'run_command',
+        summary: `Unknown tool ${action.name}`,
+        target: action.name,
+        reason: 'Unknown tool request.',
+        blockedReason: 'Unknown tool.',
+      };
+  }
 }
 

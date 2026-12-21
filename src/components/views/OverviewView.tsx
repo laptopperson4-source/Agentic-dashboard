@@ -1,19 +1,59 @@
-import React from 'react';
-import { computeOverviewMetrics, formatTimestamp, formatTokens } from '../../shared/logic';
-import type { DashboardSnapshot, NavSection } from '../../shared/types';
-import { Button, StatusLabel } from '../ui/Primitives';
+import React, { useState } from 'react';
+import { ShieldAlert, ShieldCheck } from 'lucide-react';
+import {
+  computeOverviewMetrics,
+  formatTimestamp,
+  formatTokens,
+  normalizeSafetyPermissions,
+} from '../../shared/logic';
+import type {
+  AgentApprovalMode,
+  DashboardSnapshot,
+  NavSection,
+  ProjectPermissionsSettings,
+} from '../../shared/types';
+import { api } from '../../lib/api';
+import { Button, StatusLabel, Toggle } from '../ui/Primitives';
 
 interface OverviewViewProps {
   snapshot: DashboardSnapshot;
   onNavigate: (section: NavSection) => void;
+  onSnapshot: (snapshot: DashboardSnapshot) => void;
   onSpawnAgent?: () => void;
 }
+
+const APPROVAL_POLICIES: Array<{
+  mode: AgentApprovalMode;
+  title: string;
+  description: string;
+}> = [
+  {
+    mode: 'always',
+    title: 'Always require user approval',
+    description: 'Pause and ask before every workspace read, file edit, install, or command.',
+  },
+  {
+    mode: 'destructive-only',
+    title: 'Approval only for destructive work',
+    description: 'Read files automatically; require approval before writing, installing, or building.',
+  },
+  {
+    mode: 'autonomous',
+    title: 'Run destructive without approval',
+    description: 'Execute permitted edits, dependency installs, and build commands autonomously.',
+  },
+];
 
 export const OverviewView: React.FC<OverviewViewProps> = ({
   snapshot,
   onNavigate,
+  onSnapshot,
   onSpawnAgent,
 }) => {
+  const [savingSafety, setSavingSafety] = useState(false);
+  const [resolvingId, setResolvingId] = useState<string | null>(null);
+  const [safetyError, setSafetyError] = useState<string | null>(null);
+
   const metrics = computeOverviewMetrics(snapshot);
   const activeAgents = snapshot.agents.filter(
     (a) => !a.paused && ['working', 'thinking', 'researching', 'testing', 'waiting'].includes(a.status),
@@ -21,7 +61,51 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const pendingTasks = snapshot.tasks.filter(
     (t) => t.status === 'queued' || t.status === 'in-progress' || t.status === 'blocked',
   );
+  const pendingApprovals = snapshot.pendingApprovals.filter((a) => a.status === 'pending');
   const recentActivity = snapshot.activity.slice(0, 10);
+
+  const permissions = snapshot.settings.projectPermissions;
+
+  const updateSafety = async (patch: Partial<ProjectPermissionsSettings>) => {
+    setSavingSafety(true);
+    setSafetyError(null);
+    try {
+      const normalized = normalizeSafetyPermissions(permissions, patch);
+      const res = await api.updateSettings({ projectPermissions: normalized });
+      onSnapshot(res.snapshot);
+    } catch (err) {
+      setSafetyError(err instanceof Error ? err.message : 'Unable to update safety policy.');
+    } finally {
+      setSavingSafety(false);
+    }
+  };
+
+  const handleApprovalDecision = async (id: string, decision: 'approve' | 'deny') => {
+    setResolvingId(id);
+    setSafetyError(null);
+    try {
+      const res = decision === 'approve' ? await api.approveAction(id) : await api.denyAction(id);
+      onSnapshot(res.snapshot);
+    } catch (err) {
+      setSafetyError(err instanceof Error ? err.message : 'Could not record approval decision.');
+    } finally {
+      setResolvingId(null);
+    }
+  };
+
+  const safetyBadgeLabel =
+    permissions.approvalMode === 'always'
+      ? 'Always approve'
+      : permissions.approvalMode === 'autonomous'
+        ? 'Autonomous'
+        : 'Approve destructive';
+
+  const safetyBadgeTone =
+    permissions.approvalMode === 'always'
+      ? 'green'
+      : permissions.approvalMode === 'autonomous'
+        ? 'amber'
+        : 'blue';
 
   const healthLabel =
     metrics.runtimeHealth === 'nominal'
@@ -64,34 +148,28 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           </Button>
         </div>
 
-        {/* Single unified hairline metric strip (replaces boxed cards) */}
+        {/* Single unified hairline metric strip */}
         <div className="grid grid-cols-2 sm:grid-cols-4 border-y border-border-subtle">
           <div className="py-5 pr-4 sm:pr-6">
             <div className="text-xs text-ink-secondary">Active agents</div>
             <div className="mt-1 text-2xl font-semibold font-mono tabular-nums text-ink-primary">
               {metrics.activeAgents}
             </div>
-            <div className="mt-1 text-[11px] text-ink-muted">
-              {metrics.idleAgents} idle
-            </div>
+            <div className="mt-1 text-[11px] text-ink-muted">{metrics.idleAgents} idle</div>
           </div>
           <div className="py-5 pl-4 sm:px-6 border-l border-border-subtle">
             <div className="text-xs text-ink-secondary">Open tasks</div>
             <div className="mt-1 text-2xl font-semibold font-mono tabular-nums text-ink-primary">
               {metrics.queuedTasks + metrics.inProgressTasks}
             </div>
-            <div className="mt-1 text-[11px] text-ink-muted">
-              {metrics.completedTasks} done
-            </div>
+            <div className="mt-1 text-[11px] text-ink-muted">{metrics.completedTasks} done</div>
           </div>
           <div className="py-5 pr-4 sm:px-6 border-t border-border-subtle sm:border-t-0 sm:border-l">
             <div className="text-xs text-ink-secondary">Tokens</div>
             <div className="mt-1 text-2xl font-semibold font-mono tabular-nums text-ink-primary">
               {formatTokens(metrics.totalTokensConsumed)}
             </div>
-            <div className="mt-1 text-[11px] text-ink-muted">
-              {metrics.totalRequests} requests
-            </div>
+            <div className="mt-1 text-[11px] text-ink-muted">{metrics.totalRequests} requests</div>
           </div>
           <div className="py-5 pl-4 sm:pl-6 border-t border-l border-border-subtle sm:border-t-0">
             <div className="text-xs text-ink-secondary">Failed tasks</div>
@@ -102,11 +180,188 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             >
               {metrics.failedTasks}
             </div>
-            <div className="mt-1 text-[11px] text-ink-muted">
-              {metrics.blockedTasks} blocked
-            </div>
+            <div className="mt-1 text-[11px] text-ink-muted">{metrics.blockedTasks} blocked</div>
           </div>
         </div>
+
+        {/* Agent safety & approval controls */}
+        <section aria-label="Agent safety options" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              {permissions.approvalMode === 'autonomous' ? (
+                <ShieldAlert className="w-4 h-4 text-[#FBBF24] shrink-0" aria-hidden="true" />
+              ) : (
+                <ShieldCheck className="w-4 h-4 text-accent-hover shrink-0" aria-hidden="true" />
+              )}
+              <h2 className="text-sm font-semibold text-ink-primary">Agent safety & approvals</h2>
+            </div>
+            <div className="flex items-center gap-3">
+              {savingSafety && <span className="text-[11px] text-ink-muted">Saving...</span>}
+              <StatusLabel label={safetyBadgeLabel} tone={safetyBadgeTone} />
+            </div>
+          </div>
+
+          {safetyError && (
+            <div className="px-3.5 py-2 rounded-md border border-[#59242B] bg-[#2A1417] text-xs text-[#FCA5A5]">
+              {safetyError}
+            </div>
+          )}
+
+          {/* Three selectable approval policies */}
+          <div
+            role="radiogroup"
+            aria-label="Agent approval mode"
+            className="grid grid-cols-1 md:grid-cols-3 gap-3"
+          >
+            {APPROVAL_POLICIES.map((policy) => {
+              const selected = permissions.approvalMode === policy.mode;
+              return (
+                <button
+                  key={policy.mode}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={savingSafety}
+                  onClick={() => void updateSafety({ approvalMode: policy.mode })}
+                  className={`text-left p-3.5 rounded-lg border transition-colors cursor-pointer disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                    selected
+                      ? 'bg-panel border-accent text-ink-primary'
+                      : 'bg-surface border-border-subtle text-ink-secondary hover:border-border-strong hover:text-ink-primary'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-ink-primary">{policy.title}</span>
+                    <span
+                      aria-hidden="true"
+                      className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center shrink-0 ${
+                        selected ? 'border-accent' : 'border-border-strong'
+                      }`}
+                    >
+                      {selected && <span className="w-1.5 h-1.5 rounded-full bg-accent" />}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-[11px] text-ink-secondary leading-relaxed">
+                    {policy.description}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Granular permission toggles */}
+          <div className="bg-panel border border-border-subtle rounded-lg px-4 divide-y divide-border-subtle">
+            <div className="grid grid-cols-1 md:grid-cols-2 md:gap-x-8 divide-y divide-border-subtle md:divide-y-0">
+              <Toggle
+                label="Destructive actions without approval"
+                description="Allow writes, installs, and build scripts without asking first."
+                checked={permissions.allowDestructiveWithoutApproval}
+                disabled={savingSafety}
+                onChange={(allowDestructiveWithoutApproval) =>
+                  void updateSafety({ allowDestructiveWithoutApproval })
+                }
+              />
+              <Toggle
+                label="Allow command execution"
+                description="Run build, lint, runtime version checks, and skill scripts."
+                checked={permissions.allowCommandExecution}
+                disabled={savingSafety}
+                onChange={(allowCommandExecution) =>
+                  void updateSafety({ allowCommandExecution })
+                }
+              />
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 md:gap-x-8 divide-y divide-border-subtle md:divide-y-0">
+              <Toggle
+                label="Allow file reads"
+                description="List project folders, inspect media, and read workspace files."
+                checked={permissions.allowFileReads}
+                disabled={savingSafety}
+                onChange={(allowFileReads) => void updateSafety({ allowFileReads })}
+              />
+              <Toggle
+                label="Allow dependency installation"
+                description="Install project packages and import external agent skills."
+                checked={permissions.allowDependencyInstall}
+                disabled={savingSafety}
+                onChange={(allowDependencyInstall) =>
+                  void updateSafety({ allowDependencyInstall })
+                }
+              />
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 md:gap-x-8 divide-y divide-border-subtle md:divide-y-0">
+              <Toggle
+                label="Allow file writes"
+                description="Create or overwrite source files inside the project root."
+                checked={permissions.allowFileWrites}
+                disabled={savingSafety}
+                onChange={(allowFileWrites) => void updateSafety({ allowFileWrites })}
+              />
+              <Toggle
+                label="Allow Git operations"
+                description="Inspect repository status and workspace diffs."
+                checked={permissions.allowGitOperations}
+                disabled={savingSafety}
+                onChange={(allowGitOperations) => void updateSafety({ allowGitOperations })}
+              />
+            </div>
+          </div>
+
+          {/* Live pending approval queue */}
+          {pendingApprovals.length > 0 ? (
+            <div className="border border-[#5A4218] bg-[#221A0E] rounded-lg divide-y divide-[#3D2D12]">
+              {pendingApprovals.map((item) => (
+                <div
+                  key={item.id}
+                  className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-semibold text-ink-primary">{item.agentName}</span>
+                      <StatusLabel
+                        label={item.destructive ? 'Destructive action' : 'Read-only action'}
+                        tone={item.destructive ? 'amber' : 'blue'}
+                      />
+                      <span className="font-mono text-[11px] text-ink-muted">
+                        {formatTimestamp(item.createdAt, snapshot.settings.dashboard.relativeTimestamps)}
+                      </span>
+                    </div>
+                    <div className="text-xs text-ink-primary">{item.summary}</div>
+                    <div className="text-[11px] text-ink-secondary">{item.reason}</div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={resolvingId === item.id}
+                      onClick={() => void handleApprovalDecision(item.id, 'deny')}
+                    >
+                      Deny
+                    </Button>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={resolvingId === item.id}
+                      onClick={() => void handleApprovalDecision(item.id, 'approve')}
+                    >
+                      {resolvingId === item.id ? 'Applying...' : 'Approve'}
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="flex items-center justify-between text-xs text-ink-muted pt-0.5">
+              <span>No agent actions awaiting approval.</span>
+              <button
+                type="button"
+                onClick={() => onNavigate('cli')}
+                className="text-ink-secondary hover:text-ink-primary font-mono cursor-pointer"
+              >
+                agentic safety / approvals →
+              </button>
+            </div>
+          )}
+        </section>
 
         {/* Active Workforce */}
         <section className="space-y-3">
@@ -250,6 +505,12 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
               >
                 {metrics.enabledModels} / {metrics.totalModels}
               </button>
+            </div>
+            <div className="py-2.5 flex items-center justify-between">
+              <span className="text-ink-secondary">Pending approvals</span>
+              <span className="font-mono tabular-nums text-ink-primary">
+                {pendingApprovals.length}
+              </span>
             </div>
             <div className="py-2.5 flex items-center justify-between">
               <span className="text-ink-secondary">Rate-limit events</span>

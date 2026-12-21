@@ -281,6 +281,14 @@ Commands:
   activity [--type <t>] [--provider <p>] [--agent <id>] [--model <m>] [--task <id>] [--search <q>] [--limit N]
   activity clear
 
+  safety get                           Show agent approval mode and capability permissions
+  safety mode <always|destructive-only|autonomous>
+  safety set <file-reads|file-writes|commands|deps|git|destructive> <true|false>
+
+  approvals list [--pending]           List agent approval requests
+  approvals approve <id>               Approve a pending agent action
+  approvals deny <id>                  Deny a pending agent action
+
   settings get
   settings set <dot.path> <value> | settings set --json '<object>'
 `);
@@ -289,8 +297,9 @@ Commands:
 async function main(): Promise<void> {
   const { positionals, flags } = parseArgs(process.argv.slice(2));
   const jsonMode = flagBool(flags, 'json');
+  const defaultPort = process.env.PORT || '7331';
   const baseUrl = normalizeBaseUrl(
-    flagString(flags, 'url') || process.env.AGENTIC_URL || 'http://127.0.0.1:7331',
+    flagString(flags, 'url') || process.env.AGENTIC_URL || `http://127.0.0.1:${defaultPort}`,
   );
 
   const cmd = positionals[0];
@@ -1021,6 +1030,107 @@ async function main(): Promise<void> {
       }
     });
     return;
+  }
+
+  // Safety policy & permissions
+  if (cmd === 'safety') {
+    if (!sub || sub === 'get') {
+      const snap = await apiRequest<DashboardSnapshot>('/api/state');
+      const p = snap.settings.projectPermissions;
+      out(p, () => {
+        process.stdout.write(`Approval mode:      ${p.approvalMode}\n`);
+        process.stdout.write(`Destructive w/o ask:${p.allowDestructiveWithoutApproval}\n`);
+        process.stdout.write(`File reads:         ${p.allowFileReads}\n`);
+        process.stdout.write(`File writes:        ${p.allowFileWrites}\n`);
+        process.stdout.write(`Command execution:  ${p.allowCommandExecution}\n`);
+        process.stdout.write(`Dependency install: ${p.allowDependencyInstall}\n`);
+        process.stdout.write(`Git operations:     ${p.allowGitOperations}\n`);
+      });
+      return;
+    }
+    if (sub === 'mode') {
+      const mode = positionals[2];
+      if (mode !== 'always' && mode !== 'destructive-only' && mode !== 'autonomous') {
+        throw new Error('Usage: agentic safety mode <always|destructive-only|autonomous>');
+      }
+      const res = await apiRequest<{ settings: DashboardSnapshot['settings'] }>('/api/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({ projectPermissions: { approvalMode: mode } }),
+      });
+      out(res.settings.projectPermissions, () =>
+        process.stdout.write(`Approval mode → ${res.settings.projectPermissions.approvalMode}\n`),
+      );
+      return;
+    }
+    if (sub === 'set') {
+      const key = positionals[2];
+      const raw = positionals[3];
+      if (!key || (raw !== 'true' && raw !== 'false')) {
+        throw new Error(
+          'Usage: agentic safety set <file-reads|file-writes|commands|deps|git|destructive> <true|false>',
+        );
+      }
+      const val = raw === 'true';
+      const keyMap: Record<string, string> = {
+        'file-reads': 'allowFileReads',
+        'file-writes': 'allowFileWrites',
+        commands: 'allowCommandExecution',
+        deps: 'allowDependencyInstall',
+        git: 'allowGitOperations',
+        destructive: 'allowDestructiveWithoutApproval',
+      };
+      const field = keyMap[key];
+      if (!field) {
+        throw new Error(`Unknown safety flag "${key}".`);
+      }
+      const res = await apiRequest<{ settings: DashboardSnapshot['settings'] }>('/api/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({ projectPermissions: { [field]: val } }),
+      });
+      out(res.settings.projectPermissions, () =>
+        process.stdout.write(`Updated ${field}=${val} (mode: ${res.settings.projectPermissions.approvalMode})\n`),
+      );
+      return;
+    }
+    throw new Error('Usage: agentic safety <get|mode|set>');
+  }
+
+  // Pending approvals
+  if (cmd === 'approvals' || cmd === 'approval') {
+    if (!sub || sub === 'list') {
+      const res = await apiRequest<{ approvals: DashboardSnapshot['pendingApprovals'] }>('/api/approvals');
+      const onlyPending = flagBool(flags, 'pending');
+      const list = onlyPending ? res.approvals.filter((a) => a.status === 'pending') : res.approvals;
+      out(list, () => {
+        if (list.length === 0) {
+          process.stdout.write('No approval requests.\n');
+          return;
+        }
+        for (const a of list) {
+          process.stdout.write(
+            `${a.id}  ${a.status}  ${a.destructive ? 'destructive' : 'read-only  '}  ${a.agentName}  ${a.summary}\n`,
+          );
+        }
+      });
+      return;
+    }
+    const id = positionals[2];
+    if (!id) throw new Error(`Approval ID required for "approvals ${sub}".`);
+    if (sub === 'approve') {
+      const res = await apiRequest<{ approved: string }>(`/api/approvals/${encodeURIComponent(id)}/approve`, {
+        method: 'POST',
+      });
+      out(res, () => process.stdout.write(`Approved ${res.approved}.\n`));
+      return;
+    }
+    if (sub === 'deny') {
+      const res = await apiRequest<{ denied: string }>(`/api/approvals/${encodeURIComponent(id)}/deny`, {
+        method: 'POST',
+      });
+      out(res, () => process.stdout.write(`Denied ${res.denied}.\n`));
+      return;
+    }
+    throw new Error('Usage: agentic approvals <list|approve|deny>');
   }
 
   // Settings

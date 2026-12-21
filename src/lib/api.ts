@@ -12,6 +12,7 @@ import type {
   ModelRecord,
   ObjectiveRecord,
   PricingVersion,
+  ProjectPermissionsSettings,
   ProviderCredential,
   ProviderKind,
   RuntimeSettings,
@@ -247,11 +248,27 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  updateSettings: (payload: Partial<AppSettings>) =>
+  updateSettings: (
+    payload: Partial<Omit<AppSettings, 'projectPermissions'>> & {
+      projectPermissions?: Partial<ProjectPermissionsSettings>;
+    },
+  ) =>
     requestJson<{ settings: AppSettings; snapshot: DashboardSnapshot }>('/api/settings', {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
+
+  approveAction: (id: string) =>
+    requestJson<{ approved: string; snapshot: DashboardSnapshot }>(
+      `/api/approvals/${encodeURIComponent(id)}/approve`,
+      { method: 'POST' },
+    ),
+
+  denyAction: (id: string) =>
+    requestJson<{ denied: string; snapshot: DashboardSnapshot }>(
+      `/api/approvals/${encodeURIComponent(id)}/deny`,
+      { method: 'POST' },
+    ),
 
   clearActivity: () =>
     requestJson<{ snapshot: DashboardSnapshot }>('/api/activity/clear', {

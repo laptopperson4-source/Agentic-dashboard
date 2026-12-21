@@ -9,6 +9,7 @@ import {
   ListChecks,
   Menu,
   Settings,
+  Terminal,
   Users,
   X,
 } from 'lucide-react';
@@ -30,6 +31,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'tasks', label: 'Tasks', icon: ListChecks },
   { id: 'usage', label: 'Usage', icon: BarChart3 },
   { id: 'activity', label: 'Activity', icon: Activity },
+  { id: 'cli', label: 'CLI', icon: Terminal },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
@@ -111,7 +113,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   );
 
   return (
-    <div className="min-h-screen bg-canvas text-ink-primary flex">
+    <div className="min-h-screen gloss-canvas text-ink-primary flex">
       {/* Desktop sidebar */}
       <aside className="hidden lg:flex lg:w-64 lg:shrink-0 lg:flex-col bg-surface border-r border-border-subtle sticky top-0 h-screen">
         {renderSidebarContent()}
