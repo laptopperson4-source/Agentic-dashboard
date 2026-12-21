@@ -32,7 +32,7 @@ function isPrivateIp(ip: string): boolean {
   return true;
 }
 
-async function validatePublicUrl(raw: string): Promise<URL> {
+export async function validatePublicWebUrl(raw: string): Promise<URL> {
   let url: URL;
   try { url = new URL(raw); } catch { throw new Error('A valid absolute URL is required.'); }
   if (url.protocol !== 'https:' || url.username || url.password || url.port && url.port !== '443') {
@@ -52,7 +52,7 @@ async function validatePublicUrl(raw: string): Promise<URL> {
 async function safeFetch(raw: string, accept: string): Promise<{ response: Response; url: URL }> {
   let current = raw;
   for (let hop = 0; hop <= 4; hop += 1) {
-    const url = await validatePublicUrl(current);
+    const url = await validatePublicWebUrl(current);
     const response = await fetch(url, {
       redirect: 'manual',
       headers: { 'User-Agent': 'AgenticSystems/1.0 (+https://nexapulse.pro)', Accept: accept },
@@ -311,7 +311,7 @@ async function validateSearchResults(
       const parsed = new URL(item.url, baseUrl);
       const redirect = parsed.searchParams.get('uddg');
       const resultUrl = redirect ? decodeURIComponent(redirect) : parsed.toString();
-      const checked = await validatePublicUrl(resultUrl);
+      const checked = await validatePublicWebUrl(resultUrl);
       results.push({ title: item.title, url: checked.toString(), snippet: item.snippet });
     } catch { /* discard malformed, non-HTTPS, or private destinations */ }
     if (results.length >= Math.max(1, Math.min(20, limit))) break;
