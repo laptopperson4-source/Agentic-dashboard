@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   canAcquireWorkspaceLock,
+  canAcquireWorkspaceMutationLease,
+  canWriteWithWorkspaceLease,
   dependencyResultContext,
   getRetryBudget,
   normalizeWorkspaceLockPath,
@@ -64,6 +66,17 @@ test('workspace file locks are exclusive across tasks and reusable by their owne
   assert.equal(canAcquireWorkspaceLock(locks, 'src/app.tsx', 'task-a'), true);
   assert.equal(canAcquireWorkspaceLock(locks, 'src/app.tsx', 'task-b'), false);
   assert.equal(canAcquireWorkspaceLock(locks, 'src/other.tsx', 'task-b'), true);
+});
+
+test('workspace-wide mutation leases exclude concurrent file writers and commands', () => {
+  const locks: WorkspaceFileLock[] = [
+    { path: '__workspace_mutation__', taskId: 'build-task', agentId: 'agent-a', acquiredAt: '2026-01-01T00:00:00Z' },
+  ];
+  assert.equal(canWriteWithWorkspaceLease(locks, 'writer-task'), false);
+  assert.equal(canWriteWithWorkspaceLease(locks, 'build-task'), true);
+  assert.equal(canAcquireWorkspaceMutationLease(locks, 'build-task'), true);
+  assert.equal(canAcquireWorkspaceMutationLease(locks, 'writer-task'), false);
+  assert.equal(canAcquireWorkspaceMutationLease([], 'new-task'), true);
 });
 
 test('decomposition dependency indexes must form a forward-safe ordered plan', () => {
