@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import path from 'node:path';
+import { dependencyResultContext, normalizeWorkspaceLockPath, visibleAgentMessages } from './collaboration.ts';
 import { store } from './store.ts';
 import { getSecret } from './vault.ts';
 import { runAgentCompletionCall, type ProviderMessagePart } from './providers.ts';
@@ -252,11 +252,12 @@ class AgentRuntime {
 
   private buildCollaborationContext(task: TaskRecord): string {
     const state = store.getState();
-    const dependencies = task.dependsOnTaskIds.map((id) => state.tasks.find((item) => item.id === id)).filter(Boolean);
-    const relatedMessages = state.agentMessages.filter((message) => message.objectiveId === task.objectiveId && (!message.toAgentId || message.toAgentId === task.assignedAgentId)).slice(0, 30);
-    const dependencyText = dependencies.length ? dependencies.map((item) => `- ${item!.title} [${item!.status}]: ${(item!.result ?? item!.lastError ?? 'No result yet').slice(0, 6000)}`).join('\n') : 'None';
-    const messageText = relatedMessages.length ? relatedMessages.map((message) => `- ${message.kind} from ${message.fromAgentId}: ${message.content.slice(0, 3000)}`).join('\n') : 'None';
-    return `\n\nSHARED COLLABORATION CONTEXT\nDependency results:\n${dependencyText}\n\nShared agent messages:\n${messageText}`;
+    const relatedMessages = visibleAgentMessages(state.agentMessages, task.objectiveId, task.assignedAgentId ?? '', 30);
+    const dependencyText = dependencyResultContext(state.tasks, task);
+    const messageText = relatedMessages.length
+      ? relatedMessages.map((message) => '- ' + message.kind + ' from ' + message.fromAgentId + ': ' + message.content.slice(0, 3000)).join('\n')
+      : 'None';
+    return '\n\nSHARED COLLABORATION CONTEXT\nDependency results:\n' + dependencyText + '\n\nShared agent messages:\n' + messageText;
   }
 
   private async executeAgentTurn(params: {
@@ -551,11 +552,8 @@ class AgentRuntime {
         else if (request.name === 'read_file') toolResult = await readProjectFile(request.path ?? '');
         else if (request.name === 'write_file') {
           const rawPath = request.path ?? '';
-          const normalizedPath = path.normalize(rawPath).replace(/\\/g, '/').replace(/^\.\//, '');
-          if (!normalizedPath || normalizedPath === '.' || normalizedPath.startsWith('../') || path.isAbsolute(rawPath)) {
-            throw new Error('File lock rejected an unsafe or non-relative path.');
-          }
-          const lockPath = process.platform === 'win32' ? normalizedPath.toLowerCase() : normalizedPath;
+          const lockPath = normalizeWorkspaceLockPath(rawPath);
+          if (!lockPath) throw new Error('File lock rejected an unsafe or non-relative path.');
           const lease = store.acquireWorkspaceLock({ path: lockPath, taskId: params.task.id, agentId: params.agent.id });
           if (!lease.acquired) {
             const owner = lease.lock;
