@@ -9,6 +9,40 @@ export type PerceptionPart =
   | { kind: 'image'; mimeType: string; data: string; timestampMs?: number }
   | { kind: 'audio'; mimeType: string; data: string };
 
+
+const YOUTUBE_HOSTS = new Set([
+  'youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com',
+  'youtu.be', 'www.youtu.be',
+]);
+
+/** Accept only standard public YouTube video URL forms; never fetch or download the page here. */
+export function normalizeYouTubeVideoUrl(raw: string): string {
+  let url: URL;
+  try { url = new URL(raw.trim()); }
+  catch { throw new Error('A valid absolute YouTube video URL is required.'); }
+
+  if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443') ||
+      !YOUTUBE_HOSTS.has(url.hostname.toLowerCase())) {
+    throw new Error('Video watching currently accepts public HTTPS YouTube video URLs only.');
+  }
+
+  const host = url.hostname.toLowerCase();
+  const segments = url.pathname.split('/').filter(Boolean);
+  let videoId = '';
+  if (host === 'youtu.be' || host === 'www.youtu.be') {
+    videoId = segments[0] ?? '';
+  } else if (url.pathname === '/watch') {
+    videoId = url.searchParams.get('v') ?? '';
+  } else if (['shorts', 'embed', 'live'].includes(segments[0] ?? '')) {
+    videoId = segments[1] ?? '';
+  }
+
+  if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
+    throw new Error('The URL is not a recognized YouTube video, Shorts, live, or embed URL.');
+  }
+  return 'https://www.youtube.com/watch?v=' + videoId;
+}
+
 const IMAGE_TYPES: Record<string, string> = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
   '.webp': 'image/webp', '.gif': 'image/gif',
