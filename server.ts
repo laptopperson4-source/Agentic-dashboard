@@ -1634,15 +1634,17 @@ async function startServer(): Promise<void> {
         status: result.ok ? 'ok' : result.rateLimited ? 'rate-limited' : 'error',
         errorMessage: result.error,
       });
-      store.recordActivity({
-        type: result.ok ? 'provider.request' : result.rateLimited ? 'provider.rate-limit' : 'provider.error',
-        severity: result.ok ? 'info' : result.rateLimited ? 'warning' : 'error',
-        summary: result.ok ? `Media perception completed for ${media.path}` : `Media perception failed for ${media.path}`,
-        detail: result.error ?? media.note,
-        provider: credential.provider,
-        modelId: model.modelId,
-        credentialId: credential.id,
-      });
+      if (!result.ok) {
+        store.recordActivity({
+          type: result.rateLimited ? 'provider.rate-limit' : 'provider.error',
+          severity: result.rateLimited ? 'warning' : 'error',
+          summary: `Media perception failed for ${media.path}`,
+          detail: result.error ?? media.note,
+          provider: credential.provider,
+          modelId: model.modelId,
+          credentialId: credential.id,
+        });
+      }
       store.commit();
       res.json({
         ok: result.ok,
