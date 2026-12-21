@@ -337,6 +337,9 @@ async function main(): Promise<void> {
       }
     }
     if (!res.ok) {
+      if (res.status === 422 && payload && typeof payload === 'object' && 'exitCode' in payload) {
+        return payload as T;
+      }
       const msg =
         payload && typeof payload === 'object' && 'error' in payload && typeof (payload as { error: unknown }).error === 'string'
           ? (payload as { error: string }).error
@@ -615,11 +618,15 @@ async function main(): Promise<void> {
       const snap = await apiRequest<DashboardSnapshot>('/api/state');
       const results: Array<{ id: string; ok: boolean; modelsAdded?: number; error?: string | null }> = [];
       for (const c of snap.credentials.filter((x) => x.enabled)) {
-        const res = await apiRequest<{ ok: boolean; modelsAdded: number; error: string | null }>(
-          `/api/credentials/${encodeURIComponent(c.id)}/verify`,
-          { method: 'POST' },
-        );
-        results.push({ id: c.id, ok: res.ok, modelsAdded: res.modelsAdded, error: res.error });
+        try {
+          const res = await apiRequest<{ ok: boolean; modelsAdded: number; error: string | null }>(
+            `/api/credentials/${encodeURIComponent(c.id)}/verify`,
+            { method: 'POST' },
+          );
+          results.push({ id: c.id, ok: res.ok, modelsAdded: res.modelsAdded, error: res.error });
+        } catch (error) {
+          results.push({ id: c.id, ok: false, modelsAdded: 0, error: error instanceof Error ? error.message : String(error) });
+        }
       }
       out(results, () => {
         if (results.length === 0) {
