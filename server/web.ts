@@ -294,7 +294,9 @@ async function searchDuckDuckGo(clean: string, limit: number) {
   const extracted = parseDuckDuckGoResults(html, candidateLimit);
   const validated = await validateSearchResults(extracted, 'https://duckduckgo.com', candidateLimit);
   const results = rankSearchResults(clean, validated, limit);
-  if (!results.length) throw new Error('DuckDuckGo returned no relevant, usable search results.');
+  if (!results.length) {
+    throw new Error(`DuckDuckGo returned no relevant, usable search results (parsed: ${extracted.length}, public URLs: ${validated.length}, relevant: ${results.length}).`);
+  }
   return { provider: 'DuckDuckGo HTML', results };
 }
 
@@ -310,7 +312,10 @@ async function searchBingRss(clean: string, limit: number) {
   const extracted = parseBingRssResults(xml, candidateLimit);
   const validated = await validateSearchResults(extracted, 'https://www.bing.com', candidateLimit);
   const results = rankSearchResults(clean, validated, limit);
-  if (!results.length) throw new Error('Bing RSS returned no relevant, usable search results.');
+  if (!results.length) {
+    const feedType = /<rss\\b/i.test(xml) ? 'RSS' : /<feed\\b/i.test(xml) ? 'Atom' : 'unrecognized';
+    throw new Error(`Bing RSS returned no relevant, usable search results (feed: ${feedType}, parsed: ${extracted.length}, public URLs: ${validated.length}, relevant: ${results.length}).`);
+  }
   return { provider: 'Bing RSS', results };
 }
 
