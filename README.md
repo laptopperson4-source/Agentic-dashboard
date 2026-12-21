@@ -77,6 +77,7 @@ Set `AGENTIC_URL` to use a different server URL. `AGENTIC_API_TOKEN` is automati
 - `AGENTIC_VAULT_KEY`, when supplied, must be exactly 64 hexadecimal characters (32 bytes). Keep it outside the repository and back it up securely. If it is not supplied, Agentic uses the local key file under the ignored `data/` directory.
 - Skill imports require `AGENTIC_TRUSTED_SKILL_REPOS` containing comma-separated `owner/repository` entries. `AGENTIC_ALLOW_UNTRUSTED_SKILLS=true` explicitly disables that allowlist check; do not enable it on an exposed server. Node dependency installation for skills disables npm lifecycle scripts by default.
 - Never commit `.env`, vault files, API keys, or provider credentials.
+- Terminal chat history is stored as local JSON under `~/.agentic/sessions`. It is not encrypted; treat those files as sensitive conversation data.
 
 ## Validation
 
