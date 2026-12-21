@@ -258,6 +258,11 @@ Commands:
                                        Write a redacted diagnostic report
   export <logs|usage|activity|report> --output <file> [--format <json|csv|markdown>]
                                        Export selected operational data
+  media inspect <file-path> [--prompt <question>] [--model <model-id>]
+  media image <image-path> "<question>" [--model <model-id>]
+  media video <video-path> "<question>" [--model <model-id>]
+  media audio <audio-path> "<instruction>" [--model <model-id>]
+                                       Inspect project image, video, or audio with a compatible model
   skills list [--source <source>]       List installed Agent Skills
   skills search "<query>"               Search installed skills by name or description
   skills read <skill-name>              Read skill instructions and file inventory
@@ -565,6 +570,40 @@ async function main(): Promise<void> {
       return;
     }
     throw new Error('Usage: agentic files <search|diff>');
+  }
+
+  // Multimodal project media perception
+  if (cmd === 'media') {
+    const action = sub;
+    const mediaPath = positionals[2];
+    if (!action || !mediaPath || !['inspect', 'image', 'video', 'audio'].includes(action)) {
+      throw new Error('Usage: agentic media <inspect|image|video|audio> <file-path> "<question>" [--model <model-id>]');
+    }
+    const prompt = flagString(flags, 'prompt') ?? positionals.slice(3).join(' ').trim() ||
+      (action === 'audio' ? 'Transcribe and analyze the audio. Identify speech, speakers where distinguishable, and relevant sounds.' : action === 'video' ? 'Analyze the video sequence. Describe events in order and cite timestamps when available.' : action === 'image' ? 'Describe the image in detail, separating visible facts from interpretation.' : 'Analyze this media and report observable details, important content, and uncertainty.');
+    const result = await apiRequest<{
+      ok: boolean;
+      path: string;
+      mediaType: string;
+      note: string;
+      model: { id: string; provider: string; modelId: string; displayName: string };
+      analysis: string | null;
+      error: string | null;
+      usage: { inputTokens: number; outputTokens: number; totalTokens: number; costUsd: number | null; latencyMs: number };
+    }>('/api/media/inspect', {
+      method: 'POST',
+      body: JSON.stringify({ path: mediaPath, prompt, modelId: flagString(flags, 'model') }),
+    });
+    out(result, () => {
+      process.stdout.write(`Media: ${result.path} (${result.mediaType})\n`);
+      process.stdout.write(`Model: ${result.model.displayName} [${result.model.provider}]\n`);
+      process.stdout.write(`${result.note}\n\n`);
+      if (result.analysis) process.stdout.write(`${result.analysis}\n`);
+      if (result.error) process.stderr.write(`Perception error: ${result.error}\n`);
+      process.stdout.write(`Usage: ${result.usage.totalTokens} tokens, ${result.usage.latencyMs}ms\n`);
+    });
+    if (!result.ok) process.exitCode = 1;
+    return;
   }
 
   // Diagnostics and data export
