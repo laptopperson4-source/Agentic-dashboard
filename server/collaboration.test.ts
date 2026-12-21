@@ -7,7 +7,9 @@ import {
   dependencyResultContext,
   evaluateTaskDependencies,
   getRetryBudget,
+  getDispatchWaitReason,
   normalizeWorkspaceLockPath,
+  validateCoordinatorDelegation,
   recoverInterruptedWork,
   validatePlanDependencyIndexes,
   validateTaskDependencies,
@@ -121,4 +123,25 @@ test('runtime recovery requeues interrupted tasks and releases stale file locks'
   assert.equal(agents[0].status, 'idle');
   assert.equal(agents[0].currentTaskId, null);
   assert.equal(locks.length, 0);
+});
+
+
+test('Coordinator cannot finalize without specialist delegation and a Helper cross-check for multi-workstream plans', () => {
+  const root = { ...task('coordinator'), status: 'in-progress' as const };
+  const specialist = { ...task('specialist'), parentTaskId: root.id, useHelperPool: false };
+  const second = { ...task('second'), parentTaskId: root.id, useHelperPool: false };
+  const helper = { ...task('helper'), parentTaskId: root.id, useHelperPool: true };
+  assert.match(validateCoordinatorDelegation([root], root.id) ?? '', /at least one specialist/);
+  assert.match(validateCoordinatorDelegation([root, specialist, second], root.id) ?? '', /Helper-pool/);
+  assert.equal(validateCoordinatorDelegation([root, specialist, second, helper], root.id), null);
+});
+
+test('scheduler wait diagnostics explain dependencies, model eligibility, credentials, capacity and agent availability', () => {
+  const base = { eligibleModelCount: 1, credentialedModelCount: 1, capacityAvailable: true, agentAvailable: true, autoSpawn: true };
+  assert.match(getDispatchWaitReason({ ...base, dependencyPending: true }) ?? '', /dependencies/);
+  assert.match(getDispatchWaitReason({ ...base, eligibleModelCount: 0 }) ?? '', /compatible chat model/);
+  assert.match(getDispatchWaitReason({ ...base, credentialedModelCount: 0 }) ?? '', /credential/);
+  assert.match(getDispatchWaitReason({ ...base, coolingModelCount: 1 }) ?? '', /cooling down/);
+  assert.match(getDispatchWaitReason({ ...base, capacityAvailable: false }) ?? '', /concurrent-instance/);
+  assert.match(getDispatchWaitReason({ ...base, agentAvailable: false, autoSpawn: false }) ?? '', /spawning/);
 });

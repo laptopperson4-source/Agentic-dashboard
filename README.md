@@ -115,3 +115,12 @@ npm run build
 ```
 
 The test command runs shared logic, vault failure-mode, project-executor path/symlink, web safety, and collaboration regression suites. Full HTTP server-route/provider integration coverage remains outstanding.
+
+
+## Model capability routing and runtime diagnostics
+
+- Discovered model capabilities combine provider metadata with conservative model-family classification for chat, transcription, audio generation, classification, and embeddings.
+- Agent roles route only to chat-capable models. Models with missing provider metadata remain eligible as chat candidates unless their model family is known to be non-chat; role-specific capability scoring improves specialist selection.
+- Fallback candidates are filtered by role compatibility. Authentication failures suppress other models using the same credential for that task, incompatible models are skipped, and rate-limited/transient models receive cooldowns instead of repeated immediate requests.
+- Coordinator finalization requires specialist delegation and, for multi-workstream objectives, an independent Helper-pool cross-check. The Coordinator task cannot complete on a prose-only response when those requirements or final synthesis are missing.
+- Queued tasks expose a dispatch reason and emit a transition-only activity event when waiting on dependencies, compatible models, credentials, model capacity, or agent availability.

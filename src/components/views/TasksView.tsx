@@ -261,6 +261,9 @@ export const TasksView: React.FC<TasksViewProps> = ({ snapshot, onSnapshot }) =>
                           {task.id}
                           {objective ? ` · ${objective.title}` : ''}
                         </div>
+                        {task.dispatchReason && task.status === 'queued' && (
+                          <div className="text-[11px] text-amber-300 mt-1">Waiting: {task.dispatchReason}</div>
+                        )}
                       </td>
                       <td className="py-3 px-4 text-ink-secondary capitalize">
                         {task.requiredRole ?? 'Any'}

@@ -180,7 +180,7 @@ export const ModelsView: React.FC<ModelsViewProps> = ({ snapshot, onSnapshot, on
     <div className="space-y-6">
       <SectionHeading
         title="Model registry"
-        description="Discovered and custom models across all stored credentials. Capabilities remain marked unknown unless reported by the provider or explicitly configured."
+        description="Discovered and custom models across stored credentials. Capabilities combine provider metadata with inferred model-family classifications; inferred values are labelled separately."
         action={
           <>
             <Button

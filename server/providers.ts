@@ -1,12 +1,13 @@
 import type { ModelCapability, ProviderKind } from '../src/shared/types.ts';
 import { validateProviderBaseUrl } from '../src/shared/logic.ts';
+import { inferModelCapabilities } from './model-routing.ts';
 
 export interface DiscoveredModel {
   modelId: string;
   displayName: string;
   contextWindow: number | null;
   capabilities: ModelCapability[];
-  capabilitiesSource: 'provider-reported' | 'unknown';
+  capabilitiesSource: 'provider-reported' | 'inferred' | 'unknown';
 }
 
 export interface ProviderVerifyResult {
@@ -85,8 +86,8 @@ function parseGeminiModels(payload: unknown): DiscoveredModel[] {
       modelId,
       displayName: rec.displayName || modelId,
       contextWindow: typeof rec.inputTokenLimit === 'number' ? rec.inputTokenLimit : null,
-      capabilities: caps,
-      capabilitiesSource: caps.length > 0 ? 'provider-reported' : 'unknown',
+      capabilities: inferModelCapabilities(modelId, caps),
+      capabilitiesSource: caps.length > 0 ? 'provider-reported' : 'inferred',
     });
   }
   return out;
@@ -131,8 +132,8 @@ function parseOpenAiStyleModels(payload: unknown): DiscoveredModel[] {
       modelId: rec.id,
       displayName: rec.name || rec.id,
       contextWindow: typeof rec.context_length === 'number' ? rec.context_length : null,
-      capabilities: caps,
-      capabilitiesSource: reported && caps.length > 0 ? 'provider-reported' : 'unknown',
+      capabilities: inferModelCapabilities(rec.id, caps, rec.architecture?.input_modalities ?? []),
+      capabilitiesSource: reported && caps.length > 0 ? 'provider-reported' : 'inferred',
     });
   }
   return out;

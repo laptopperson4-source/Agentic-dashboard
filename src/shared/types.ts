@@ -15,7 +15,12 @@ export type ModelCapability =
   | 'general-text'
   | 'vision'
   | 'tool-calling'
-  | 'long-context';
+  | 'long-context'
+  | 'audio-input'
+  | 'audio-output'
+  | 'transcription'
+  | 'classification'
+  | 'embeddings';
 
 export type AgentStatus =
   | 'working'
@@ -199,6 +204,11 @@ export const ALL_CAPABILITIES: { id: ModelCapability; label: string }[] = [
   { id: 'vision', label: 'Vision' },
   { id: 'tool-calling', label: 'Tool calling' },
   { id: 'long-context', label: 'Long context' },
+  { id: 'audio-input', label: 'Audio input' },
+  { id: 'audio-output', label: 'Audio generation' },
+  { id: 'transcription', label: 'Transcription' },
+  { id: 'classification', label: 'Classification' },
+  { id: 'embeddings', label: 'Embeddings' },
 ];
 
 export const ALL_AGENT_ROLES: { id: AgentRole; label: string }[] = [
@@ -252,7 +262,7 @@ export interface ModelRecord {
   isCustom: boolean;
   available: boolean;
   capabilities: ModelCapability[];
-  capabilitiesSource: 'provider-reported' | 'user-configured' | 'unknown';
+  capabilitiesSource: 'provider-reported' | 'user-configured' | 'inferred' | 'unknown';
   contextWindow: number | null;
   preferredRoles: AgentRole[];
   assignedRole: ModelAssignedRole | null;
@@ -377,6 +387,7 @@ export interface TaskRecord {
   delegatedByAgentId?: string | null;
   useHelperPool?: boolean;
   runAfterFailures?: boolean;
+  dispatchReason?: string | null;
 }
 
 export interface UsageRecord {
