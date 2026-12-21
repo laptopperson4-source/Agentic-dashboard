@@ -28,6 +28,8 @@ export type AgentStatus =
   | 'retiring'
   | 'offline';
 
+export type ModelAssignedRole = AgentRole | 'helper';
+
 export type AgentRole =
   | 'architect'
   | 'researcher'
@@ -253,6 +255,7 @@ export interface ModelRecord {
   capabilitiesSource: 'provider-reported' | 'user-configured' | 'unknown';
   contextWindow: number | null;
   preferredRoles: AgentRole[];
+  assignedRole: ModelAssignedRole | null;
   priority: number;
   fallbackModelId: string | null;
   healthStatus: 'healthy' | 'degraded' | 'unreachable' | 'unknown';

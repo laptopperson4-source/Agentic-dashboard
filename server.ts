@@ -64,6 +64,7 @@ const providerKindSchema = z.enum([
 
 const capabilitySchema = z.enum(ALL_CAPABILITIES.map((c) => c.id) as [ModelCapability, ...ModelCapability[]]);
 const roleSchema = z.enum(ALL_AGENT_ROLES.map((r) => r.id) as [AgentRole, ...AgentRole[]]);
+const modelAssignedRoleSchema = z.union([roleSchema, z.literal('helper')]);
 const agentStatusSchema = z.enum(ALL_AGENT_STATUSES.map((s) => s.id) as [AgentStatus, ...AgentStatus[]]);
 const agentLogKindSchema = z.enum(ALL_AGENT_LOG_KINDS.map((k) => k.id) as [AgentLogKind, ...AgentLogKind[]]);
 const taskStatusSchema = z.enum(['queued', 'in-progress', 'blocked', 'completed', 'failed']);
@@ -110,6 +111,7 @@ const updateModelSchema = z.object({
   enabled: z.boolean().optional(),
   capabilities: z.array(capabilitySchema).optional(),
   preferredRoles: z.array(roleSchema).optional(),
+  assignedRole: modelAssignedRoleSchema.nullable().optional(),
   priority: z.number().int().min(1).max(1000).optional(),
   fallbackModelId: z.string().trim().nullable().optional(),
   contextWindow: z.number().int().positive().max(100_000_000).nullable().optional(),
@@ -272,6 +274,11 @@ function getParamId(req: Request): string {
   return Array.isArray(raw) ? raw[0] : raw;
 }
 
+function allocateNextModelRole(models: ModelRecord[]): ModelRecord['assignedRole'] {
+  const occupied = new Set(models.map((model) => model.assignedRole).filter((role): role is NonNullable<ModelRecord['assignedRole']> => Boolean(role) && role !== 'helper'));
+  return ALL_AGENT_ROLES.find((role) => !occupied.has(role.id))?.id ?? 'helper';
+}
+
 function mergeDiscoveredModels(
   credential: ProviderCredential,
   discovered: Awaited<ReturnType<typeof verifyAndDiscoverProvider>>['models'],
@@ -310,6 +317,7 @@ function mergeDiscoveredModels(
         capabilitiesSource: item.capabilitiesSource,
         contextWindow: item.contextWindow,
         preferredRoles: [],
+        assignedRole: allocateNextModelRole(state.models),
         priority: 10,
         fallbackModelId: null,
         healthStatus: 'healthy',
@@ -740,6 +748,7 @@ async function startServer(): Promise<void> {
       capabilitiesSource: parsed.data.capabilities.length > 0 ? 'user-configured' : 'unknown',
       contextWindow: parsed.data.contextWindow,
       preferredRoles: parsed.data.preferredRoles,
+      assignedRole: allocateNextModelRole(state.models),
       priority: parsed.data.priority,
       fallbackModelId: parsed.data.fallbackModelId,
       healthStatus: 'unknown',
@@ -773,6 +782,14 @@ async function startServer(): Promise<void> {
       return;
     }
     if (parsed.data.displayName !== undefined) model.displayName = parsed.data.displayName;
+    if (parsed.data.assignedRole !== undefined && parsed.data.assignedRole !== model.assignedRole) {
+      const nextRole = parsed.data.assignedRole;
+      if (nextRole && nextRole !== 'helper') {
+        const owner = state.models.find((candidate) => candidate.id !== model.id && candidate.assignedRole === nextRole);
+        if (owner) { owner.assignedRole = model.assignedRole ?? 'helper'; owner.updatedAt = new Date().toISOString(); }
+      }
+      model.assignedRole = nextRole;
+    }
     if (parsed.data.enabled !== undefined) model.enabled = parsed.data.enabled;
     if (parsed.data.preferredRoles !== undefined) model.preferredRoles = parsed.data.preferredRoles;
     if (parsed.data.priority !== undefined) model.priority = parsed.data.priority;

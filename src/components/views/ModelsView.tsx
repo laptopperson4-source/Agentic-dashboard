@@ -53,6 +53,7 @@ export const ModelsView: React.FC<ModelsViewProps> = ({ snapshot, onSnapshot, on
   const [editFallback, setEditFallback] = useState('');
   const [editCaps, setEditCaps] = useState<ModelCapability[]>([]);
   const [editRoles, setEditRoles] = useState<AgentRole[]>([]);
+  const [editAssignedRole, setEditAssignedRole] = useState<ModelRecord['assignedRole']>('helper');
 
   const usageByModel = new Map<string, { tokens: number; requests: number; errors: number }>();
   for (const row of snapshot.usage) {
@@ -136,6 +137,7 @@ export const ModelsView: React.FC<ModelsViewProps> = ({ snapshot, onSnapshot, on
     setEditFallback(model.fallbackModelId ?? '');
     setEditCaps(model.capabilities);
     setEditRoles(model.preferredRoles);
+    setEditAssignedRole(model.assignedRole);
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
@@ -147,6 +149,7 @@ export const ModelsView: React.FC<ModelsViewProps> = ({ snapshot, onSnapshot, on
         fallbackModelId: editFallback || null,
         capabilities: editCaps,
         preferredRoles: editRoles,
+        assignedRole: editAssignedRole,
       });
       onSnapshot(res.snapshot);
       setEditTarget(null);
@@ -253,7 +256,7 @@ export const ModelsView: React.FC<ModelsViewProps> = ({ snapshot, onSnapshot, on
                   <th className="py-2.5 px-4 font-medium">Model</th>
                   <th className="py-2.5 px-4 font-medium">Provider</th>
                   <th className="py-2.5 px-4 font-medium">Capabilities</th>
-                  <th className="py-2.5 px-4 font-medium">Roles / Fallback</th>
+                  <th className="py-2.5 px-4 font-medium">Assigned role / Fallback</th>
                   <th className="py-2.5 px-4 font-medium text-right">Priority</th>
                   <th className="py-2.5 px-4 font-medium">Health</th>
                   <th className="py-2.5 px-4 font-medium text-right">Usage</th>
@@ -287,11 +290,8 @@ export const ModelsView: React.FC<ModelsViewProps> = ({ snapshot, onSnapshot, on
                         <div className="text-[11px] text-ink-muted mt-0.5">{model.capabilitiesSource}</div>
                       </td>
                       <td className="py-3 px-4 text-ink-secondary">
-                        <div>
-                          {model.preferredRoles.length > 0
-                            ? model.preferredRoles.join(', ')
-                            : 'Any role'}
-                        </div>
+                        <div className="font-medium text-ink-primary">{model.assignedRole ? (model.assignedRole === 'helper' ? 'Helper' : ALL_AGENT_ROLES.find((r) => r.id === model.assignedRole)?.label ?? model.assignedRole) : 'Unassigned'}</div>
+                        <div className="text-[11px] text-ink-muted mt-0.5">{model.preferredRoles.length ? `Preferences: ${model.preferredRoles.join(', ')}` : 'No role preferences'}</div>
                         {fallback && (
                           <div className="text-[11px] text-ink-muted mt-0.5">
                             Fallback: {fallback}
@@ -510,7 +510,14 @@ export const ModelsView: React.FC<ModelsViewProps> = ({ snapshot, onSnapshot, on
               ))}
             </div>
           </Field>
-          <Field label="Preferred agent roles">
+          <Field label="Exclusive agent role (occupied roles swap assignments)">
+            <Select value={editAssignedRole ?? 'unassigned'} onChange={(value) => setEditAssignedRole(value === 'unassigned' ? null : value as ModelRecord['assignedRole'])} options={[
+              ...ALL_AGENT_ROLES.map((role) => { const owner = snapshot.models.find((candidate) => candidate.id !== editTarget?.id && candidate.assignedRole === role.id); return { value: role.id, label: owner ? `${role.label} — swap with ${owner.displayName}` : role.label }; }),
+              { value: 'helper', label: 'Helper (shared role)' },
+              { value: 'unassigned', label: 'Unassigned (general fallback)' },
+            ]} />
+          </Field>
+          <Field label="Preferred agent roles (legacy routing hints)">
             <div className="grid grid-cols-3 gap-2 pt-1">
               {ALL_AGENT_ROLES.map((role) => (
                 <label key={role.id} className="flex items-center gap-2 text-xs text-ink-secondary cursor-pointer">

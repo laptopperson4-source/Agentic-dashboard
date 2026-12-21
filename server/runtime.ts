@@ -449,12 +449,23 @@ class AgentRuntime {
 
   private modelFor(role: AgentRole) {
     const s = store.getState();
-    return s.models
-      .filter((m) => m.enabled && m.available && s.credentials.some((c) => c.id === m.credentialId && c.enabled && getSecret(c.id)))
-      .sort(
-        (a, b) =>
-          Number(b.preferredRoles.includes(role)) - Number(a.preferredRoles.includes(role)) || a.priority - b.priority,
-      )[0];
+    const hasUsableCredential = (model: ModelRecord) =>
+      model.enabled &&
+      model.available &&
+      s.credentials.some((credential) => credential.id === model.credentialId && credential.enabled && getSecret(credential.id));
+    const hasCapacity = (model: ModelRecord) => {
+      const live = s.agents.filter((agent) => agent.status !== 'offline' && agent.status !== 'retiring' && agent.assignedModelId === model.id);
+      const reusableIdle = live.some((agent) => agent.status === 'idle' && !agent.paused);
+      return (this.activeByModel.get(model.id) ?? 0) < s.settings.runtime.maxInstancesPerModel &&
+        (live.length < s.settings.runtime.maxInstancesPerModel || reusableIdle);
+    };
+    const candidates = s.models.filter((model) => hasUsableCredential(model) && hasCapacity(model));
+    const rank = (model: ModelRecord) =>
+      model.assignedRole === role ? 0 :
+      model.preferredRoles.includes(role) ? 1 :
+      model.assignedRole === 'helper' ? 2 :
+      model.assignedRole === null ? 3 : 4;
+    return candidates.sort((a, b) => rank(a) - rank(b) || a.priority - b.priority)[0];
   }
 
   private spawn(role: AgentRole, model: ModelRecord): AgentInstance | null {
@@ -588,7 +599,11 @@ class AgentRuntime {
       ...(initial.fallbackModelId ? s.models.filter((m) => m.id === initial.fallbackModelId) : []),
       ...s.models
         .filter((m) => m.id !== initial.id && m.enabled && m.available)
-        .sort((a, b) => a.priority - b.priority),
+        .sort((a, b) => {
+          const fallbackRank = (model: ModelRecord) =>
+            model.assignedRole === 'helper' ? 0 : model.assignedRole === null ? 1 : 2;
+          return fallbackRank(a) - fallbackRank(b) || a.priority - b.priority;
+        }),
     ].filter((m, i, arr) => arr.findIndex((x) => x.id === m.id) === i);
 
     let error = 'No usable provider credential or model endpoint.';

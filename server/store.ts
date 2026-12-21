@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Response } from 'express';
+import { ALL_AGENT_ROLES } from '../src/shared/types.ts';
 import type {
   ActivityEvent,
   ActivityEventType,
@@ -157,7 +158,7 @@ export class AgenticStore {
     try {
       const raw = JSON.parse(fs.readFileSync(STATE_PATH, 'utf8')) as Partial<PersistedState>;
       const defaults = createDefaultSettings();
-      return {
+      const loaded: PersistedState = {
         schemaVersion: 1,
         onboardingCompleted: Boolean(raw.onboardingCompleted),
         onboardingCompletedAt: raw.onboardingCompletedAt ?? null,
@@ -201,6 +202,19 @@ export class AgenticStore {
         },
         lastSavedAt: raw.lastSavedAt ?? null,
       };
+      const occupied = new Set<string>();
+      for (const model of loaded.models) {
+        const role = model.assignedRole;
+        if (role && role !== 'helper' && ALL_AGENT_ROLES.some((item) => item.id === role) && !occupied.has(role)) {
+          occupied.add(role);
+          continue;
+        }
+        if (role === 'helper') continue;
+        const next = ALL_AGENT_ROLES.find((item) => !occupied.has(item.id));
+        model.assignedRole = next?.id ?? 'helper';
+        if (next) occupied.add(next.id);
+      }
+      return loaded;
     } catch {
       const fresh = createInitialState();
       this.persist(fresh);
