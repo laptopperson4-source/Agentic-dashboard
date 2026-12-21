@@ -47,6 +47,9 @@ npm run agentic -- files search "function createTask" --glob "*.ts"
 npm run agentic -- build
 npm run agentic -- test
 npm run agentic -- lint
+npm run agentic -- doctor --deep
+npm run agentic -- diagnostics --output agentic-diagnostics.json --redact
+npm run agentic -- export report --output agentic-report.md --format markdown
 npm run agentic -- work list
 ```
 
