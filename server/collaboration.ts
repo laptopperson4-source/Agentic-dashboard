@@ -140,6 +140,12 @@ export function isHelperCrossCheckTitle(title: string): boolean {
   return /\bhelper\b.*\b(cross[\s-]?check|cross[\s-]?review)\b|\b(cross[\s-]?check|cross[\s-]?review)\b.*\bhelper\b/i.test(title);
 }
 
+/** Identify final synthesis/reporting work so fallback never delegates it as a specialist. */
+export function isCoordinatorSynthesisTitle(title: string): boolean {
+  return /^\s*synthesize objective results\s*:/i.test(title) ||
+    /\b(synthesis|synthesize|synthesise|synthesizing|synthesising|final report|integrated report)\b/i.test(title);
+}
+
 export function normalizeCoordinatorPlan(items: CoordinatorPlanEntry[]): NormalizedCoordinatorPlanEntry[] {
   const specialistRoles = new Set(['architect', 'researcher', 'developer', 'reviewer', 'tester', 'debugger']);
   const retained = items.filter((item) => item.requiredRole !== 'coordinator' && item.requiredRole !== 'helper');
@@ -159,7 +165,7 @@ export function normalizeCoordinatorPlan(items: CoordinatorPlanEntry[]): Normali
 }
 
 export function validateCoordinatorDelegation(tasks: TaskRecord[], coordinatorTaskId: string): string | null {
-  const delegated = tasks.filter((task) => task.parentTaskId === coordinatorTaskId && !task.title.startsWith('Synthesize objective results:'));
+  const delegated = tasks.filter((task) => task.parentTaskId === coordinatorTaskId && !isCoordinatorSynthesisTitle(task.title));
   if (delegated.length === 0) return 'Coordinator must delegate at least one specialist task before finalizing.';
   if (delegated.length >= 2 && !delegated.some((task) => task.useHelperPool === true)) {
     return 'Coordinator must delegate an independent Helper-pool cross-check for a multi-workstream objective before finalizing.';
