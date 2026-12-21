@@ -236,6 +236,14 @@ Environment:
 Commands:
   status                               Show overview metrics and runtime health
   health                               Check backend health
+  runtime info                         Show runtime state and execution settings
+  runtime health                       Check backend health and runtime availability
+  project info                         Show the configured project workspace
+  project files list [path]            List files in the configured project workspace
+  project files read <path>            Read a permitted project file
+  project files write <path> --content <text>
+                                       Create or update a permitted project file
+  project command <command-id>         Run an approved project command (build, lint, git status, etc.)
 
   setup complete [--max-agents N] [--max-per-model N] [--auto-spawn bool]
                  [--auto-role-switch bool] [--persistent-recovery bool] [--idle-retirement bool]
@@ -315,6 +323,7 @@ async function main(): Promise<void> {
       ...init,
       headers: {
         'Content-Type': 'application/json',
+        ...(process.env.AGENTIC_API_TOKEN ? { Authorization: `Bearer ${process.env.AGENTIC_API_TOKEN}` } : {}),
         ...(init?.headers ?? {}),
       },
     });
@@ -328,6 +337,9 @@ async function main(): Promise<void> {
       }
     }
     if (!res.ok) {
+      if (res.status === 422 && payload && typeof payload === 'object' && 'exitCode' in payload) {
+        return payload as T;
+      }
       const msg =
         payload && typeof payload === 'object' && 'error' in payload && typeof (payload as { error: unknown }).error === 'string'
           ? (payload as { error: string }).error
@@ -344,6 +356,98 @@ async function main(): Promise<void> {
       humanFn();
     }
   };
+
+  // Runtime and project workspace
+  if (cmd === 'runtime') {
+    if (sub === 'info') {
+      const runtime = await apiRequest<{
+        running: boolean;
+        queuedTasks: number;
+        activeTasks: number;
+        activeAgents: number;
+        settings: DashboardSnapshot['settings']['runtime'];
+      }>('/api/runtime');
+      out(runtime, () => {
+        process.stdout.write(`Runtime: ${runtime.running ? 'running' : 'stopped'}\n`);
+        process.stdout.write(`Queued / active tasks: ${runtime.queuedTasks} / ${runtime.activeTasks}\n`);
+        process.stdout.write(`Active agents: ${runtime.activeAgents}\n`);
+        process.stdout.write(`Concurrent agent limit: ${runtime.settings.maxConcurrentAgents}\n`);
+        process.stdout.write(`Persistent recovery: ${runtime.settings.persistentRecovery ? 'enabled' : 'disabled'}\n`);
+      });
+      return;
+    }
+    if (sub === 'health') {
+      const health = await apiRequest<{ ok: boolean; serverTime: string; runtime: string }>('/api/health');
+      out(health, () => process.stdout.write(`Runtime health: ${health.ok ? 'ok' : 'unavailable'} (${health.serverTime})\n`));
+      return;
+    }
+    throw new Error('Usage: agentic runtime <info|health>');
+  }
+
+  if (cmd === 'project') {
+    if (sub === 'info') {
+      const snap = await apiRequest<DashboardSnapshot>('/api/state');
+      const data = { projectRootPath: snap.settings.projectRootPath, permissions: snap.settings.projectPermissions };
+      out(data, () => {
+        process.stdout.write(`Project root: ${data.projectRootPath}\n`);
+        process.stdout.write(`File reads/writes: ${data.permissions.allowFileReads ? 'enabled' : 'disabled'} / ${data.permissions.allowFileWrites ? 'enabled' : 'disabled'}\n`);
+        process.stdout.write(`Command execution: ${data.permissions.allowCommandExecution ? 'enabled' : 'disabled'}\n`);
+      });
+      return;
+    }
+    if (sub === 'files') {
+      const action = positionals[2];
+      if (action === 'list') {
+        const relativePath = positionals[3] ?? '';
+        const params = new URLSearchParams();
+        if (relativePath) params.set('path', relativePath);
+        const data = await apiRequest<{ root: string; entries: Array<{ name: string; path: string; type: 'file' | 'directory'; size: number | null }> }>(`/api/project/files?${params.toString()}`);
+        out(data, () => {
+          process.stdout.write(`Project root: ${data.root}\n`);
+          if (!data.entries.length) process.stdout.write('No visible entries.\n');
+          for (const entry of data.entries) process.stdout.write(`${entry.type === 'directory' ? '[dir] ' : '[file]'} ${entry.path}${entry.size === null ? '' : ` (${entry.size} bytes)`}\n`);
+        });
+        return;
+      }
+      if (action === 'read') {
+        const relativePath = positionals[3];
+        if (!relativePath) throw new Error('Usage: agentic project files read <path>');
+        const params = new URLSearchParams({ path: relativePath });
+        const data = await apiRequest<{ path: string; content: string; size: number }>(`/api/project/file?${params.toString()}`);
+        out(data, () => process.stdout.write(data.content.endsWith('\n') ? data.content : `${data.content}\n`));
+        return;
+      }
+      if (action === 'write') {
+        const relativePath = positionals[3];
+        const content = flagString(flags, 'content');
+        if (!relativePath || content === undefined) throw new Error('Usage: agentic project files write <path> --content <text>');
+        const data = await apiRequest<{ path: string; bytes: number }>('/api/project/file', {
+          method: 'PUT',
+          body: JSON.stringify({ path: relativePath, content }),
+        });
+        out(data, () => process.stdout.write(`Wrote ${data.bytes} bytes to ${data.path}.\n`));
+        return;
+      }
+      throw new Error('Usage: agentic project files <list|read|write>');
+    }
+    if (sub === 'command') {
+      const command = positionals[2];
+      const allowed = ['node-version', 'npm-version', 'project-build', 'project-lint', 'install-dependencies', 'git-status', 'git-diff'];
+      if (!command || !allowed.includes(command)) throw new Error(`Usage: agentic project command <${allowed.join('|')}>`);
+      const data = await apiRequest<{ command: string; exitCode: number; stdout: string; stderr: string; durationMs: number }>('/api/project/commands', {
+        method: 'POST',
+        body: JSON.stringify({ command }),
+      });
+      out(data, () => {
+        process.stdout.write(`Command: ${data.command} (exit ${data.exitCode}, ${data.durationMs}ms)\n`);
+        if (data.stdout) process.stdout.write(`${data.stdout}${data.stdout.endsWith('\n') ? '' : '\n'}`);
+        if (data.stderr) process.stderr.write(`${data.stderr}${data.stderr.endsWith('\n') ? '' : '\n'}`);
+      });
+      if (data.exitCode !== 0) process.exitCode = 1;
+      return;
+    }
+    throw new Error('Usage: agentic project <info|files|command>');
+  }
 
   // Health
   if (cmd === 'health') {
@@ -514,11 +618,15 @@ async function main(): Promise<void> {
       const snap = await apiRequest<DashboardSnapshot>('/api/state');
       const results: Array<{ id: string; ok: boolean; modelsAdded?: number; error?: string | null }> = [];
       for (const c of snap.credentials.filter((x) => x.enabled)) {
-        const res = await apiRequest<{ ok: boolean; modelsAdded: number; error: string | null }>(
-          `/api/credentials/${encodeURIComponent(c.id)}/verify`,
-          { method: 'POST' },
-        );
-        results.push({ id: c.id, ok: res.ok, modelsAdded: res.modelsAdded, error: res.error });
+        try {
+          const res = await apiRequest<{ ok: boolean; modelsAdded: number; error: string | null }>(
+            `/api/credentials/${encodeURIComponent(c.id)}/verify`,
+            { method: 'POST' },
+          );
+          results.push({ id: c.id, ok: res.ok, modelsAdded: res.modelsAdded, error: res.error });
+        } catch (error) {
+          results.push({ id: c.id, ok: false, modelsAdded: 0, error: error instanceof Error ? error.message : String(error) });
+        }
       }
       out(results, () => {
         if (results.length === 0) {
@@ -748,7 +856,10 @@ async function main(): Promise<void> {
         else printAgentLogEntry(e);
       }
       const sseRes = await fetch(`${baseUrl}/api/events`, {
-        headers: { Accept: 'text/event-stream' },
+        headers: {
+          Accept: 'text/event-stream',
+          ...(process.env.AGENTIC_API_TOKEN ? { Authorization: `Bearer ${process.env.AGENTIC_API_TOKEN}` } : {}),
+        },
       });
       if (!sseRes.ok || !sseRes.body) {
         throw new Error(`Unable to stream events (HTTP ${sseRes.status})`);
