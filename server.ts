@@ -36,7 +36,7 @@ import {
   validateProviderBaseUrl,
 } from './src/shared/logic.ts';
 import { store } from './server/store.ts';
-import { deleteSecret, getSecret, setSecret } from './server/vault.ts';
+import { deleteSecret, getSecret, hasSecret, setSecret } from './server/vault.ts';
 import { runAgentCompletionCall, runObjectiveDecompositionCall, verifyAndDiscoverProvider, type ProviderMessagePart } from './server/providers.ts';
 import { prepareProjectMedia } from './server/media-perception.ts';
 import { agentRuntime } from './server/runtime.ts';
@@ -50,7 +50,6 @@ import {
 } from './server/skills.ts';
 import { listProjectFiles, readProjectFile, runProjectCommand, writeProjectFile } from './server/project-executor.ts';
 import { searchWeb, openWeb, downloadWeb } from './server/web.ts';
-import { hasSecret } from './server/vault.ts';
 
 const providerKindSchema = z.enum([
   'openai-compatible',
