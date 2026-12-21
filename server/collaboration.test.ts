@@ -181,6 +181,7 @@ test('Coordinator synthesis titles are recognized and excluded from specialist d
   assert.equal(isCoordinatorSynthesisTitle('Risk Synthesis & Reporting'), true);
   assert.equal(isCoordinatorSynthesisTitle('Synthesize objective results: Audit'), true);
   assert.equal(isCoordinatorSynthesisTitle('Backend Architecture Audit'), false);
+  assert.equal(isCoordinatorSynthesisTitle('Review the synthesis engine architecture'), false);
   const root = { ...task('coordinator'), status: 'in-progress' as const };
   const backend = { ...task('backend'), parentTaskId: root.id, useHelperPool: false };
   const frontend = { ...task('frontend'), parentTaskId: root.id, useHelperPool: false };
