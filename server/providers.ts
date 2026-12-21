@@ -396,7 +396,7 @@ export type ProviderMessagePart =
 
 export type ProviderMessage = { role: 'system' | 'user' | 'assistant'; content: string | ProviderMessagePart[] };
 
-/** Execute one agent turn, including supported image/audio perception payloads. */
+/** Execute one agent turn, including image/audio perception and Gemini URL-backed video input. */
 export async function runAgentCompletionCall(params: { provider: ProviderKind; apiKey: string; baseUrl: string; modelId: string; messages: ProviderMessage[]; allowLoopback: boolean; timeoutMs?: number }): Promise<ProviderCompletionResult> {
  const checked=validateProviderBaseUrl(params.baseUrl,{allowLoopback:params.allowLoopback});
  if(!checked.valid)return {ok:false,text:null,inputTokens:0,outputTokens:0,cachedTokens:0,usageSource:'locally-estimated',latencyMs:0,statusCode:null,rateLimited:false,error:checked.error};
@@ -404,7 +404,7 @@ export async function runAgentCompletionCall(params: { provider: ProviderKind; a
  const estimateInput=()=>params.messages.reduce((n,m)=>n+(typeof m.content==='string'?estimateTokens(m.content):m.content.reduce((sum,p)=>sum+(p.kind==='text'?estimateTokens(p.text):p.kind==='video'?estimateTokens(p.url):Math.ceil(p.data.length/4)),0)),0);
  try {
   if(params.provider==='google-gemini'){
-   const contents=params.messages.filter(m=>m.role!=='system').map(m=>({role:m.role==='assistant'?'model':'user',parts:typeof m.content==='string'?[{text:m.content}]:m.content.map(p=>p.kind==='text'?{text:p.text}:p.kind==='video'?{file_data:{file_uri:p.url,mime_type:p.mimeType??'video/mp4'}}:{inline_data:{mime_type:p.mimeType,data:p.data}})}));
+   const contents=params.messages.filter(m=>m.role!=='system').map(m=>({role:m.role==='assistant'?'model':'user',parts:typeof m.content==='string'?[{text:m.content}]:m.content.map(p=>p.kind==='text'?{text:p.text}:p.kind==='video'?{fileData:{fileUri:p.url,mimeType:p.mimeType??'video/mp4'}}:{inline_data:{mime_type:p.mimeType,data:p.data}})}));
    const system=params.messages.find(m=>m.role==='system')?.content;
    const systemText=typeof system==='string'?system:system?.map(p=>p.kind==='text'?p.text:'').join('\n')??'';
    const res=await fetchWithTimeout(checked.normalized+'/models/'+encodeURIComponent(params.modelId)+':generateContent',{method:'POST',headers:{...buildAuthHeaders(params.provider,params.apiKey),'Content-Type':'application/json'},body:JSON.stringify({systemInstruction:systemText?{parts:[{text:systemText}]}:undefined,contents,generationConfig:{temperature:0.2}})},params.timeoutMs??60000);
