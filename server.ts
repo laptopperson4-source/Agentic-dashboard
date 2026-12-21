@@ -395,6 +395,17 @@ async function startServer(): Promise<void> {
     res.json({ running: true, queuedTasks: state.tasks.filter(t => t.status === 'queued').length, activeTasks: state.tasks.filter(t => t.status === 'in-progress').length, activeAgents: state.agents.filter(a => a.status !== 'idle' && a.status !== 'offline' && a.status !== 'retiring').length, settings: state.settings.runtime });
   });
 
+  app.post('/api/runtime/restart', (_req, res) => {
+    try {
+      const result = agentRuntime.restartScheduler();
+      store.recordActivity({ type: 'config.updated', summary: 'Agent runtime scheduler restarted safely' });
+      store.commit();
+      res.json({ ...result, running: true });
+    } catch (error) {
+      res.status(409).json({ error: error instanceof Error ? error.message : 'Runtime restart was blocked.' });
+    }
+  });
+
   app.get('/api/state', (_req, res) => {
     res.json(store.getSnapshot());
   });
