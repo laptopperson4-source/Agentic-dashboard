@@ -149,6 +149,15 @@ class AgentRuntime {
     this.timer = null;
   }
 
+  restartScheduler(): { restarted: true } {
+    if (this.active.size > 0) {
+      throw new Error(`Cannot restart the task scheduler while ${this.active.size} agent execution(s) are active. Wait for them to finish first.`);
+    }
+    this.stop();
+    this.start();
+    return { restarted: true };
+  }
+
   resolveApproval(id: string, decision: 'approved' | 'denied'): boolean {
     const s = store.getState();
     const record = s.pendingApprovals.find((a) => a.id === id);
