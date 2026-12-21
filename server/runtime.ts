@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { dependencyResultContext, normalizeWorkspaceLockPath, visibleAgentMessages } from './collaboration.ts';
+import { dependencyResultContext, normalizeWorkspaceLockPath, validateTaskDependencies, visibleAgentMessages } from './collaboration.ts';
 import { store } from './store.ts';
 import { getSecret } from './vault.ts';
 import { runAgentCompletionCall, type ProviderMessagePart } from './providers.ts';
@@ -438,8 +438,8 @@ class AgentRuntime {
           if (objectiveTasks.length >= 100) throw new Error('Objective task limit reached (100).');
           if (!request.title?.trim()) throw new Error('Delegated task title is required.');
           const dependencies = request.dependsOnTaskIds ?? [];
-          const validDependencies = dependencies.every((id) => state.tasks.some((item) => item.id === id && item.objectiveId === params.task.objectiveId));
-          if (!validDependencies || dependencies.includes(params.task.id)) throw new Error('Dependencies must reference other tasks in this objective.');
+          const dependencyValidation = validateTaskDependencies(state.tasks, params.task.objectiveId, null, dependencies);
+          if (!dependencyValidation.valid) throw new Error(dependencyValidation.error ?? 'Invalid task dependencies.');
           const now = new Date().toISOString();
           const delegated: TaskRecord = {
             id: 'tsk_' + crypto.randomUUID().slice(0, 10),
