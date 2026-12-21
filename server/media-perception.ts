@@ -10,39 +10,6 @@ export type PerceptionPart =
   | { kind: 'audio'; mimeType: string; data: string };
 
 
-const YOUTUBE_HOSTS = new Set([
-  'youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com',
-  'youtu.be', 'www.youtu.be',
-]);
-
-/** Accept only standard public YouTube video URL forms; never fetch or download the page here. */
-export function normalizeYouTubeVideoUrl(raw: string): string {
-  let url: URL;
-  try { url = new URL(raw.trim()); }
-  catch { throw new Error('A valid absolute YouTube video URL is required.'); }
-
-  if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443') ||
-      !YOUTUBE_HOSTS.has(url.hostname.toLowerCase())) {
-    throw new Error('Video watching currently accepts public HTTPS YouTube video URLs only.');
-  }
-
-  const host = url.hostname.toLowerCase();
-  const segments = url.pathname.split('/').filter(Boolean);
-  let videoId = '';
-  if (host === 'youtu.be' || host === 'www.youtu.be') {
-    videoId = segments[0] ?? '';
-  } else if (url.pathname === '/watch') {
-    videoId = url.searchParams.get('v') ?? '';
-  } else if (['shorts', 'embed', 'live'].includes(segments[0] ?? '')) {
-    videoId = segments[1] ?? '';
-  }
-
-  if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
-    throw new Error('The URL is not a recognized YouTube video, Shorts, live, or embed URL.');
-  }
-  return 'https://www.youtube.com/watch?v=' + videoId;
-}
-
 const IMAGE_TYPES: Record<string, string> = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
   '.webp': 'image/webp', '.gif': 'image/gif',
@@ -67,6 +34,110 @@ function runFfmpeg(args: string[], timeoutMs = 90_000): Promise<void> {
   });
 }
 
+/** Run FFprobe and return the input's media duration in seconds. */
+async function probeVideoDuration(inputPath: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('ffprobe', [
+      '-v', 'error',
+      '-show_entries', 'format=duration',
+      '-of', 'default=noprint_wrappers=1:nokey=1',
+      inputPath,
+    ], { shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => { child.kill(); reject(new Error('Video metadata probing timed out.')); }, 30_000);
+    child.stdout?.on('data', chunk => { stdout = (stdout + String(chunk)).slice(0, 2000); });
+    child.stderr?.on('data', chunk => { stderr = (stderr + String(chunk)).slice(-2000); });
+    child.on('error', error => {
+      clearTimeout(timer);
+      reject(new Error('FFprobe is required for video perception but could not be started: ' + error.message));
+    });
+    child.on('close', code => {
+      clearTimeout(timer);
+      const duration = Number(stdout.trim());
+      if (code === 0 && Number.isFinite(duration) && duration > 0) resolve(duration);
+      else reject(new Error('Could not determine video duration with FFprobe. ' + stderr.slice(-700)));
+    });
+  });
+}
+
+async function prepareVideoAtPath(inputPath: string, label: string): Promise<{ path: string; mediaType: string; parts: PerceptionPart[]; note: string; durationSeconds: number }> {
+  const stat = await fs.stat(inputPath);
+  if (!stat.isFile() || stat.size <= 0) throw new Error('The video file is empty or invalid.');
+  if (stat.size > 160 * 1024 * 1024) throw new Error('Video exceeds the 160 MB processing limit.');
+
+  const durationSeconds = await probeVideoDuration(inputPath);
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agentic-video-'));
+  try {
+    const frameCount = Math.max(1, Math.min(12, Math.ceil(durationSeconds / 5)));
+    const pattern = path.join(tempDir, 'frame-%03d.jpg');
+    const fps = frameCount + '/' + durationSeconds.toFixed(3);
+    await runFfmpeg([
+      '-hide_banner', '-loglevel', 'error', '-i', inputPath,
+      '-vf', 'fps=' + fps + ',scale=1280:-2:force_original_aspect_ratio=decrease',
+      '-frames:v', String(frameCount), '-q:v', '3', pattern,
+    ]);
+    const frames = (await fs.readdir(tempDir)).filter(name => /^frame-\\d{3}\\.jpg$/.test(name)).sort();
+    if (!frames.length) throw new Error('No video frames could be extracted.');
+
+    const parts: PerceptionPart[] = [];
+    for (let i = 0; i < frames.length; i++) {
+      const data = await fs.readFile(path.join(tempDir, frames[i]));
+      parts.push({
+        kind: 'image',
+        mimeType: 'image/jpeg',
+        data: data.toString('base64'),
+        timestampMs: Math.round((durationSeconds * i / frameCount) * 1000),
+      });
+    }
+
+    // Extract up to ten minutes of compressed mono audio for provider-neutral transcription.
+    let includesAudio = false;
+    let audioLimited = false;
+    const audioPath = path.join(tempDir, 'audio.mp3');
+    try {
+      await runFfmpeg([
+        '-hide_banner', '-loglevel', 'error', '-i', inputPath,
+        '-vn', '-ac', '1', '-ar', '16000', '-t', '600',
+        '-codec:a', 'libmp3lame', '-b:a', '32k', '-f', 'mp3', audioPath,
+      ], 120_000);
+      const audio = await fs.readFile(audioPath);
+      if (audio.length > 8 * 1024 * 1024) throw new Error('Extracted audio exceeds the 8 MB transcription limit.');
+      if (audio.length > 0) {
+        parts.push({ kind: 'audio', mimeType: 'audio/mpeg', data: audio.toString('base64') });
+        includesAudio = true;
+        audioLimited = durationSeconds > 600;
+      }
+    } catch (error) {
+      if (error instanceof Error && /exceeds the 8 MB/.test(error.message)) throw error;
+      // Silent videos remain valid visual-inspection inputs.
+    }
+
+    const sampling = frames.length === 1
+      ? 'One representative frame was sampled.'
+      : frames.length + ' frames were sampled across the full video duration at approximately even intervals.';
+    const audioNote = includesAudio
+      ? audioLimited
+        ? 'Mono audio was extracted for the first ten minutes only.'
+        : 'Mono audio was extracted for transcription.'
+      : 'No usable audio stream was extracted.';
+    return {
+      path: label,
+      mediaType: 'video',
+      parts,
+      durationSeconds,
+      note: sampling + ' ' + audioNote + ' Frame timestamps are approximate.',
+    };
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+/** Process a downloaded video file using the same FFmpeg pipeline as local media. */
+export async function prepareVideoFile(inputPath: string, label = path.basename(inputPath)) {
+  return prepareVideoAtPath(inputPath, label);
+}
+
 /** Convert a project media file into bounded provider-neutral perception parts. */
 export async function prepareProjectMedia(relativePath: string): Promise<{ path: string; mediaType: string; parts: PerceptionPart[]; note: string }> {
   const ext = path.extname(relativePath).toLowerCase();
@@ -78,33 +149,15 @@ export async function prepareProjectMedia(relativePath: string): Promise<{ path:
     return { path: relativePath, mediaType: 'audio', parts: [{ kind: 'audio', mimeType: AUDIO_TYPES[ext], data: file.data.toString('base64') }], note: 'Audio supplied for model-native listening and analysis.' };
   }
   if (['.mp4', '.mov', '.mkv', '.webm', '.avi', '.m4v'].includes(ext)) {
-    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agentic-video-'));
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agentic-video-source-'));
     try {
       const inputPath = path.join(tempDir, 'source' + ext);
       await fs.writeFile(inputPath, file.data, { flag: 'wx' });
-      const pattern = path.join(tempDir, 'frame-%03d.jpg');
-      await runFfmpeg(['-hide_banner', '-loglevel', 'error', '-i', inputPath, '-vf', 'fps=1/5,scale=1280:-2:force_original_aspect_ratio=decrease', '-frames:v', '12', '-q:v', '3', pattern]);
-      const frames = (await fs.readdir(tempDir)).filter(name => /^frame-\d{3}\.jpg$/.test(name)).sort();
-      if (!frames.length) throw new Error('No video frames could be extracted.');
-      const parts: PerceptionPart[] = [];
-      for (let i = 0; i < frames.length; i++) {
-        const data = await fs.readFile(path.join(tempDir, frames[i]));
-        parts.push({ kind: 'image', mimeType: 'image/jpeg', data: data.toString('base64'), timestampMs: i * 5000 });
-      }
-      // Extract a bounded mono audio track when the video contains audio.
-      const audioPath = path.join(tempDir, 'audio.wav');
-      try {
-        await runFfmpeg(['-hide_banner', '-loglevel', 'error', '-i', inputPath, '-vn', '-ac', '1', '-ar', '16000', '-t', '60', '-f', 'wav', audioPath], 90_000);
-        const audio = await fs.readFile(audioPath);
-        if (audio.length <= 12 * 1024 * 1024) parts.push({ kind: 'audio', mimeType: 'audio/wav', data: audio.toString('base64') });
-      } catch {
-        // A video without an audio stream remains a valid visual-inspection input.
-      }
-      const includesAudio = parts.some(part => part.kind === 'audio');
-      return { path: relativePath, mediaType: 'video', parts, note: 'Video sampled at five-second intervals; each frame carries its approximate timestamp. Up to 12 frames and up to 60 seconds of mono audio are supplied when present. ' + (includesAudio ? 'The audio track is included for listening and analysis.' : 'No audio track was extracted; visual frames are still available.') };
+      const prepared = await prepareVideoAtPath(inputPath, relativePath);
+      return { path: prepared.path, mediaType: prepared.mediaType, parts: prepared.parts, note: prepared.note };
     } finally {
       await fs.rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
     }
   }
-  throw new Error('Unsupported media type. Supported: PNG/JPEG/WebP/GIF images, WAV/MP3/M4A/AAC/OGG/FLAC audio, and MP4/MOV/MKV/WebM/AVI video.');
+  throw new Error('Unsupported media type. Supported: PNG/JPEG/WebP/GIF images, WAV/MP3/M4A/AAC/OGG/FLAC audio, and MP4/MOV/MKV/WebM/AVI/M4V video.');
 }
