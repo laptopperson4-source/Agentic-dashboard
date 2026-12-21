@@ -59,8 +59,9 @@ export function normalizeModelRoleAssignments(models: ModelRecord[]): void {
       continue;
     }
     if (model.roleAssignmentSource === 'manual') {
-      if (model.assignedRole && model.assignedRole !== 'helper' && !occupied.has(model.assignedRole)) {
-        occupied.add(model.assignedRole);
+      if (model.assignedRole && model.assignedRole !== 'helper') {
+        if (!occupied.has(model.assignedRole)) occupied.add(model.assignedRole);
+        else model.assignedRole = null;
       }
       continue;
     }
