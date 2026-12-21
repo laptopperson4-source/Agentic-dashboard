@@ -677,8 +677,15 @@ async function main(): Promise<void> {
       throw new Error('Usage: agentic chat | agentic chat resume <session-id>');
     }
     const sessionFile = path.join(sessionDirectory, `${sessionId}.json`);
+    const trimHistory = () => {
+      messages = messages.slice(-40);
+      while (messages.length > 1 && messages.reduce((total, message) => total + message.content.length, 0) > 75_000) {
+        messages.shift();
+      }
+    };
     const saveSession = async () => {
-      const session = { id: sessionId, createdAt, updatedAt: new Date().toISOString(), messages: messages.slice(-40) };
+      trimHistory();
+      const session = { id: sessionId, createdAt, updatedAt: new Date().toISOString(), messages };
       await fs.writeFile(sessionFile, JSON.stringify(session, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
     };
     await saveSession();
@@ -689,6 +696,10 @@ async function main(): Promise<void> {
         const input = String(line).trim();
         if (!input) continue;
         if (input === '/exit' || input === '/quit') break;
+        if (input.length > 30_000) {
+          process.stderr.write('A single chat message is limited to 30,000 characters.\n');
+          continue;
+        }
         if (input === '/clear') {
           messages = [];
           await saveSession();
@@ -718,7 +729,7 @@ async function main(): Promise<void> {
             continue;
           }
           messages.push({ role: 'assistant', content: result.answer });
-          messages = messages.slice(-40);
+          trimHistory();
           await saveSession();
           process.stdout.write(`\nAgentic: ${result.answer}\n`);
           process.stdout.write(`[${result.model.displayName} · ${result.usage.totalTokens} tokens · ${result.usage.latencyMs}ms]\n\n`);
