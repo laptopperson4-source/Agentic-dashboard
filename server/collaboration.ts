@@ -71,6 +71,14 @@ export function dependencyResultContext(tasks: TaskRecord[], task: TaskRecord, m
   return entries.join('\n') + (dependencies.length > entries.length ? '\n[Additional dependency results omitted to fit the context budget.]' : '');
 }
 
+export function canAcquireWorkspaceMutationLease(locks: WorkspaceFileLock[], taskId: string): boolean {
+  return !locks.some((lock) => lock.taskId !== taskId && lock.path !== '__workspace_mutation__');
+}
+
+export function canWriteWithWorkspaceLease(locks: WorkspaceFileLock[], taskId: string): boolean {
+  return !locks.some((lock) => lock.path === '__workspace_mutation__' && lock.taskId !== taskId);
+}
+
 export function canAcquireWorkspaceLock(
   locks: WorkspaceFileLock[],
   lockPath: string,
