@@ -141,6 +141,7 @@ class AgentRuntime {
   private timer: ReturnType<typeof setInterval> | null = null;
   private active = new Set<string>();
   private activeByModel = new Map<string, number>();
+  private activeModelByTask = new Map<string, string>();
   private lastTick = 0;
   private approvalWaiters = new Map<string, (decision: 'approved' | 'denied') => void>();
 
@@ -765,9 +766,12 @@ class AgentRuntime {
       agent.assignedCredentialId = model.credentialId;
       this.active.add(t.id);
       this.activeByModel.set(model.id, (this.activeByModel.get(model.id) ?? 0) + 1);
+      this.activeModelByTask.set(t.id, model.id);
       void this.execute(t, agent, model).finally(() => {
         this.active.delete(t.id);
-        this.activeByModel.set(model.id, Math.max(0, (this.activeByModel.get(model.id) ?? 1) - 1));
+        const activeModelId = this.activeModelByTask.get(t.id) ?? model.id;
+        this.activeModelByTask.delete(t.id);
+        this.activeByModel.set(activeModelId, Math.max(0, (this.activeByModel.get(activeModelId) ?? 1) - 1));
         void this.tick();
       });
     }
@@ -832,6 +836,20 @@ class AgentRuntime {
       const c = s.credentials.find((x) => x.id === m.credentialId && x.enabled);
       const key = c ? getSecret(c.id) : null;
       if (!c || !key) continue;
+      const activeModelId = this.activeModelByTask.get(task.id) ?? initial.id;
+      if (activeModelId !== m.id) {
+        const modelActiveCount = this.activeByModel.get(m.id) ?? 0;
+        const otherLiveAgents = store.getState().agents.filter((item) =>
+          item.id !== agent.id && item.status !== 'offline' && item.status !== 'retiring' && item.assignedModelId === m.id
+        ).length;
+        if (modelActiveCount >= s.settings.runtime.maxInstancesPerModel || otherLiveAgents >= s.settings.runtime.maxInstancesPerModel) continue;
+        this.activeByModel.set(activeModelId, Math.max(0, (this.activeByModel.get(activeModelId) ?? 1) - 1));
+        this.activeByModel.set(m.id, modelActiveCount + 1);
+        this.activeModelByTask.set(task.id, m.id);
+        agent.assignedModelId = m.id;
+        agent.assignedCredentialId = m.credentialId;
+        store.commit();
+      }
       attempts += 1;
       task.attemptCount = (task.attemptCount ?? 0) + 1;
       task.maxAttempts = maxAttempts;
