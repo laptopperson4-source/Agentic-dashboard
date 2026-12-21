@@ -2,6 +2,7 @@ import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import { z } from 'zod';
 import {
@@ -49,6 +50,7 @@ import {
   runAgentSkillScript,
 } from './server/skills.ts';
 import { listProjectFiles, readProjectFile, runProjectCommand, writeProjectFile } from './server/project-executor.ts';
+import { searchWeb, openWeb, downloadWeb } from './server/web.ts';
 
 const providerKindSchema = z.enum([
   'openai-compatible',
@@ -366,6 +368,7 @@ async function startServer(): Promise<void> {
   }
 
   const app = express();
+  let serverInstance: ReturnType<typeof app.listen> | null = null;
   app.disable('x-powered-by');
   app.use(express.json({ limit: '1mb' }));
   app.use('/api', (req, res, next) => {
@@ -391,6 +394,37 @@ async function startServer(): Promise<void> {
   app.get('/api/runtime', (_req, res) => {
     const state = store.getState();
     res.json({ running: true, queuedTasks: state.tasks.filter(t => t.status === 'queued').length, activeTasks: state.tasks.filter(t => t.status === 'in-progress').length, activeAgents: state.agents.filter(a => a.status !== 'idle' && a.status !== 'offline' && a.status !== 'retiring').length, settings: state.settings.runtime });
+  });
+
+  app.post('/api/runtime/restart', (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Runtime restart is restricted to local requests.' }); return; }
+    try {
+      agentRuntime.prepareForProcessRestart();
+      store.recordActivity({ type: 'config.updated', summary: 'Agentic process restart requested' });
+      store.commit();
+      res.json({ restarting: true });
+      res.once('finish', () => {
+        serverInstance?.close(() => {
+          const entry = process.argv[1];
+          if (!entry) {
+            console.error('Runtime restart failed: server entry point could not be resolved.');
+            return;
+          }
+          const child = spawn(process.execPath, [...process.execArgv, entry], {
+            cwd: process.cwd(),
+            env: process.env,
+            detached: true,
+            stdio: 'ignore',
+          });
+          child.once('error', (error) => console.error('Runtime restart failed:', error.message));
+          child.unref();
+          setTimeout(() => process.exit(0), 150);
+        });
+        serverInstance?.closeAllConnections();
+      });
+    } catch (error) {
+      res.status(409).json({ error: error instanceof Error ? error.message : 'Runtime restart was blocked.' });
+    }
   });
 
   app.get('/api/state', (_req, res) => {
@@ -1647,6 +1681,114 @@ async function startServer(): Promise<void> {
     }
   });
 
+  // Web research and controlled resource downloads
+  app.post('/api/web/search', async (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Web tools are restricted to local requests.' }); return; }
+    const parsed = z.object({ query: z.string().trim().min(1).max(500), limit: z.number().int().min(1).max(20).optional().default(8) }).safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid search request.' }); return; }
+    try { res.json(await searchWeb(parsed.data.query, parsed.data.limit)); }
+    catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Web search failed.' }); }
+  });
+
+  app.post('/api/web/open', async (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Web tools are restricted to local requests.' }); return; }
+    const parsed = z.object({ url: z.string().trim().min(1).max(2048) }).safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: 'A valid URL is required.' }); return; }
+    try { res.json(await openWeb(parsed.data.url)); }
+    catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Could not open URL.' }); }
+  });
+
+  app.post('/api/web/download', async (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Web downloads are restricted to local requests.' }); return; }
+    const parsed = z.object({ url: z.string().trim().min(1).max(2048) }).safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: 'A valid URL is required.' }); return; }
+    try {
+      const result = await downloadWeb(parsed.data.url);
+      store.recordActivity({ type: 'config.updated', summary: 'Downloaded web resource', detail: result.path + ' (' + result.bytes + ' bytes)' });
+      store.commit();
+      res.json(result);
+    } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Web download failed.' }); }
+  });
+
+  // Backup export contains application state only; provider secret values and vault key material are never exported.
+  app.get('/api/backup/export', (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Backup export is restricted to local requests.' }); return; }
+    res.json({ format: 'agentic-backup', version: 1, createdAt: new Date().toISOString(), snapshot: store.getSnapshot() });
+  });
+
+  app.post('/api/backup/restore', (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Backup restore is restricted to local requests.' }); return; }
+    const parsed = z.object({
+      snapshot: z.record(z.string(), z.unknown()),
+      dryRun: z.boolean().optional().default(true),
+      includeSettings: z.boolean().optional().default(true),
+      includeHistory: z.boolean().optional().default(true),
+    }).safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: 'Invalid backup restore request.' }); return; }
+    const backup = parsed.data.snapshot;
+    const requiredArrays = ['credentials', 'models', 'agents', 'objectives', 'tasks', 'usage', 'pricing', 'activity', 'agentLogs', 'pendingApprovals'];
+    if (backup.schemaVersion !== 1 || requiredArrays.some((key) => !Array.isArray(backup[key]))) {
+      res.status(400).json({ error: 'Backup schema is unsupported or incomplete.' }); return;
+    }
+    const state = store.getState();
+    const backupCredentials = backup.credentials as ProviderCredential[];
+    const restorableCredentials = backupCredentials.filter((item) => getSecret(item.id) !== null);
+    const credentialIds = new Set(restorableCredentials.map((item) => item.id));
+    const preview = {
+      credentials: restorableCredentials.length,
+      credentialsSkippedWithoutLocalVaultSecret: backupCredentials.length - restorableCredentials.length,
+      models: (backup.models as ModelRecord[]).filter((item) => credentialIds.has(item.credentialId)).length,
+      agents: (backup.agents as unknown[]).length,
+      objectives: (backup.objectives as unknown[]).length,
+      tasks: (backup.tasks as unknown[]).length,
+      history: parsed.data.includeHistory,
+      settings: parsed.data.includeSettings,
+      dryRun: parsed.data.dryRun,
+    };
+    if (parsed.data.dryRun) { res.json({ preview, applied: false }); return; }
+    state.credentials = restorableCredentials;
+    const restoredModels = (backup.models as ModelRecord[]).filter((item) => credentialIds.has(item.credentialId));
+    const restoredModelIds = new Set(restoredModels.map((item) => item.id));
+    state.models = restoredModels.map((item) => ({
+      ...item,
+      fallbackModelId: item.fallbackModelId && restoredModelIds.has(item.fallbackModelId) ? item.fallbackModelId : null,
+    }));
+    state.agents = (backup.agents as AgentInstance[]).map((agent) => ({
+      ...agent,
+      assignedModelId: agent.assignedModelId && restoredModelIds.has(agent.assignedModelId) ? agent.assignedModelId : null,
+      assignedCredentialId: agent.assignedCredentialId && credentialIds.has(agent.assignedCredentialId) ? agent.assignedCredentialId : null,
+      status: agent.status === 'offline' || agent.status === 'retiring' ? agent.status : 'idle',
+      currentTaskId: null,
+    }));
+    state.objectives = backup.objectives as ObjectiveRecord[];
+    state.tasks = (backup.tasks as TaskRecord[]).map((task) =>
+      task.status === 'in-progress'
+        ? { ...task, status: 'queued', assignedAgentId: null, lastError: 'Recovered from backup; queued for execution.' }
+        : task,
+    );
+    state.pricing = backup.pricing as PricingVersion[];
+    if (parsed.data.includeHistory) {
+      state.usage = backup.usage as typeof state.usage;
+      state.activity = backup.activity as typeof state.activity;
+      state.agentLogs = backup.agentLogs as typeof state.agentLogs;
+      state.pendingApprovals = (backup.pendingApprovals as typeof state.pendingApprovals).map((approval) =>
+        approval.status === 'pending'
+          ? { ...approval, status: 'denied', resolvedAt: new Date().toISOString() }
+          : approval,
+      );
+    }
+    if (parsed.data.includeSettings && backup.settings && typeof backup.settings === 'object') {
+      state.settings = { ...state.settings, ...(backup.settings as typeof state.settings) };
+    }
+    if (parsed.data.includeSettings) {
+      state.onboardingCompleted = Boolean(backup.onboardingCompleted);
+      state.onboardingCompletedAt = typeof backup.onboardingCompletedAt === 'string' ? backup.onboardingCompletedAt : null;
+    }
+    store.recordActivity({ type: 'config.updated', summary: 'Restored Agentic backup', detail: 'Restored application state; credential secrets were retained only when matching local vault entries existed.' });
+    store.commit();
+    res.json({ preview, applied: true });
+  });
+
   // Project resources
   app.get('/api/resources', async (req, res) => {
     if (!isLocalProjectRequest(req)) {
@@ -2179,7 +2321,7 @@ Add architecture decisions, coding standards, test commands, and important const
   store.setServerBinding(host, port);
   agentRuntime.start();
 
-  app.listen(port, host, () => {
+  serverInstance = app.listen(port, host, () => {
     console.log(`Agentic Systems server listening on http://${host}:${port} (local target port: 7331)`);
   });
 }

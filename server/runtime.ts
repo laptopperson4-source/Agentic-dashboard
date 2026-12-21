@@ -149,6 +149,13 @@ class AgentRuntime {
     this.timer = null;
   }
 
+  prepareForProcessRestart(): void {
+    if (this.active.size > 0) {
+      throw new Error(`Cannot restart Agentic while ${this.active.size} agent execution(s) are active. Wait for them to finish first.`);
+    }
+    this.stop();
+  }
+
   resolveApproval(id: string, decision: 'approved' | 'denied'): boolean {
     const s = store.getState();
     const record = s.pendingApprovals.find((a) => a.id === id);
