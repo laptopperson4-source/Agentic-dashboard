@@ -238,6 +238,17 @@ class AgentRuntime {
     });
   }
 
+  private acquireWorkspaceMutationLease(task: TaskRecord, agent: AgentInstance): void {
+    const locks = store.getState().workspaceLocks;
+    const conflictingFileLease = locks.find((lock) => lock.taskId !== task.id && lock.path !== '__workspace_mutation__');
+    if (conflictingFileLease) {
+      throw new Error('Workspace mutation is blocked while task ' + conflictingFileLease.taskId + ' holds a file lease for ' + conflictingFileLease.path + '.');
+    }
+    const lease = store.acquireWorkspaceLock({ path: '__workspace_mutation__', taskId: task.id, agentId: agent.id });
+    if (!lease.acquired) throw new Error('Workspace mutation is already leased by another task.');
+    store.commit();
+  }
+
   private buildCollaborationContext(task: TaskRecord): string {
     const state = store.getState();
     const relatedMessages = visibleAgentMessages(state.agentMessages, task.objectiveId, task.assignedAgentId ?? '', 15);
@@ -538,6 +549,7 @@ class AgentRuntime {
         } else if (request.name === 'run_skill_script') {
           toolResult = await runAgentSkillScript(request.skill ?? '', request.path ?? '', request.args ?? []);
         } else if (request.name === 'install_dependencies') {
+          this.acquireWorkspaceMutationLease(params.task, params.agent);
           toolResult = await installProjectDependencies();
         } else if (request.name === 'inspect_media') {
           const media = await prepareProjectMedia(request.path ?? '');
@@ -580,6 +592,8 @@ class AgentRuntime {
           const rawPath = request.path ?? '';
           const lockPath = normalizeWorkspaceLockPath(rawPath);
           if (!lockPath) throw new Error('File lock rejected an unsafe or non-relative path.');
+          const globalLease = store.getState().workspaceLocks.find((lock) => lock.path === '__workspace_mutation__' && lock.taskId !== params.task.id);
+          if (globalLease) throw new Error('File write blocked while task ' + globalLease.taskId + ' holds the workspace mutation lease.');
           const lease = store.acquireWorkspaceLock({ path: lockPath, taskId: params.task.id, agentId: params.agent.id });
           if (!lease.acquired) {
             const owner = lease.lock;
@@ -588,6 +602,12 @@ class AgentRuntime {
           store.commit();
           toolResult = await writeProjectFile(rawPath, request.content ?? '');
         } else if (request.name === 'run_command') {
+          if (['project-build', 'project-test', 'install-dependencies'].includes(request.command ?? '')) {
+            this.acquireWorkspaceMutationLease(params.task, params.agent);
+          } else {
+            const globalLease = store.getState().workspaceLocks.find((lock) => lock.path === '__workspace_mutation__' && lock.taskId !== params.task.id);
+            if (globalLease) throw new Error('Command blocked while task ' + globalLease.taskId + ' holds the workspace mutation lease.');
+          }
           toolResult = await runProjectCommand(request.command ?? '');
         } else {
           toolResult = { error: 'Unknown tool.' };
