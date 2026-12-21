@@ -353,8 +353,11 @@ class AgentRuntime {
           throw new Error('This agent role is not authorized to use project editing, installation or command tools.');
         }
 
+        const internalCollaborationTool = ['delegate_task', 'send_message', 'get_task_results', 'list_messages'].includes(request.name);
         const permissions = store.getState().settings.projectPermissions;
-        const safety = classifyAgentActionSafety(request, permissions);
+        const safety = internalCollaborationTool
+          ? { permitted: true, requiresApproval: false, actionType: 'read_file' as const, summary: 'Internal collaboration operation', target: 'Agentic shared state', destructive: false, reason: 'Internal orchestration operation.', blockedReason: null }
+          : classifyAgentActionSafety(request, permissions);
         if (!safety.permitted) {
           throw new Error(safety.blockedReason || 'Operation blocked by project permissions.');
         }
@@ -695,6 +698,7 @@ class AgentRuntime {
     const now = new Date().toISOString();
     task.status = 'in-progress';
     task.assignedAgentId = agent.id;
+    task.maxAttempts = Math.max(1, s.settings.runtime.retryMaxAttempts + 1);
     task.updatedAt = now;
     agent.status = agent.role === 'researcher' ? 'researching' : agent.role === 'tester' ? 'testing' : 'working';
     agent.currentTaskId = task.id;
@@ -802,7 +806,6 @@ class AgentRuntime {
         m.lastError = null;
         task.status = 'completed';
         task.result = result.text.slice(0, 20000);
-        task.attemptCount = (task.attemptCount ?? 0) + 1;
         task.lastError = null;
         task.inputTokens = result.inputTokens;
         task.outputTokens = result.outputTokens;
