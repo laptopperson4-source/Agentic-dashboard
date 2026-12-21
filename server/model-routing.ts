@@ -5,8 +5,8 @@ export type ProviderFailureKind = 'rate-limited' | 'authentication' | 'model-inc
 
 export function classifyModelTaskType(modelId: string): ModelTaskType {
   const id = modelId.toLowerCase();
-  if (/whisper|transcrib|speech-to-text|\\basr\\b/.test(id)) return 'transcription';
-  if (/orpheus|\\btts\\b|text-to-speech|audio-generation/.test(id)) return 'audio-generation';
+  if (/whisper|transcrib|speech-to-text|\basr\b/.test(id)) return 'transcription';
+  if (/orpheus|\btts\b|text-to-speech|audio-generation/.test(id)) return 'audio-generation';
   if (/prompt-guard|classifier|classification/.test(id)) return 'classification';
   if (/embed|embedding|rerank/.test(id)) return 'embedding';
   return 'chat';
@@ -28,9 +28,9 @@ export function inferModelCapabilities(modelId: string, reported: ModelCapabilit
 
 export function isModelEligibleForRole(model: Pick<ModelRecord, 'modelId' | 'capabilities' | 'capabilitiesSource'>, _role: AgentRole): boolean {
   if (classifyModelTaskType(model.modelId) !== 'chat') return false;
-  // Older/custom providers often omit capability metadata. Keep unknown chat models eligible,
-  // but never route known transcription, TTS, classifier, or embedding endpoints as agents.
-  return model.capabilities.includes('general-text') || model.capabilitiesSource === 'unknown' || model.capabilities.length === 0;
+  // Model-family classification is authoritative for known non-chat endpoints. Metadata gaps
+  // must not exclude valid chat models from older/custom provider catalogs.
+  return true;
 }
 
 export function roleCapabilityScore(model: Pick<ModelRecord, 'capabilities'>, role: AgentRole): number {
