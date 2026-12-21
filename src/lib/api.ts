@@ -3,6 +3,7 @@ import type {
   AgentLogEntry,
   AgentLogKind,
   AgentRole,
+  ModelAssignedRole,
   AgentStatus,
   AppSettings,
   DashboardSnapshot,
@@ -135,6 +136,7 @@ export const api = {
       enabled?: boolean;
       capabilities?: ModelCapability[];
       preferredRoles?: AgentRole[];
+      assignedRole?: ModelAssignedRole | null;
       priority?: number;
       fallbackModelId?: string | null;
       contextWindow?: number | null;
