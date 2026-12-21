@@ -9,6 +9,8 @@ import type {
   AgentInstance,
   AgentLogEntry,
   AgentLogKind,
+  AgentMessageRecord,
+  WorkspaceFileLock,
   AppSettings,
   DashboardSnapshot,
   ModelRecord,
@@ -35,6 +37,8 @@ interface PersistedState {
   pricing: PricingVersion[];
   activity: ActivityEvent[];
   agentLogs: AgentLogEntry[];
+  agentMessages: AgentMessageRecord[];
+  workspaceLocks: WorkspaceFileLock[];
   pendingApprovals: PendingApprovalRecord[];
   settings: AppSettings;
   lastSavedAt: string | null;
@@ -45,6 +49,7 @@ const STATE_PATH = path.resolve(DATA_DIR, 'agentic-state.json');
 const MAX_ACTIVITY_EVENTS = 2000;
 const MAX_USAGE_RECORDS = 5000;
 const MAX_AGENT_LOGS = 5000;
+const MAX_AGENT_MESSAGES = 10000;
 const MAX_PENDING_APPROVALS = 200;
 
 export function createDefaultSettings(): AppSettings {
@@ -121,6 +126,8 @@ function createInitialState(): PersistedState {
     pricing: [],
     activity: [],
     agentLogs: [],
+    agentMessages: [],
+    workspaceLocks: [],
     pendingApprovals: [],
     settings: createDefaultSettings(),
     lastSavedAt: null,
@@ -171,6 +178,8 @@ export class AgenticStore {
         pricing: Array.isArray(raw.pricing) ? raw.pricing : [],
         activity: Array.isArray(raw.activity) ? raw.activity : [],
         agentLogs: Array.isArray(raw.agentLogs) ? raw.agentLogs : [],
+        agentMessages: Array.isArray(raw.agentMessages) ? raw.agentMessages : [],
+        workspaceLocks: Array.isArray(raw.workspaceLocks) ? raw.workspaceLocks : [],
         pendingApprovals: Array.isArray(raw.pendingApprovals) ? raw.pendingApprovals : [],
         settings: {
           ...defaults,
@@ -245,6 +254,8 @@ export class AgenticStore {
       pricing: this.state.pricing,
       activity: this.state.activity,
       agentLogs: this.state.agentLogs,
+      agentMessages: this.state.agentMessages,
+      workspaceLocks: this.state.workspaceLocks,
       pendingApprovals: this.state.pendingApprovals,
       settings: this.state.settings,
       environment: {
@@ -340,6 +351,32 @@ export class AgenticStore {
       this.state.agentLogs = this.state.agentLogs.slice(0, MAX_AGENT_LOGS);
     }
     return record;
+  }
+
+  recordAgentMessage(entry: Omit<AgentMessageRecord, 'id' | 'createdAt'>): AgentMessageRecord {
+    const record: AgentMessageRecord = {
+      id: `msg_${crypto.randomUUID().slice(0, 12)}`,
+      ...entry,
+      createdAt: new Date().toISOString(),
+    };
+    this.state.agentMessages.unshift(record);
+    if (this.state.agentMessages.length > MAX_AGENT_MESSAGES) {
+      this.state.agentMessages = this.state.agentMessages.slice(0, MAX_AGENT_MESSAGES);
+    }
+    return record;
+  }
+
+  acquireWorkspaceLock(entry: Omit<WorkspaceFileLock, 'acquiredAt'>): { acquired: boolean; lock: WorkspaceFileLock | null } {
+    const existing = this.state.workspaceLocks.find((lock) => lock.path === entry.path);
+    if (existing && existing.taskId !== entry.taskId) return { acquired: false, lock: existing };
+    if (existing) return { acquired: true, lock: existing };
+    const lock: WorkspaceFileLock = { ...entry, acquiredAt: new Date().toISOString() };
+    this.state.workspaceLocks.push(lock);
+    return { acquired: true, lock };
+  }
+
+  releaseWorkspaceLocks(taskId: string): void {
+    this.state.workspaceLocks = this.state.workspaceLocks.filter((lock) => lock.taskId !== taskId);
   }
 
   recordPendingApproval(
