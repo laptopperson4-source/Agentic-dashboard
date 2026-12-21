@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ShieldAlert, ShieldCheck } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
 import {
   computeOverviewMetrics,
   formatTimestamp,
@@ -13,7 +13,7 @@ import type {
   ProjectPermissionsSettings,
 } from '../../shared/types';
 import { api } from '../../lib/api';
-import { Button, StatusLabel, Toggle } from '../ui/Primitives';
+import { Button, Card, EmptyState, MetricTile, StatusLabel, Toggle } from '../ui/Primitives';
 
 interface OverviewViewProps {
   snapshot: DashboardSnapshot;
@@ -132,423 +132,382 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
       : 0,
   );
 
+  const openTasks = metrics.queuedTasks + metrics.inProgressTasks;
+  const slotCount = Math.max(1, Math.min(snapshot.settings.runtime.maxConcurrentAgents || 1, 24));
+  const slotsFilled = Math.round(capacityUsed * slotCount);
+  const heroLine =
+    metrics.activeAgents === 0
+      ? 'No agents are running right now.'
+      : `${metrics.activeAgents} ${metrics.activeAgents === 1 ? 'agent is' : 'agents are'} working across ${openTasks} open ${openTasks === 1 ? 'task' : 'tasks'}.`;
+
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 xl:gap-0">
-      {/* Primary left operational workspace */}
-      <div className="xl:col-span-8 xl:pr-10 space-y-10 min-w-0">
-        {/* Title & primary action */}
-        <div className="flex items-center justify-between gap-4">
-          <h1 className="text-2xl font-semibold text-ink-primary tracking-tight">Overview</h1>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => (onSpawnAgent ? onSpawnAgent() : onNavigate('workforce'))}
-          >
-            Spawn agent
-          </Button>
-        </div>
+    <div className="space-y-6">
+      {/* Approvals interrupt everything: agents are paused until these are decided */}
+      {pendingApprovals.length > 0 && (
+        <section aria-label="Pending approvals" className="rounded-2xl border border-[#5A4218] bg-[#221A0E] p-6 sm:p-8">
+          <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-2 mb-6">
+            <h2 className="text-2xl font-semibold tracking-tight text-[#FCD34D]">
+              {pendingApprovals.length} {pendingApprovals.length === 1 ? 'action needs' : 'actions need'} your approval
+            </h2>
+            <p className="text-sm text-ink-secondary">Agents are paused until you decide.</p>
+          </div>
+          <ul className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+            {pendingApprovals.map((item) => (
+              <li key={item.id} className="rounded-xl border border-[#3D2D12] bg-canvas/60 p-5 flex flex-col gap-4">
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-sm font-semibold text-ink-primary">{item.agentName}</span>
+                    <StatusLabel
+                      label={item.destructive ? 'Destructive action' : 'Read-only'}
+                      tone={item.destructive ? 'amber' : 'blue'}
+                    />
+                  </div>
+                  <div className="text-base text-ink-primary">{item.summary}</div>
+                  <div className="text-sm text-ink-secondary">{item.reason}</div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={resolvingId === item.id}
+                    onClick={() => void handleApprovalDecision(item.id, 'approve')}
+                  >
+                    {resolvingId === item.id ? 'Applying...' : 'Approve'}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={resolvingId === item.id}
+                    onClick={() => void handleApprovalDecision(item.id, 'deny')}
+                  >
+                    Deny
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
-        {/* Single unified hairline metric strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 border-y border-border-subtle">
-          <div className="py-5 pr-4 sm:pr-6">
-            <div className="text-xs text-ink-secondary">Active agents</div>
-            <div className="mt-1 text-2xl font-semibold font-mono tabular-nums text-ink-primary">
-              {metrics.activeAgents}
-            </div>
-            <div className="mt-1 text-[11px] text-ink-muted">{metrics.idleAgents} idle</div>
-          </div>
-          <div className="py-5 pl-4 sm:px-6 border-l border-border-subtle">
-            <div className="text-xs text-ink-secondary">Open tasks</div>
-            <div className="mt-1 text-2xl font-semibold font-mono tabular-nums text-ink-primary">
-              {metrics.queuedTasks + metrics.inProgressTasks}
-            </div>
-            <div className="mt-1 text-[11px] text-ink-muted">{metrics.completedTasks} done</div>
-          </div>
-          <div className="py-5 pr-4 sm:px-6 border-t border-border-subtle sm:border-t-0 sm:border-l">
-            <div className="text-xs text-ink-secondary">Tokens</div>
-            <div className="mt-1 text-2xl font-semibold font-mono tabular-nums text-ink-primary">
-              {formatTokens(metrics.totalTokensConsumed)}
-            </div>
-            <div className="mt-1 text-[11px] text-ink-muted">{metrics.totalRequests} requests</div>
-          </div>
-          <div className="py-5 pl-4 sm:pl-6 border-t border-l border-border-subtle sm:border-t-0">
-            <div className="text-xs text-ink-secondary">Failed tasks</div>
-            <div
-              className={`mt-1 text-2xl font-semibold font-mono tabular-nums ${
-                metrics.failedTasks > 0 ? 'text-[#F87171]' : 'text-ink-primary'
-              }`}
-            >
-              {metrics.failedTasks}
-            </div>
-            <div className="mt-1 text-[11px] text-ink-muted">{metrics.blockedTasks} blocked</div>
-          </div>
-        </div>
-
-        {/* Agent safety & approval controls */}
-        <section aria-label="Agent safety options" className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              {permissions.approvalMode === 'autonomous' ? (
-                <ShieldAlert className="w-4 h-4 text-[#FBBF24] shrink-0" aria-hidden="true" />
-              ) : (
-                <ShieldCheck className="w-4 h-4 text-accent-hover shrink-0" aria-hidden="true" />
-              )}
-              <h2 className="text-sm font-semibold text-ink-primary">Agent safety & approvals</h2>
-            </div>
-            <div className="flex items-center gap-3">
-              {savingSafety && <span className="text-[11px] text-ink-muted">Saving...</span>}
-              <StatusLabel label={safetyBadgeLabel} tone={safetyBadgeTone} />
-            </div>
+      {/* Hero + approval policy */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <section
+          aria-label="Workforce status"
+          className="lg:col-span-8 rounded-2xl border border-border-subtle bg-panel p-8 lg:p-10 flex flex-col justify-between gap-12 min-h-[340px]"
+        >
+          <div className="space-y-5">
+            <StatusLabel label={`Runtime ${healthLabel.toLowerCase()}`} tone={healthTone} className="text-sm" />
+            <h1 className="text-4xl lg:text-5xl font-semibold tracking-tight text-ink-primary leading-[1.1] max-w-2xl">
+              {heroLine}
+            </h1>
           </div>
 
+          <div className="space-y-6">
+            <div className="space-y-3">
+              <div className="flex items-baseline justify-between text-sm">
+                <span className="text-ink-secondary">Concurrency slots in use</span>
+                <span className="font-mono tabular-nums text-ink-primary">
+                  {metrics.activeAgents} / {snapshot.settings.runtime.maxConcurrentAgents}
+                </span>
+              </div>
+              <div
+                className="flex gap-1.5"
+                role="progressbar"
+                aria-label="Concurrency slots in use"
+                aria-valuemin={0}
+                aria-valuemax={snapshot.settings.runtime.maxConcurrentAgents}
+                aria-valuenow={metrics.activeAgents}
+              >
+                {Array.from({ length: slotCount }, (_, idx) => (
+                  <span key={idx} className="slot-block flex-1" data-on={idx < slotsFilled} />
+                ))}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <Button variant="primary" onClick={() => (onSpawnAgent ? onSpawnAgent() : onNavigate('workforce'))}>
+                Spawn agent
+              </Button>
+              <Button variant="secondary" onClick={() => onNavigate('tasks')}>
+                Add a task
+              </Button>
+            </div>
+          </div>
+        </section>
+
+        <Card
+          className="lg:col-span-4"
+          title="Approval policy"
+          description={savingSafety ? 'Saving...' : `Currently: ${safetyBadgeLabel.toLowerCase()}`}
+        >
           {safetyError && (
-            <div className="px-3.5 py-2 rounded-md border border-[#59242B] bg-[#2A1417] text-xs text-[#FCA5A5]">
+            <div className="mb-4 px-4 py-2.5 rounded-lg border border-[#59242B] bg-[#2A1417] text-xs text-[#FCA5A5]">
               {safetyError}
             </div>
           )}
-
-          {/* 2-column card layout for safety and approvals */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            {/* Left Column: Approval policy & Pending Queue */}
-            <div className="lg:col-span-6 space-y-4">
-              <div className="bg-panel border border-border-subtle rounded-lg p-4 space-y-3">
-                <div className="text-xs font-semibold text-ink-primary uppercase tracking-wider">Approval policy</div>
-                <div role="radiogroup" aria-label="Agent approval mode" className="space-y-2">
-                  {APPROVAL_POLICIES.map((policy) => {
-                    const selected = permissions.approvalMode === policy.mode;
-                    return (
-                      <button
-                        key={policy.mode}
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        disabled={savingSafety}
-                        onClick={() => void updateSafety({ approvalMode: policy.mode })}
-                        className={`w-full text-left p-3 rounded-lg border transition-colors cursor-pointer disabled:opacity-60 flex items-start gap-3 ${
-                          selected
-                            ? 'bg-surface border-accent text-ink-primary shadow-xs'
-                            : 'bg-panel border-border-subtle text-ink-secondary hover:border-border-strong hover:text-ink-primary'
-                        }`}
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={`w-4 h-4 rounded-full border mt-0.5 flex items-center justify-center shrink-0 ${
-                            selected ? 'border-accent bg-accent/10' : 'border-border-strong'
-                          }`}
-                        >
-                          {selected && <span className="w-2 h-2 rounded-full bg-accent" />}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs font-semibold text-ink-primary">{policy.title}</div>
-                          <div className="mt-0.5 text-[11px] text-ink-secondary leading-relaxed">
-                            {policy.description}
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {pendingApprovals.length > 0 && (
-                <div className="border border-[#5A4218] bg-[#221A0E] rounded-lg divide-y divide-[#3D2D12]">
-                  <div className="px-4 py-2.5 text-xs font-semibold text-[#FCD34D] flex items-center justify-between">
-                    <span>Pending approvals ({pendingApprovals.length})</span>
-                  </div>
-                  {pendingApprovals.map((item) => (
-                    <div key={item.id} className="p-4 space-y-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span className="font-semibold text-ink-primary">{item.agentName}</span>
-                        <StatusLabel
-                          label={item.destructive ? 'Destructive action' : 'Read-only'}
-                          tone={item.destructive ? 'amber' : 'blue'}
-                        />
-                      </div>
-                      <div className="text-xs text-ink-primary font-medium">{item.summary}</div>
-                      <div className="text-[11px] text-ink-secondary">{item.reason}</div>
-                      <div className="flex items-center justify-end gap-2 pt-1">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          disabled={resolvingId === item.id}
-                          onClick={() => void handleApprovalDecision(item.id, 'deny')}
-                        >
-                          Deny
-                        </Button>
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          disabled={resolvingId === item.id}
-                          onClick={() => void handleApprovalDecision(item.id, 'approve')}
-                        >
-                          {resolvingId === item.id ? 'Applying...' : 'Approve'}
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Right Column: Granular capability toggles */}
-            <div className="lg:col-span-6 bg-panel border border-border-subtle rounded-lg p-4 space-y-4 flex flex-col justify-between">
-              <div className="space-y-1">
-                <div className="text-xs font-semibold text-ink-primary uppercase tracking-wider">Granular capabilities</div>
-                <p className="text-[11px] text-ink-secondary">Control exactly what operations agents are permitted to execute in the workspace.</p>
-              </div>
-
-              <div className="space-y-3 pt-1">
-                <Toggle
-                  label="Allow command execution"
-                  description="Run build, lint, runtime version checks, and skill scripts."
-                  checked={permissions.allowCommandExecution}
+          <div role="radiogroup" aria-label="Agent approval mode" className="space-y-3">
+            {APPROVAL_POLICIES.map((policy) => {
+              const selected = permissions.approvalMode === policy.mode;
+              return (
+                <button
+                  key={policy.mode}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
                   disabled={savingSafety}
-                  onChange={(allowCommandExecution) =>
-                    void updateSafety({ allowCommandExecution })
-                  }
-                />
-                <Toggle
-                  label="Allow file reads"
-                  description="List project folders, inspect media, and read workspace files."
-                  checked={permissions.allowFileReads}
-                  disabled={savingSafety}
-                  onChange={(allowFileReads) => void updateSafety({ allowFileReads })}
-                />
-                <Toggle
-                  label="Allow file writes"
-                  description="Create or overwrite source files inside the project root."
-                  checked={permissions.allowFileWrites}
-                  disabled={savingSafety}
-                  onChange={(allowFileWrites) => void updateSafety({ allowFileWrites })}
-                />
-                <Toggle
-                  label="Allow dependency installation"
-                  description="Install project packages and import external agent skills."
-                  checked={permissions.allowDependencyInstall}
-                  disabled={savingSafety}
-                  onChange={(allowDependencyInstall) =>
-                    void updateSafety({ allowDependencyInstall })
-                  }
-                />
-                <Toggle
-                  label="Allow Git operations"
-                  description="Inspect repository status and workspace diffs."
-                  checked={permissions.allowGitOperations}
-                  disabled={savingSafety}
-                  onChange={(allowGitOperations) =>
-                    void updateSafety({ allowGitOperations })
-                  }
-                />
-              </div>
-
-              {pendingApprovals.length === 0 && (
-                <div className="pt-2 text-xs text-ink-muted flex items-center justify-between border-t border-border-subtle mt-2">
-                  <span>No actions awaiting approval.</span>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('cli')}
-                    className="text-ink-secondary hover:text-ink-primary font-mono cursor-pointer"
-                  >
-                    cli docs →
-                  </button>
-                </div>
-              )}
-            </div>
+                  onClick={() => void updateSafety({ approvalMode: policy.mode })}
+                  className={`w-full text-left p-4 rounded-xl border transition-colors cursor-pointer disabled:opacity-60 ${
+                    selected
+                      ? 'bg-canvas border-accent text-ink-primary shadow-glow'
+                      : 'bg-transparent border-border-subtle text-ink-secondary hover:border-border-strong hover:text-ink-primary'
+                  }`}
+                >
+                  <div className="text-sm font-medium text-ink-primary">{policy.title}</div>
+                  <div className="mt-1 text-xs text-ink-secondary leading-relaxed">{policy.description}</div>
+                </button>
+              );
+            })}
           </div>
-        </section>
+        </Card>
+      </div>
 
-        {/* Active Workforce */}
-        <section className="space-y-3">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-sm font-semibold text-ink-primary">Workforce</h2>
-            <Button variant="ghost" size="sm" onClick={() => onNavigate('workforce')}>
-              Open Workforce
+      {/* Key figures */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-6">
+        <MetricTile label="Active agents" value={metrics.activeAgents} subtext={`${metrics.idleAgents} idle`} />
+        <MetricTile label="Open tasks" value={openTasks} subtext={`${metrics.completedTasks} completed`} />
+        <MetricTile
+          label="Tokens used"
+          value={formatTokens(metrics.totalTokensConsumed)}
+          subtext={`${metrics.totalRequests} requests`}
+        />
+        <MetricTile
+          label="Failed tasks"
+          value={metrics.failedTasks}
+          subtext={`${metrics.blockedTasks} blocked`}
+          tone={metrics.failedTasks > 0 ? 'danger' : 'default'}
+        />
+      </div>
+
+      {/* Workforce and queue */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <Card
+          className="lg:col-span-7"
+          title="Workforce"
+          description={`${activeAgents.length} active of ${snapshot.agents.length} agents`}
+          flush
+          action={
+            <Button variant="secondary" size="sm" onClick={() => onNavigate('workforce')}>
+              Open
+              <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
             </Button>
-          </div>
+          }
+        >
           {activeAgents.length === 0 ? (
-            <div className="py-8 border-t border-border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <p className="text-sm text-ink-muted">No active agents running.</p>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => (onSpawnAgent ? onSpawnAgent() : onNavigate('workforce'))}
-              >
-                Spawn agent
-              </Button>
+            <div className="px-6 pb-6">
+              <EmptyState
+                bare
+                title="No active agents"
+                description="Spawn an agent to start working through your task queue."
+                action={
+                  <Button variant="secondary" size="sm" onClick={() => (onSpawnAgent ? onSpawnAgent() : onNavigate('workforce'))}>
+                    Spawn agent
+                  </Button>
+                }
+              />
             </div>
           ) : (
-            <div className="border-t border-border-subtle overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <tbody className="divide-y divide-border-subtle text-xs">
-                  {activeAgents.map((agent) => (
-                    <tr key={agent.id} className="hover:bg-panel/60">
-                      <td className="py-3 pr-4 font-medium text-ink-primary whitespace-nowrap">
-                        {agent.name}
-                      </td>
-                      <td className="py-3 pr-4 text-ink-secondary capitalize whitespace-nowrap">
-                        {agent.role}
-                      </td>
-                      <td className="py-3 pr-4">
-                        <StatusLabel
-                          label={agent.status}
-                          tone={
-                            agent.status === 'working'
-                              ? 'green'
-                              : agent.status === 'testing'
-                                ? 'violet'
-                                : 'blue'
-                          }
-                        />
-                      </td>
-                      <td className="py-3 pr-4 text-ink-secondary truncate max-w-xs">
-                        {agent.lastAction}
-                      </td>
-                      <td className="py-3 text-right font-mono tabular-nums text-ink-primary whitespace-nowrap">
-                        {formatTokens(agent.inputTokens + agent.outputTokens)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <ul className="border-t border-border-subtle divide-y divide-border-subtle">
+              {activeAgents.map((agent) => (
+                <li key={agent.id} className="px-6 py-4 flex items-center gap-4 hover:bg-panel-hover/40 transition-colors">
+                  <span
+                    aria-hidden="true"
+                    className="w-11 h-11 rounded-xl bg-canvas border border-border-strong flex items-center justify-center font-mono text-sm font-medium text-ink-primary shrink-0"
+                  >
+                    {agent.name.slice(0, 2).toUpperCase()}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline gap-2.5">
+                      <span className="text-sm font-semibold text-ink-primary truncate">{agent.name}</span>
+                      <span className="text-xs text-ink-muted capitalize">{agent.role}</span>
+                    </div>
+                    <div className="text-xs text-ink-secondary truncate mt-1">{agent.lastAction}</div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <StatusLabel
+                      label={agent.status}
+                      tone={agent.status === 'working' ? 'green' : agent.status === 'testing' ? 'violet' : 'blue'}
+                      className="capitalize"
+                    />
+                    <div className="font-mono tabular-nums text-xs text-ink-muted mt-1">
+                      {formatTokens(agent.inputTokens + agent.outputTokens)} tokens
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
           )}
-        </section>
+        </Card>
 
-        {/* Active & Queued Tasks */}
-        <section className="space-y-3">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-sm font-semibold text-ink-primary">Task queue</h2>
-            <Button variant="ghost" size="sm" onClick={() => onNavigate('tasks')}>
-              View all tasks
+        <Card
+          className="lg:col-span-5"
+          title="Task queue"
+          description={`${pendingTasks.length} queued, running or blocked`}
+          flush
+          action={
+            <Button variant="secondary" size="sm" onClick={() => onNavigate('tasks')}>
+              View all
+              <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
             </Button>
-          </div>
+          }
+        >
           {pendingTasks.length === 0 ? (
-            <div className="py-8 border-t border-border-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <p className="text-sm text-ink-muted">No queued or active tasks.</p>
-              <Button variant="secondary" size="sm" onClick={() => onNavigate('tasks')}>
-                Add task
-              </Button>
+            <div className="px-6 pb-6">
+              <EmptyState
+                bare
+                title="Queue is clear"
+                description="No tasks are queued or running. Add one to put your agents to work."
+                action={
+                  <Button variant="secondary" size="sm" onClick={() => onNavigate('tasks')}>
+                    Add task
+                  </Button>
+                }
+              />
             </div>
           ) : (
-            <div className="divide-y divide-border-subtle border-t border-border-subtle">
+            <ul className="border-t border-border-subtle divide-y divide-border-subtle">
               {pendingTasks.slice(0, 6).map((task) => (
-                <div key={task.id} className="py-3 flex items-center justify-between gap-4 text-xs">
+                <li key={task.id} className="px-6 py-4 flex items-center justify-between gap-4 hover:bg-panel-hover/40 transition-colors">
                   <div className="min-w-0">
                     <div className="text-sm text-ink-primary truncate">{task.title}</div>
-                    {task.requiredRole && (
-                      <div className="text-[11px] text-ink-muted capitalize">{task.requiredRole}</div>
-                    )}
+                    {task.requiredRole && <div className="text-xs text-ink-muted capitalize mt-1">{task.requiredRole}</div>}
                   </div>
                   <StatusLabel
                     label={task.status}
-                    tone={
-                      task.status === 'in-progress'
-                        ? 'blue'
-                        : task.status === 'blocked'
-                          ? 'amber'
-                          : 'neutral'
-                    }
+                    tone={task.status === 'in-progress' ? 'blue' : task.status === 'blocked' ? 'amber' : 'neutral'}
+                    className="capitalize"
                   />
-                </div>
+                </li>
               ))}
-            </div>
+            </ul>
           )}
-        </section>
+        </Card>
       </div>
 
-      {/* Right rail: System status & live activity timeline */}
-      <aside className="xl:col-span-4 xl:border-l xl:border-border-subtle xl:pl-8 space-y-10 min-w-0">
-        <section className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-ink-primary">System</h2>
-            <StatusLabel label={healthLabel} tone={healthTone} />
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-ink-secondary">Concurrency slots</span>
-              <span className="font-mono tabular-nums text-ink-primary">
-                {metrics.activeAgents} / {snapshot.settings.runtime.maxConcurrentAgents}
-              </span>
-            </div>
-            <div className="h-1 bg-border-subtle rounded-full overflow-hidden">
-              <div
-                className="h-full bg-accent transition-transform origin-left"
-                style={{ transform: `scaleX(${capacityUsed})` }}
+      {/* Capabilities */}
+      <Card title="Capabilities" description="Choose which operations agents may run in the workspace.">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-4">
+          {[
+            {
+              key: 'allowCommandExecution' as const,
+              label: 'Command execution',
+              description: 'Run build, lint, runtime version checks, and skill scripts.',
+            },
+            {
+              key: 'allowFileReads' as const,
+              label: 'File reads',
+              description: 'List project folders, inspect media, and read workspace files.',
+            },
+            {
+              key: 'allowFileWrites' as const,
+              label: 'File writes',
+              description: 'Create or overwrite source files inside the project root.',
+            },
+            {
+              key: 'allowDependencyInstall' as const,
+              label: 'Dependency installation',
+              description: 'Install project packages and import external agent skills.',
+            },
+            {
+              key: 'allowGitOperations' as const,
+              label: 'Git operations',
+              description: 'Inspect repository status and workspace diffs.',
+            },
+          ].map((cap) => (
+            <div key={cap.key} className="rounded-xl border border-border-subtle bg-canvas/50 px-4 py-2">
+              <Toggle
+                label={cap.label}
+                description={cap.description}
+                checked={permissions[cap.key]}
+                disabled={savingSafety}
+                onChange={(next) => void updateSafety({ [cap.key]: next } as Partial<ProjectPermissionsSettings>)}
               />
             </div>
-          </div>
+          ))}
+        </div>
+      </Card>
 
-          <div className="divide-y divide-border-subtle border-t border-border-subtle text-xs">
-            <div className="py-2.5 flex items-center justify-between">
-              <span className="text-ink-secondary">Connected providers</span>
-              <button
-                type="button"
-                onClick={() => onNavigate('intelligence')}
-                className="font-mono tabular-nums text-ink-primary hover:text-accent-hover cursor-pointer"
-              >
-                {metrics.connectedProviders} / {metrics.totalCredentials}
-              </button>
-            </div>
-            <div className="py-2.5 flex items-center justify-between">
-              <span className="text-ink-secondary">Enabled models</span>
-              <button
-                type="button"
-                onClick={() => onNavigate('models')}
-                className="font-mono tabular-nums text-ink-primary hover:text-accent-hover cursor-pointer"
-              >
-                {metrics.enabledModels} / {metrics.totalModels}
-              </button>
-            </div>
-            <div className="py-2.5 flex items-center justify-between">
-              <span className="text-ink-secondary">Pending approvals</span>
-              <span className="font-mono tabular-nums text-ink-primary">
-                {pendingApprovals.length}
-              </span>
-            </div>
-            <div className="py-2.5 flex items-center justify-between">
-              <span className="text-ink-secondary">Rate-limit events</span>
-              <span className="font-mono tabular-nums text-ink-primary">
-                {metrics.rateLimitEvents}
-              </span>
-            </div>
-            <div className="py-2.5 flex items-center justify-between">
-              <span className="text-ink-secondary">Failed requests</span>
-              <span className="font-mono tabular-nums text-ink-primary">
-                {metrics.failedRequests}
-              </span>
-            </div>
-          </div>
-        </section>
-
-        <section className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-ink-primary">Activity</h2>
-            {recentActivity.length > 0 && (
-              <Button variant="ghost" size="sm" onClick={() => onNavigate('activity')}>
-                All
+      {/* Activity and system */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <Card
+          className="lg:col-span-7"
+          title="Recent activity"
+          action={
+            recentActivity.length > 0 ? (
+              <Button variant="secondary" size="sm" onClick={() => onNavigate('activity')}>
+                View all
+                <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
               </Button>
-            )}
-          </div>
-
+            ) : undefined
+          }
+        >
           {recentActivity.length === 0 ? (
-            <p className="text-xs text-ink-muted py-4 border-t border-border-subtle">
-              No events recorded yet.
-            </p>
+            <p className="text-sm text-ink-muted">No events yet. Agent activity will appear here as it happens.</p>
           ) : (
-            <div className="divide-y divide-border-subtle border-t border-border-subtle">
+            <ol className="timeline-rail space-y-5">
               {recentActivity.map((event) => (
-                <div key={event.id} className="py-3 space-y-0.5">
-                  <div className="text-xs text-ink-primary leading-snug">{event.summary}</div>
-                  <div className="text-[11px] font-mono text-ink-muted">
+                <li key={event.id} className="relative pl-7">
+                  <span
+                    aria-hidden="true"
+                    className="absolute left-0 top-[7px] w-[7px] h-[7px] rounded-[2px] bg-border-strong"
+                  />
+                  <div className="text-sm text-ink-primary leading-snug">{event.summary}</div>
+                  <div className="text-xs font-mono text-ink-muted mt-1">
                     {formatTimestamp(event.timestamp, snapshot.settings.dashboard.relativeTimestamps)}
                   </div>
-                </div>
+                </li>
               ))}
-            </div>
+            </ol>
           )}
-        </section>
-      </aside>
+        </Card>
+
+        <Card className="lg:col-span-5" title="System" description={`Runtime ${healthLabel.toLowerCase()}`}>
+          <dl className="divide-y divide-border-subtle border-t border-border-subtle text-sm">
+            {[
+              {
+                label: 'Connected providers',
+                value: `${metrics.connectedProviders} / ${metrics.totalCredentials}`,
+                to: 'intelligence' as NavSection,
+              },
+              { label: 'Enabled models', value: `${metrics.enabledModels} / ${metrics.totalModels}`, to: 'models' as NavSection },
+              { label: 'Pending approvals', value: String(pendingApprovals.length) },
+              { label: 'Rate-limit events', value: String(metrics.rateLimitEvents) },
+              { label: 'Failed requests', value: String(metrics.failedRequests) },
+            ].map((row) => (
+              <div key={row.label} className="py-3.5 flex items-center justify-between">
+                <dt className="text-ink-secondary">{row.label}</dt>
+                <dd>
+                  {row.to ? (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate(row.to!)}
+                      className="font-mono tabular-nums text-ink-primary hover:text-accent-hover cursor-pointer"
+                    >
+                      {row.value}
+                    </button>
+                  ) : (
+                    <span className="font-mono tabular-nums text-ink-primary">{row.value}</span>
+                  )}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <div className="mt-5">
+            <Button variant="secondary" size="sm" onClick={() => onNavigate('cli')}>
+              Open CLI docs
+              <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+            </Button>
+          </div>
+        </Card>
+      </div>
     </div>
   );
 };
