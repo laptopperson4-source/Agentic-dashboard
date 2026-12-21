@@ -1190,7 +1190,10 @@ async function main(): Promise<void> {
           const related = tasks.filter((task) => task.objectiveId === objective.id);
           process.stdout.write(`Objective ${objective.id}: ${objective.title} (${related.length} matching task(s))\n`);
         }
-        for (const task of tasks) process.stdout.write(`  ${task.id}  ${task.status}  ${task.title}\n`);
+        for (const task of tasks) {
+          process.stdout.write(`  ${task.id}  ${task.status}  ${task.title}\n`);
+          if (task.dispatchReason) process.stdout.write(`    Waiting: ${task.dispatchReason}\n`);
+        }
       });
       return;
     }
