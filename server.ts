@@ -368,6 +368,117 @@ function parseDecomposedTasks(text: string): Array<{
   });
 }
 
+
+type ObjectivePlanItem = ReturnType<typeof parseDecomposedTasks>[number];
+
+async function decomposeObjectiveWithFallback(
+  title: string,
+  description: string,
+  preferredModelId: string | null,
+): Promise<{ items: ObjectivePlanItem[]; modelId: string | null; error: string | null }> {
+  const state = store.getState();
+  const candidates = state.models
+    .filter((model) => model.enabled && model.available)
+    .sort((a, b) => {
+      if (a.id === preferredModelId) return -1;
+      if (b.id === preferredModelId) return 1;
+      return a.priority - b.priority;
+    });
+  let lastError = 'No enabled, available model with a usable credential is available for objective decomposition.';
+
+  for (const model of candidates) {
+    const credential = state.credentials.find((item) => item.id === model.credentialId && item.enabled);
+    const secret = credential ? getSecret(credential.id) : null;
+    if (!credential || !secret) continue;
+
+    const call = await runObjectiveDecompositionCall({
+      provider: credential.provider,
+      apiKey: secret,
+      baseUrl: credential.baseUrl,
+      modelId: model.modelId,
+      objectiveTitle: title,
+      objectiveDescription: description,
+      allowLoopback: state.settings.security.allowCustomLoopbackEndpoints,
+      timeoutMs: state.settings.runtime.requestTimeoutSeconds * 1000,
+    });
+    credential.requestCount += 1;
+    credential.updatedAt = new Date().toISOString();
+
+    let items: ObjectivePlanItem[] = [];
+    let failure: string | null = null;
+    if (call.ok && call.text) {
+      try {
+        items = parseDecomposedTasks(call.text);
+      } catch (error) {
+        failure = error instanceof Error ? error.message : 'Model returned an invalid task plan.';
+      }
+    } else {
+      failure = call.error ?? 'Provider returned no decomposition output.';
+    }
+
+    const costUsd = calculateUsageCost({
+      provider: credential.provider,
+      modelId: model.modelId,
+      inputTokens: call.inputTokens,
+      outputTokens: call.outputTokens,
+      cachedTokens: call.cachedTokens,
+    }, state.pricing).costUsd;
+
+    if (items.length > 0 && !failure) {
+      credential.lastSuccessAt = new Date().toISOString();
+      credential.status = 'connected';
+      credential.lastError = null;
+      model.healthStatus = 'healthy';
+      model.lastCheckedAt = new Date().toISOString();
+      model.lastError = null;
+      store.recordUsage({
+        provider: credential.provider, credentialId: credential.id, modelId: model.modelId,
+        agentId: null, taskId: null, inputTokens: call.inputTokens, outputTokens: call.outputTokens,
+        cachedTokens: call.cachedTokens, totalTokens: call.inputTokens + call.outputTokens,
+        costUsd, costSource: costUsd === null ? 'unpriced' : call.usageSource,
+        usageSource: call.usageSource, latencyMs: call.latencyMs, status: 'ok', errorMessage: null,
+      });
+      store.commit();
+      return { items, modelId: model.id, error: null };
+    }
+
+    lastError = failure ?? 'Model response did not contain a valid task plan.';
+    if (!call.ok) {
+      if (call.rateLimited) {
+        credential.rateLimitHits += 1;
+        credential.status = 'rate-limited';
+      } else {
+        credential.failedRequests += 1;
+        credential.status = 'error';
+      }
+      credential.lastError = lastError;
+      model.healthStatus = call.rateLimited ? 'degraded' : 'unreachable';
+    } else {
+      model.healthStatus = 'degraded';
+      model.lastError = lastError;
+    }
+    store.recordUsage({
+      provider: credential.provider, credentialId: credential.id, modelId: model.modelId,
+      agentId: null, taskId: null, inputTokens: call.inputTokens, outputTokens: call.outputTokens,
+      cachedTokens: call.cachedTokens, totalTokens: call.inputTokens + call.outputTokens,
+      costUsd, costSource: costUsd === null ? 'unpriced' : call.usageSource,
+      usageSource: call.usageSource, latencyMs: call.latencyMs, status: 'error', errorMessage: lastError,
+    });
+    store.recordActivity({
+      type: call.rateLimited ? 'provider.rate-limit' : 'provider.error',
+      severity: 'warning',
+      summary: 'Objective decomposition failed via ' + model.displayName + '; trying another model',
+      detail: lastError,
+      provider: credential.provider,
+      modelId: model.modelId,
+      credentialId: credential.id,
+    });
+    store.commit();
+  }
+
+  return { items: [], modelId: null, error: lastError };
+}
+
 async function startServer(): Promise<void> {
   const bindLocalhostOnly = store.getState().settings.security.bindLocalhostOnly;
   const host = process.env.HOST?.trim() || (bindLocalhostOnly ? '127.0.0.1' : '0.0.0.0');
