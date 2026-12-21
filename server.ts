@@ -396,7 +396,8 @@ async function startServer(): Promise<void> {
     res.json({ running: true, queuedTasks: state.tasks.filter(t => t.status === 'queued').length, activeTasks: state.tasks.filter(t => t.status === 'in-progress').length, activeAgents: state.agents.filter(a => a.status !== 'idle' && a.status !== 'offline' && a.status !== 'retiring').length, settings: state.settings.runtime });
   });
 
-  app.post('/api/runtime/restart', (_req, res) => {
+  app.post('/api/runtime/restart', (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Runtime restart is restricted to local requests.' }); return; }
     try {
       agentRuntime.prepareForProcessRestart();
       store.recordActivity({ type: 'config.updated', summary: 'Agentic process restart requested' });
@@ -419,6 +420,7 @@ async function startServer(): Promise<void> {
           child.unref();
           setTimeout(() => process.exit(0), 150);
         });
+        serverInstance?.closeAllConnections();
       });
     } catch (error) {
       res.status(409).json({ error: error instanceof Error ? error.message : 'Runtime restart was blocked.' });
