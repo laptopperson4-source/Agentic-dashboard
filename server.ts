@@ -51,6 +51,7 @@ import {
 } from './server/skills.ts';
 import { listProjectFiles, readProjectFile, runProjectCommand, writeProjectFile } from './server/project-executor.ts';
 import { searchWeb, openWeb, downloadWeb } from './server/web.ts';
+import { getRetryBudget, validatePlanDependencyIndexes, validateTaskDependencies } from './server/collaboration.ts';
 
 const providerKindSchema = z.enum([
   'openai-compatible',
@@ -340,26 +341,145 @@ function parseDecomposedTasks(text: string): Array<{
   dependsOnIndexes: number[];
 }> {
   const trimmed = text.trim();
-  const fenceMatch = /```(?:json)?\s*([\s\S]*?)```/.exec(trimmed);
+  const fenceMatch = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
   const candidate = fenceMatch ? fenceMatch[1].trim() : trimmed;
   const parsed = JSON.parse(candidate) as unknown;
-  if (!Array.isArray(parsed)) return [];
+  if (!Array.isArray(parsed) || parsed.length === 0 || parsed.length > 30) {
+    throw new Error('Decomposition must return an array containing between 1 and 30 tasks.');
+  }
   const validRoles = new Set<string>(ALL_AGENT_ROLES.map((r) => r.id));
-  return parsed
-    .filter((row): row is Record<string, unknown> => Boolean(row && typeof row === 'object'))
-    .map((row) => ({
-      title: typeof row.title === 'string' ? row.title.trim().slice(0, 160) : '',
-      description: typeof row.description === 'string' ? row.description.trim().slice(0, 1500) : '',
-      requiredRole:
-        typeof row.requiredRole === 'string' && validRoles.has(row.requiredRole)
-          ? (row.requiredRole as AgentRole)
-          : null,
-      dependsOnIndexes: Array.isArray(row.dependsOnIndexes)
-        ? row.dependsOnIndexes.filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0)
-        : [],
-    }))
-    .filter((row) => row.title.length > 0)
-    .slice(0, 8);
+  return parsed.map((row, index) => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) throw new Error('Task ' + (index + 1) + ' must be an object.');
+    const value = row as Record<string, unknown>;
+    const title = typeof value.title === 'string' ? value.title.trim().slice(0, 160) : '';
+    if (!title) throw new Error('Task ' + (index + 1) + ' is missing a title.');
+    const dependsOnIndexes = Array.isArray(value.dependsOnIndexes) ? value.dependsOnIndexes.map((dependency) => {
+      if (typeof dependency !== 'number' || !Number.isInteger(dependency)) {
+        throw new Error('Task ' + (index + 1) + ' contains a non-integer dependency index.');
+      }
+      return dependency;
+    }) : [];
+    const dependencyError = validatePlanDependencyIndexes(parsed.length, index, dependsOnIndexes);
+    if (dependencyError) throw new Error('Task ' + (index + 1) + ': ' + dependencyError);
+    return {
+      title,
+      description: typeof value.description === 'string' ? value.description.trim().slice(0, 1500) : '',
+      requiredRole: typeof value.requiredRole === 'string' && validRoles.has(value.requiredRole) ? value.requiredRole as AgentRole : null,
+      dependsOnIndexes,
+    };
+  });
+}
+
+
+type ObjectivePlanItem = ReturnType<typeof parseDecomposedTasks>[number];
+
+async function decomposeObjectiveWithFallback(
+  title: string,
+  description: string,
+  preferredModelId: string | null,
+): Promise<{ items: ObjectivePlanItem[]; modelId: string | null; error: string | null }> {
+  const state = store.getState();
+  const candidates = state.models
+    .filter((model) => model.enabled && model.available && model.healthStatus !== 'unreachable')
+    .sort((a, b) => {
+      if (a.id === preferredModelId) return -1;
+      if (b.id === preferredModelId) return 1;
+      return a.priority - b.priority;
+    })
+    .slice(0, 4);
+  let lastError = 'No enabled, available model with a usable credential is available for objective decomposition.';
+
+  for (const model of candidates) {
+    const credential = state.credentials.find((item) => item.id === model.credentialId && item.enabled);
+    const secret = credential ? getSecret(credential.id) : null;
+    if (!credential || !secret) continue;
+
+    const call = await runObjectiveDecompositionCall({
+      provider: credential.provider,
+      apiKey: secret,
+      baseUrl: credential.baseUrl,
+      modelId: model.modelId,
+      objectiveTitle: title,
+      objectiveDescription: description,
+      allowLoopback: state.settings.security.allowCustomLoopbackEndpoints,
+      timeoutMs: state.settings.runtime.requestTimeoutSeconds * 1000,
+    });
+    credential.requestCount += 1;
+    credential.updatedAt = new Date().toISOString();
+
+    let items: ObjectivePlanItem[] = [];
+    let failure: string | null = null;
+    if (call.ok && call.text) {
+      try {
+        items = parseDecomposedTasks(call.text);
+      } catch (error) {
+        failure = error instanceof Error ? error.message : 'Model returned an invalid task plan.';
+      }
+    } else {
+      failure = call.error ?? 'Provider returned no decomposition output.';
+    }
+
+    const costUsd = calculateUsageCost({
+      provider: credential.provider,
+      modelId: model.modelId,
+      inputTokens: call.inputTokens,
+      outputTokens: call.outputTokens,
+      cachedTokens: call.cachedTokens,
+    }, state.pricing).costUsd;
+
+    if (items.length > 0 && !failure) {
+      credential.lastSuccessAt = new Date().toISOString();
+      credential.status = 'connected';
+      credential.lastError = null;
+      model.healthStatus = 'healthy';
+      model.lastCheckedAt = new Date().toISOString();
+      model.lastError = null;
+      store.recordUsage({
+        provider: credential.provider, credentialId: credential.id, modelId: model.modelId,
+        agentId: null, taskId: null, inputTokens: call.inputTokens, outputTokens: call.outputTokens,
+        cachedTokens: call.cachedTokens, totalTokens: call.inputTokens + call.outputTokens,
+        costUsd, costSource: costUsd === null ? 'unpriced' : call.usageSource,
+        usageSource: call.usageSource, latencyMs: call.latencyMs, status: 'ok', errorMessage: null,
+      });
+      store.commit();
+      return { items, modelId: model.id, error: null };
+    }
+
+    lastError = failure ?? 'Model response did not contain a valid task plan.';
+    if (!call.ok) {
+      if (call.rateLimited) {
+        credential.rateLimitHits += 1;
+        credential.status = 'rate-limited';
+      } else {
+        credential.failedRequests += 1;
+        credential.status = 'error';
+      }
+      credential.lastError = lastError;
+      model.healthStatus = call.rateLimited ? 'degraded' : 'unreachable';
+    } else {
+      model.healthStatus = 'degraded';
+      model.lastError = lastError;
+    }
+    store.recordUsage({
+      provider: credential.provider, credentialId: credential.id, modelId: model.modelId,
+      agentId: null, taskId: null, inputTokens: call.inputTokens, outputTokens: call.outputTokens,
+      cachedTokens: call.cachedTokens, totalTokens: call.inputTokens + call.outputTokens,
+      costUsd, costSource: costUsd === null ? 'unpriced' : call.usageSource,
+      usageSource: call.usageSource, latencyMs: call.latencyMs, status: 'error', errorMessage: lastError,
+    });
+    store.recordActivity({
+      type: call.rateLimited ? 'provider.rate-limit' : 'provider.error',
+      severity: 'warning',
+      summary: 'Objective decomposition failed via ' + model.displayName + '; trying another model',
+      detail: lastError,
+      provider: credential.provider,
+      modelId: model.modelId,
+      credentialId: credential.id,
+    });
+    store.commit();
+  }
+
+  return { items: [], modelId: null, error: lastError };
 }
 
 async function startServer(): Promise<void> {
@@ -1119,6 +1239,22 @@ async function startServer(): Promise<void> {
     res.json({ snapshot: store.getSnapshot() });
   });
 
+  app.get('/api/objectives/:id/messages', (req, res) => {
+    const objectiveId = getParamId(req);
+    const messages = store.getState().agentMessages
+      .filter((message) => message.objectiveId === objectiveId)
+      .slice(0, 500);
+    res.json({ messages });
+  });
+
+  app.get('/api/tasks/:id/messages', (req, res) => {
+    const taskId = getParamId(req);
+    const messages = store.getState().agentMessages
+      .filter((message) => message.taskId === taskId)
+      .slice(0, 200);
+    res.json({ messages });
+  });
+
   // Objectives & Tasks
   app.post('/api/objectives', async (req, res) => {
     const parsed = createObjectiveSchema.safeParse(req.body);
@@ -1134,152 +1270,67 @@ async function startServer(): Promise<void> {
     let decomposedByModelId: string | null = null;
     const createdTasks: TaskRecord[] = [];
     let decompositionError: string | null = null;
+    let plannedItems: ObjectivePlanItem[] = [];
 
-    if (parsed.data.decomposeWithModelId) {
-      const model = state.models.find((m) => m.id === parsed.data.decomposeWithModelId && m.enabled);
-      const cred = model ? state.credentials.find((c) => c.id === model.credentialId && c.enabled) : undefined;
-      const secret = cred ? getSecret(cred.id) : null;
-      if (!model || !cred || !secret) {
-        res.status(400).json({ error: 'Selected model or its stored credential is unavailable.' });
-        return;
-      }
-
-      const call = await runObjectiveDecompositionCall({
-        provider: cred.provider,
-        apiKey: secret,
-        baseUrl: cred.baseUrl,
-        modelId: model.modelId,
-        objectiveTitle: parsed.data.title,
-        objectiveDescription: parsed.data.description,
-        allowLoopback: state.settings.security.allowCustomLoopbackEndpoints,
-        timeoutMs: state.settings.runtime.requestTimeoutSeconds * 1000,
-      });
-
-      cred.requestCount += 1;
-      const { costUsd } = calculateUsageCost(
-        {
-          provider: cred.provider,
-          modelId: model.modelId,
-          inputTokens: call.inputTokens,
-          outputTokens: call.outputTokens,
-          cachedTokens: call.cachedTokens,
-        },
-        state.pricing,
-      );
-
-      if (call.ok && call.text) {
-        cred.lastSuccessAt = new Date().toISOString();
-        cred.status = 'connected';
-        cred.lastError = null;
-        store.recordUsage({
-          provider: cred.provider,
-          credentialId: cred.id,
-          modelId: model.modelId,
-          agentId: null,
-          taskId: null,
-          inputTokens: call.inputTokens,
-          outputTokens: call.outputTokens,
-          cachedTokens: call.cachedTokens,
-          totalTokens: call.inputTokens + call.outputTokens,
-          costUsd,
-          costSource: costUsd === null ? 'unpriced' : call.usageSource,
-          usageSource: call.usageSource,
-          latencyMs: call.latencyMs,
-          status: 'ok',
-          errorMessage: null,
+    if (parsed.data.decomposeWithModelId || parsed.data.manualTasks.length === 0) {
+      const decomposition = await decomposeObjectiveWithFallback(parsed.data.title, parsed.data.description, parsed.data.decomposeWithModelId);
+      plannedItems = decomposition.items;
+      if (plannedItems.length > 0) {
+        decompositionMode = 'provider-decomposed';
+        decomposedByModelId = decomposition.modelId;
+        const ids = plannedItems.map(() => 'tsk_' + crypto.randomUUID().slice(0, 10));
+        plannedItems.forEach((item, index) => {
+          createdTasks.push({
+            id: ids[index], objectiveId, title: item.title, description: item.description, status: 'queued',
+            assignedAgentId: null,
+            dependsOnTaskIds: item.dependsOnIndexes.map((dependency) => ids[dependency]),
+            requiredRole: item.requiredRole, inputTokens: 0, outputTokens: 0, lastError: null,
+            createdAt: now, updatedAt: now, completedAt: null, result: null, attemptCount: 0,
+            maxAttempts: getRetryBudget(state.settings.runtime.retryMaxAttempts),
+          });
         });
-        try {
-          const items = parseDecomposedTasks(call.text);
-          if (items.length > 0) {
-            decompositionMode = 'provider-decomposed';
-            decomposedByModelId = model.id;
-            const ids = items.map(() => `tsk_${crypto.randomUUID().slice(0, 10)}`);
-            items.forEach((item, index) => {
-              createdTasks.push({
-                id: ids[index],
-                objectiveId,
-                title: item.title,
-                description: item.description,
-                status: 'queued',
-                assignedAgentId: null,
-                dependsOnTaskIds: item.dependsOnIndexes
-                  .filter((dep) => dep !== index && dep < index)
-                  .map((dep) => ids[dep]),
-                requiredRole: item.requiredRole,
-                inputTokens: 0,
-                outputTokens: 0,
-                lastError: null,
-                createdAt: now,
-                updatedAt: now,
-                completedAt: null,
-              });
-            });
-          } else {
-            decompositionError = 'Model response did not contain a valid JSON task array.';
-          }
-        } catch {
-          decompositionError = 'Could not parse JSON task list returned by model.';
-        }
       } else {
-        if (call.rateLimited) {
-          cred.rateLimitHits += 1;
-          cred.status = 'rate-limited';
-        } else {
-          cred.failedRequests += 1;
-          cred.status = 'error';
-        }
-        cred.lastError = call.error;
-        decompositionError = call.error;
-        store.recordUsage({
-          provider: cred.provider,
-          credentialId: cred.id,
-          modelId: model.modelId,
-          agentId: null,
-          taskId: null,
-          inputTokens: 0,
-          outputTokens: 0,
-          cachedTokens: 0,
-          totalTokens: 0,
-          costUsd: null,
-          costSource: 'unpriced',
-          usageSource: 'locally-estimated',
-          latencyMs: call.latencyMs,
-          status: call.rateLimited ? 'rate-limited' : 'error',
-          errorMessage: call.error,
-        });
-        store.recordActivity({
-          type: call.rateLimited ? 'provider.rate-limit' : 'provider.error',
-          severity: call.rateLimited ? 'warning' : 'error',
-          summary: `Objective decomposition failed via ${model.displayName}`,
-          detail: call.error,
-          provider: cred.provider,
-          modelId: model.modelId,
-          credentialId: cred.id,
-        });
+        decompositionError = decomposition.error;
       }
     }
 
     if (createdTasks.length === 0 && parsed.data.manualTasks.length > 0) {
       for (const item of parsed.data.manualTasks) {
         createdTasks.push({
-          id: `tsk_${crypto.randomUUID().slice(0, 10)}`,
-          objectiveId,
-          title: item.title,
-          description: item.description,
-          status: 'queued',
-          assignedAgentId: null,
-          dependsOnTaskIds: [],
-          requiredRole: item.requiredRole,
-          inputTokens: 0,
-          outputTokens: 0,
-          lastError: null,
-          createdAt: now,
-          updatedAt: now,
-          completedAt: null,
+          id: 'tsk_' + crypto.randomUUID().slice(0, 10), objectiveId, title: item.title, description: item.description,
+          status: 'queued', assignedAgentId: null, dependsOnTaskIds: [], requiredRole: item.requiredRole,
+          inputTokens: 0, outputTokens: 0, lastError: null, createdAt: now, updatedAt: now, completedAt: null,
+          result: null, attemptCount: 0, maxAttempts: Math.max(1, state.settings.runtime.retryMaxAttempts + 1),
         });
       }
+      plannedItems = parsed.data.manualTasks.map((item) => ({ ...item, requiredRole: item.requiredRole, dependsOnIndexes: [] }));
     }
 
+    const coordinatorPlan = plannedItems.slice(0, 12).map((item, index) => ({
+      index,
+      title: item.title,
+      description: item.description.slice(0, 500),
+      requiredRole: item.requiredRole,
+      dependsOnIndexes: item.dependsOnIndexes.filter((dependency) => dependency < 12),
+    }));
+    const planDescription = coordinatorPlan.length > 0
+      ? JSON.stringify(coordinatorPlan) + (plannedItems.length > coordinatorPlan.length ? '\nAdditional plan items were omitted from this compact brief; derive any missing work from the objective and acceptance criteria.' : '')
+      : 'No valid initial plan was produced. Create a complete plan from the objective brief, then delegate it to specialist agents.';
+    const coordinatorTask: TaskRecord = {
+      id: 'tsk_' + crypto.randomUUID().slice(0, 10),
+      objectiveId,
+      title: ('Coordinate objective: ' + parsed.data.title).slice(0, 160),
+      description: [
+        'You are responsible for coordinating this objective from start to finish.',
+        'Objective brief: ' + parsed.data.description,
+        'Proposed work plan (JSON): ' + planDescription,
+        'Delegate each planned work item using delegate_task. Create tasks in dependency order and use the task IDs returned by delegation to set downstream dependencies. Delegate independent research, review and test work to Helpers by setting useHelperPool=true when appropriate. Share relevant context with send_message. Once every required work item has been delegated, call finalize_objective exactly once.',
+      ].join('\n\n'),
+      status: 'queued', assignedAgentId: null, dependsOnTaskIds: [], requiredRole: 'coordinator',
+      inputTokens: 0, outputTokens: 0, lastError: null, createdAt: now, updatedAt: now, completedAt: null,
+      result: null, attemptCount: 0, maxAttempts: Math.max(1, state.settings.runtime.retryMaxAttempts + 1),
+    };
+    createdTasks.splice(0, createdTasks.length, coordinatorTask);
     const objective: ObjectiveRecord = {
       id: objectiveId,
       title: parsed.data.title,
@@ -1296,7 +1347,7 @@ async function startServer(): Promise<void> {
     store.recordActivity({
       type: 'objective.created',
       summary: `Created objective "${objective.title}"`,
-      detail: `${createdTasks.length} task(s) created (${decompositionMode}).`,
+      detail: `Coordinator task created; ${plannedItems.length} proposed work item(s) available (${decompositionMode}).${decompositionError ? ' Decomposition fallback: ' + decompositionError : ''}`,
     });
     store.commit();
     res.status(201).json({
@@ -1314,6 +1365,11 @@ async function startServer(): Promise<void> {
       return;
     }
     const state = store.getState();
+    const dependencyValidation = validateTaskDependencies(state.tasks, parsed.data.objectiveId, null, parsed.data.dependsOnTaskIds);
+    if (!dependencyValidation.valid) {
+      res.status(400).json({ error: dependencyValidation.error });
+      return;
+    }
     const now = new Date().toISOString();
     const task: TaskRecord = {
       id: `tsk_${crypto.randomUUID().slice(0, 10)}`,
@@ -1376,6 +1432,13 @@ async function startServer(): Promise<void> {
     if (!task) {
       res.status(404).json({ error: 'Task not found.' });
       return;
+    }
+    if (parsed.data.dependsOnTaskIds !== undefined) {
+      const dependencyValidation = validateTaskDependencies(state.tasks, task.objectiveId, task.id, parsed.data.dependsOnTaskIds);
+      if (!dependencyValidation.valid) {
+        res.status(400).json({ error: dependencyValidation.error });
+        return;
+      }
     }
     const now = new Date().toISOString();
     const prevStatus: TaskStatus = task.status;

@@ -1,0 +1,155 @@
+import path from 'node:path';
+import type { AgentInstance, AgentMessageRecord, TaskRecord, WorkspaceFileLock } from '../src/shared/types.ts';
+
+export function normalizeWorkspaceLockPath(input: string, platform = process.platform): string | null {
+  const raw = input.trim();
+  if (!raw || raw.includes('\0') || path.isAbsolute(raw) || path.win32.isAbsolute(raw) || /^[A-Za-z]:/.test(raw)) return null;
+  const portable = raw.replace(/\\/g, '/');
+  if (portable.split('/').some((segment) => segment === '..')) return null;
+  const normalized = path.posix.normalize(portable).replace(/^\.\//, '');
+  if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../')) return null;
+  return platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
+
+export function validateTaskDependencies(
+  tasks: TaskRecord[],
+  objectiveId: string | null,
+  taskId: string | null,
+  dependencyIds: string[],
+): { valid: boolean; error: string | null } {
+  if (new Set(dependencyIds).size !== dependencyIds.length) {
+    return { valid: false, error: 'Task dependencies cannot contain duplicates.' };
+  }
+  const scoped = tasks.filter((task) => task.objectiveId === objectiveId);
+  const byId = new Map(scoped.map((task) => [task.id, task]));
+  for (const dependencyId of dependencyIds) {
+    if (dependencyId === taskId) return { valid: false, error: 'A task cannot depend on itself.' };
+    if (!byId.has(dependencyId)) return { valid: false, error: 'Dependencies must reference tasks in the same objective.' };
+    const visited = new Set<string>();
+    const reachesCurrent = (id: string): boolean => {
+      if (id === taskId) return true;
+      if (visited.has(id)) return false;
+      visited.add(id);
+      const item = byId.get(id);
+      return Boolean(item?.dependsOnTaskIds.some(reachesCurrent));
+    };
+    if (taskId && reachesCurrent(dependencyId)) {
+      return { valid: false, error: 'Dependency would create a task cycle.' };
+    }
+  }
+  return { valid: true, error: null };
+}
+
+export function visibleAgentMessages(
+  messages: AgentMessageRecord[],
+  objectiveId: string | null,
+  recipientAgentId: string,
+  limit = 30,
+): AgentMessageRecord[] {
+  return messages
+    .filter((message) =>
+      message.objectiveId === objectiveId &&
+      (!message.toAgentId || message.toAgentId === recipientAgentId || message.fromAgentId === recipientAgentId),
+    )
+    .slice(0, Math.max(0, Math.min(200, limit)));
+}
+
+export function evaluateTaskDependencies(
+  task: TaskRecord,
+  tasks: TaskRecord[],
+): { ready: boolean; blockedBy: string | null } {
+  if (!task.dependsOnTaskIds.length) return { ready: true, blockedBy: null };
+  const dependencies = task.dependsOnTaskIds.map((id) => tasks.find((item) => item.id === id));
+  const failed = dependencies.find((dependency) => !dependency || dependency.status === 'failed' || dependency.status === 'blocked');
+  if (task.runAfterFailures) {
+    const allTerminal = dependencies.every((dependency) =>
+      !dependency || dependency.status === 'completed' || dependency.status === 'failed' || dependency.status === 'blocked',
+    );
+    return { ready: allTerminal, blockedBy: null };
+  }
+  if (failed) {
+    const title = failed?.title ?? 'missing dependency';
+    return { ready: false, blockedBy: title };
+  }
+  return { ready: dependencies.every((dependency) => dependency?.status === 'completed'), blockedBy: null };
+}
+
+export function dependencyResultContext(tasks: TaskRecord[], task: TaskRecord, maxChars = 10000): string {
+  const dependencies = task.dependsOnTaskIds
+    .map((id) => tasks.find((item) => item.id === id))
+    .filter((item): item is TaskRecord => Boolean(item));
+  if (!dependencies.length) return 'None';
+  const entries: string[] = [];
+  let remaining = Math.max(0, maxChars);
+  for (const item of dependencies) {
+    if (remaining <= 0) break;
+    const line = '- ' + item.title + ' [' + item.status + ']: ' +
+      (item.result ?? item.lastError ?? 'No result recorded.').slice(0, Math.min(2000, remaining));
+    entries.push(line);
+    remaining -= line.length + 1;
+  }
+  return entries.join('\n') + (dependencies.length > entries.length ? '\n[Additional dependency results omitted to fit the context budget.]' : '');
+}
+
+export function canAcquireWorkspaceMutationLease(locks: WorkspaceFileLock[], taskId: string): boolean {
+  return !locks.some((lock) => lock.taskId !== taskId);
+}
+
+export function canWriteWithWorkspaceLease(locks: WorkspaceFileLock[], taskId: string): boolean {
+  return !locks.some((lock) => lock.path === '__workspace_mutation__' && lock.taskId !== taskId);
+}
+
+export function canAcquireWorkspaceLock(
+  locks: WorkspaceFileLock[],
+  lockPath: string,
+  taskId: string,
+): boolean {
+  const existing = locks.find((lock) => lock.path === lockPath);
+  return !existing || existing.taskId === taskId;
+}
+
+export function validatePlanDependencyIndexes(
+  taskCount: number,
+  taskIndex: number,
+  dependencies: number[],
+): string | null {
+  if (new Set(dependencies).size !== dependencies.length) return 'Task dependencies cannot contain duplicates.';
+  for (const dependency of dependencies) {
+    if (!Number.isInteger(dependency) || dependency < 0 || dependency >= taskCount || dependency >= taskIndex) {
+      return 'Task dependency indexes must point to an earlier task in the same plan.';
+    }
+  }
+  return null;
+}
+
+export function getRetryBudget(retryMaxAttempts: number): number {
+  return Math.max(1, Math.min(11, Math.floor(retryMaxAttempts) + 1));
+}
+
+export function recoverInterruptedWork(
+  tasks: TaskRecord[],
+  agents: AgentInstance[],
+  locks: WorkspaceFileLock[],
+): boolean {
+  let changed = false;
+  for (const task of tasks) {
+    if (task.status === 'in-progress') {
+      task.status = 'queued';
+      task.assignedAgentId = null;
+      task.lastError = 'Recovered after runtime restart; returned to queue.';
+      changed = true;
+    }
+  }
+  for (const agent of agents) {
+    if (agent.status !== 'offline' && agent.status !== 'retiring') {
+      if (agent.status !== 'idle' || agent.currentTaskId !== null) changed = true;
+      agent.status = 'idle';
+      agent.currentTaskId = null;
+    }
+  }
+  if (locks.length > 0) {
+    locks.splice(0, locks.length);
+    changed = true;
+  }
+  return changed;
+}

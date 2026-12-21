@@ -76,6 +76,23 @@ npm run agentic -- work list
 
 Set `AGENTIC_URL` to use a different server URL. `AGENTIC_API_TOKEN` is automatically sent by the CLI when configured.
 
+## Collaborative multi-agent orchestration
+
+Objectives are executed through a dedicated Coordinator task. The Coordinator delegates bounded subtasks to specialist roles, can request independent Helper-pool executions, and queues a final synthesis task that waits for delegated work to finish.
+
+- Agent findings, questions, status updates, and task results are persisted as objective-scoped messages.
+- Completed dependency results and relevant shared messages are injected into downstream task context.
+- Delegated task dependencies are validated; self-dependencies, missing cross-objective dependencies, duplicates, and cycles are rejected.
+- Helper-pool tasks are independent task executions that prefer models assigned the shared Helper role. Normal role selection and model failover remain available.
+- Project writes acquire per-file task leases. A different task cannot overwrite a leased file until the owning task completes or fails. Build, lint, test, and dependency-install commands acquire a workspace-wide mutation lease so they cannot race with file edits. Leases are released on task termination and cleared after runtime recovery.
+- Provider execution uses the configured retry budget, bounded backoff, and model fallback. Known non-retryable client errors are not repeatedly sent to the same model.
+- Tasks whose dependencies fail are marked blocked instead of remaining queued indefinitely. Final synthesis waits until delegated tasks are terminal, including failed/blocked tasks, and reports incomplete work rather than silently hanging.
+- On restart, interrupted tasks are returned to the queue when persistent recovery is enabled; stale agents and file leases are reset.
+
+Agent communication history is available in the dashboard snapshot and through `GET /api/objectives/:id/messages` and `GET /api/tasks/:id/messages`.
+
+The Coordinator, delegation tools, and shared-context flow are model-driven. A provider that repeatedly ignores tool instructions can still fail; Agentic records that failure rather than marking the objective complete. Full end-to-end provider/runtime HTTP integration tests remain a separate validation target.
+
 ## Security configuration
 
 - The server binds to `127.0.0.1` by default.
@@ -97,4 +114,4 @@ npm test
 npm run build
 ```
 
-The test command runs the shared logic suite plus vault failure-mode and project-executor path/symlink regression tests. Full HTTP server-route integration coverage remains outstanding.
+The test command runs shared logic, vault failure-mode, project-executor path/symlink, web safety, and collaboration regression suites. Full HTTP server-route/provider integration coverage remains outstanding.
