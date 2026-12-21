@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { store } from './store.ts';
+import { readProjectFile, writeProjectFile } from './project-executor.ts';
+
+test('project executor enforces scoped reads, writes, and symlink safety', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'agentic-project-test-'));
+  const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'agentic-project-outside-'));
+  const settings = store.getState().settings;
+  const originalRoot = settings.projectRootPath;
+  const originalRead = settings.projectPermissions.allowFileReads;
+  const originalWrite = settings.projectPermissions.allowFileWrites;
+
+  try {
+    settings.projectRootPath = root;
+    settings.projectPermissions.allowFileReads = true;
+    settings.projectPermissions.allowFileWrites = true;
+
+    const written = await writeProjectFile('src/example.ts', 'export const value = 42;');
+    assert.equal(written.path, 'src/example.ts');
+    assert.equal(written.bytes, Buffer.byteLength('export const value = 42;', 'utf8'));
+    assert.equal((await readProjectFile('src/example.ts')).content, 'export const value = 42;');
+
+    await assert.rejects(() => readProjectFile('../outside.txt'), /relative project path|permitted project file scope/i);
+    await assert.rejects(() => writeProjectFile('.env', 'SECRET=value'), /permitted project file scope/i);
+
+    settings.projectPermissions.allowFileWrites = false;
+    await assert.rejects(() => writeProjectFile('blocked.txt', 'nope'), /disabled in Settings/i);
+    settings.projectPermissions.allowFileWrites = true;
+
+    if (process.platform !== 'win32') {
+      const outsideTarget = path.join(outside, 'target.txt');
+      await fs.writeFile(outsideTarget, 'outside');
+      await fs.symlink(outsideTarget, path.join(root, 'linked.txt'));
+      await assert.rejects(() => writeProjectFile('linked.txt', 'overwrite'), /symlinks/i);
+
+      await fs.symlink(path.join(outside, 'missing.txt'), path.join(root, 'broken-link.txt'));
+      await assert.rejects(() => writeProjectFile('broken-link.txt', 'escape'), /symlinks/i);
+      assert.equal(await fs.readFile(outsideTarget, 'utf8'), 'outside');
+    }
+  } finally {
+    settings.projectRootPath = originalRoot;
+    settings.projectPermissions.allowFileReads = originalRead;
+    settings.projectPermissions.allowFileWrites = originalWrite;
+    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(outside, { recursive: true, force: true });
+  }
+});
