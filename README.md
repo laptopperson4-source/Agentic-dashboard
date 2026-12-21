@@ -80,6 +80,8 @@ Set `AGENTIC_URL` to use a different server URL. `AGENTIC_API_TOKEN` is automati
 
 For higher-relevance agent research, set `TAVILY_API_KEY` in the project-root `.env` file. Tavily's free Researcher plan currently includes 1,000 API credits per month and does not require a credit card. Agentic uses the basic search depth by default and does not request generated answers or full-page extraction. Without this key, search falls back to DuckDuckGo HTML and Bing RSS; those public endpoints may be rate-limited, and Agentic now rejects weak matches rather than returning unrelated pages. Never commit the real `.env` file or API key.
 
+Agent tasks can use the same research pipeline directly: search the public web, open public HTTPS source pages, and watch public YouTube videos. For video watching, Agentic sends the canonical YouTube video URL as a video input to an enabled Google Gemini model with vision capability; it does not download or re-host YouTube media. The video must be public or owned by the Google account used for the configured Gemini access. Video URL input is currently YouTube-only; other platform pages can be searched and opened, but are not yet passed to video perception.
+
 ## Collaborative multi-agent orchestration
 
 Objectives are executed through a dedicated Coordinator task. The Coordinator delegates bounded subtasks to specialist roles, can request independent Helper-pool executions, and queues a final synthesis task that waits for delegated work to finish.
