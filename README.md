@@ -7,7 +7,8 @@ Agentic Systems is a local-first multi-agent development workspace with a browse
 - Node.js 22 or later
 - npm
 - Git (required for Git-backed skill imports and Git project commands)
-- FFmpeg (required for video frame and audio extraction)
+- FFmpeg and FFprobe (required for video frame and audio extraction)
+- yt-dlp (required for online video retrieval; on Windows install with `py -m pip install -U yt-dlp`)
 
 ## Development
 
@@ -80,7 +81,9 @@ Set `AGENTIC_URL` to use a different server URL. `AGENTIC_API_TOKEN` is automati
 
 For higher-relevance agent research, set `TAVILY_API_KEY` in the project-root `.env` file. Tavily's free Researcher plan currently includes 1,000 API credits per month and does not require a credit card. Agentic uses the basic search depth by default and does not request generated answers or full-page extraction. Without this key, search falls back to DuckDuckGo HTML and Bing RSS; those public endpoints may be rate-limited, and Agentic now rejects weak matches rather than returning unrelated pages. Never commit the real `.env` file or API key.
 
-Agent tasks can use the same research pipeline directly: search the public web, open public HTTPS source pages, and watch public YouTube videos. For video watching, Agentic sends the canonical YouTube video URL as a video input to an enabled Google Gemini model with vision capability; it does not download or re-host YouTube media. The video must be publicly accessible to the Gemini API key; private and unlisted videos are not supported by this API-key integration. Google documents YouTube URL input as a preview feature and limits each request to one YouTube video. Video URL input is currently YouTube-only; other platform pages can be searched and opened, but are not yet passed to video perception.
+Agent tasks can use the same research pipeline directly: search the public web, open public HTTPS source pages, and watch online videos. For `watch_video`, Agentic uses the local `yt-dlp` executable to retrieve a supported public video, then FFmpeg/FFprobe extract up to 12 timestamped frames across the full clip and up to ten minutes of mono audio. A configured vision-capable model analyzes the frames; a configured transcription model such as Whisper transcribes the audio. Gemini is not required.
+
+The initial source allowlist includes YouTube, Vimeo, Dailymotion, Twitch, TikTok, Instagram, Facebook, X, Reddit, Streamable and Bilibili. Processing is bounded to videos up to 20 minutes and 150 MB. Videos requiring sign-in, DRM, or access-control circumvention are not supported. yt-dlp and FFmpeg must be installed and available on PATH. Only retrieve and process videos where you have the right and the platform permits it; Agentic does not bypass access controls.
 
 ## Collaborative multi-agent orchestration
 
