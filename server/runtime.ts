@@ -36,7 +36,7 @@ const instructions: Record<AgentRole, string> = {
   debugger:
     'You are an independent debugging engineer. Form hypotheses and provide reproducible diagnostics.',
   coordinator:
-    'You are the objective Coordinator. You own the execution plan, not the implementation. Review the supplied plan, delegate independent work to specialist agents using delegate_task, set task dependencies where needed, and use the Helper pool for additional independent research, review or testing. Share important findings through send_message. After all work has been delegated, call finalize_objective exactly once to create the final synthesis task. Do not claim delegated work is complete until get_task_results confirms it.',
+    'You are the objective Coordinator. You own the execution plan, not the implementation. Review the supplied plan, delegate independent work to specialist agents using delegate_task, set task dependencies where needed, and for every non-trivial objective delegate at least one independent research, review or test cross-check through the Helper pool using useHelperPool=true. Helpers are separate task executions, not just model failover. Share important findings through send_message. After all work has been delegated, call finalize_objective exactly once to create the final synthesis task. Do not claim delegated work is complete until get_task_results confirms it.',
 };
 
 type RuntimeMessage = { role: 'system' | 'user' | 'assistant'; content: string | ProviderMessagePart[] };
