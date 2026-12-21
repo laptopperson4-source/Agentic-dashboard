@@ -61,6 +61,14 @@ async function probeVideoDuration(inputPath: string): Promise<number> {
   });
 }
 
+export function buildVideoFrameTimestamps(durationSeconds: number, maxFrames = 12, intervalSeconds = 5): number[] {
+  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) return [];
+  const boundedMax = Math.max(1, Math.min(12, Math.floor(maxFrames) || 12));
+  const boundedInterval = Math.max(1, intervalSeconds);
+  const count = Math.max(1, Math.min(boundedMax, Math.ceil(durationSeconds / boundedInterval)));
+  return Array.from({ length: count }, (_, index) => Math.round((durationSeconds * index / count) * 1000));
+}
+
 async function prepareVideoAtPath(inputPath: string, label: string): Promise<{ path: string; mediaType: string; parts: PerceptionPart[]; note: string; durationSeconds: number }> {
   const stat = await fs.stat(inputPath);
   if (!stat.isFile() || stat.size <= 0) throw new Error('The video file is empty or invalid.');
@@ -69,7 +77,8 @@ async function prepareVideoAtPath(inputPath: string, label: string): Promise<{ p
   const durationSeconds = await probeVideoDuration(inputPath);
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agentic-video-'));
   try {
-    const frameCount = Math.max(1, Math.min(12, Math.ceil(durationSeconds / 5)));
+    const frameTimestamps = buildVideoFrameTimestamps(durationSeconds);
+    const frameCount = frameTimestamps.length;
     const pattern = path.join(tempDir, 'frame-%03d.jpg');
     const fps = frameCount + '/' + durationSeconds.toFixed(3);
     await runFfmpeg([
@@ -77,7 +86,7 @@ async function prepareVideoAtPath(inputPath: string, label: string): Promise<{ p
       '-vf', 'fps=' + fps + ',scale=1280:-2:force_original_aspect_ratio=decrease',
       '-frames:v', String(frameCount), '-q:v', '3', pattern,
     ]);
-    const frames = (await fs.readdir(tempDir)).filter(name => /^frame-\\d{3}\\.jpg$/.test(name)).sort();
+    const frames = (await fs.readdir(tempDir)).filter(name => /^frame-\d{3}\.jpg$/.test(name)).sort();
     if (!frames.length) throw new Error('No video frames could be extracted.');
 
     const parts: PerceptionPart[] = [];
@@ -87,7 +96,7 @@ async function prepareVideoAtPath(inputPath: string, label: string): Promise<{ p
         kind: 'image',
         mimeType: 'image/jpeg',
         data: data.toString('base64'),
-        timestampMs: Math.round((durationSeconds * i / frameCount) * 1000),
+        timestampMs: frameTimestamps[i] ?? 0,
       });
     }
 
