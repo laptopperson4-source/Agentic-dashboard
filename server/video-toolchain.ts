@@ -14,6 +14,8 @@ interface VideoToolManifest {
   schemaVersion: number;
   platform: string;
   arch: string;
+  ytDlpVersion: string;
+  ffmpegVersion: string;
   files: {
     ytDlp: string;
     ffmpeg: string;
@@ -25,13 +27,25 @@ export function getVideoToolInstallDirectory(): string {
   return path.join(os.homedir(), '.agentic', 'tools', 'video', process.platform + '-' + process.arch);
 }
 
+const CURRENT_YTDLP_VERSION = '2026.12.12';
+const CURRENT_FFMPEG_VERSION: Record<string, string> = {
+  'win32-x64': '8.1.2',
+  'win32-arm64': '8.1.2 (x64 under Windows emulation)',
+  'darwin-x64': '8.1.2',
+  'darwin-arm64': '8.1.2',
+  'linux-x64': 'n9.1',
+  'linux-arm64': 'n9.1',
+};
+
 export function resolveVideoToolPaths(root: string, manifest: unknown): VideoToolPaths | null {
   if (!manifest || typeof manifest !== 'object') return null;
   const value = manifest as Partial<VideoToolManifest>;
   if (
-    value.schemaVersion !== 1 ||
+    value.schemaVersion !== 2 ||
     value.platform !== process.platform ||
     value.arch !== process.arch ||
+    value.ytDlpVersion !== CURRENT_YTDLP_VERSION ||
+    value.ffmpegVersion !== CURRENT_FFMPEG_VERSION[process.platform + '-' + process.arch] ||
     !value.files ||
     typeof value.files !== 'object'
   ) return null;
