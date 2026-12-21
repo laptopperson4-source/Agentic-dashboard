@@ -36,7 +36,7 @@ import {
   validateProviderBaseUrl,
 } from './src/shared/logic.ts';
 import { store } from './server/store.ts';
-import { deleteSecret, getSecret, hasSecret, setSecret } from './server/vault.ts';
+import { deleteSecret, getSecret, setSecret } from './server/vault.ts';
 import { runAgentCompletionCall, runObjectiveDecompositionCall, verifyAndDiscoverProvider, type ProviderMessagePart } from './server/providers.ts';
 import { prepareProjectMedia } from './server/media-perception.ts';
 import { agentRuntime } from './server/runtime.ts';
@@ -1709,7 +1709,7 @@ async function startServer(): Promise<void> {
     }
     const state = store.getState();
     const backupCredentials = backup.credentials as ProviderCredential[];
-    const restorableCredentials = backupCredentials.filter((item) => hasSecret(item.id));
+    const restorableCredentials = backupCredentials.filter((item) => getSecret(item.id) !== null);
     const credentialIds = new Set(restorableCredentials.map((item) => item.id));
     const preview = {
       credentials: restorableCredentials.length,
