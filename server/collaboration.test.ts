@@ -26,6 +26,7 @@ test('workspace lock paths normalize consistently and reject unsafe paths', () =
   assert.equal(normalizeWorkspaceLockPath('src/../../outside.txt', 'linux'), null);
   assert.equal(normalizeWorkspaceLockPath('/etc/passwd', 'linux'), null);
   assert.equal(normalizeWorkspaceLockPath('C:\\Windows\\system.ini', 'win32'), null);
+  assert.equal(normalizeWorkspaceLockPath('C:relative\\file.txt', 'win32'), null);
   assert.equal(normalizeWorkspaceLockPath('', 'linux'), null);
 });
 
