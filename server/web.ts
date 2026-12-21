@@ -146,7 +146,7 @@ export async function searchWeb(query: string, limit = 8) {
   const url = new URL('https://html.duckduckgo.com/html/');
   url.searchParams.set('q', clean);
   const { response } = await safeFetch(url.toString(), 'text/html');
-  if (!response.ok) throw new Error(\`Search provider returned HTTP \${response.status}.\`);
+  if (!response.ok) throw new Error('Search provider returned HTTP ' + response.status + '.');
   const html = (await readBounded(response, MAX_PAGE_BYTES)).toString('utf8');
   const extracted = parseDuckDuckGoResults(html, limit);
   if (extracted.length === 0 && /anomaly-modal|captcha|challenge|unfortunately, bots/i.test(html)) {
