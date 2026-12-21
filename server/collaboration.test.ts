@@ -5,6 +5,7 @@ import {
   canAcquireWorkspaceMutationLease,
   canWriteWithWorkspaceLease,
   dependencyResultContext,
+  evaluateTaskDependencies,
   getRetryBudget,
   normalizeWorkspaceLockPath,
   recoverInterruptedWork,
@@ -85,6 +86,17 @@ test('decomposition dependency indexes must form a forward-safe ordered plan', (
   assert.ok(validatePlanDependencyIndexes(3, 1, [1]));
   assert.ok(validatePlanDependencyIndexes(3, 2, [0, 0]));
   assert.ok(validatePlanDependencyIndexes(3, 2, [-1]));
+});
+
+test('failed dependencies block normal work but allow final synthesis after all tasks are terminal', () => {
+  const failed = { ...task('failed'), status: 'failed' as const, lastError: 'provider failed' };
+  const running = { ...task('running'), status: 'in-progress' as const };
+  const normal = { ...task('normal', ['failed']), status: 'queued' as const };
+  assert.deepEqual(evaluateTaskDependencies(normal, [failed, normal]), { ready: false, blockedBy: 'failed' });
+  const synthesis = { ...task('synthesis', ['failed', 'running']), status: 'queued' as const, runAfterFailures: true };
+  assert.deepEqual(evaluateTaskDependencies(synthesis, [failed, running, synthesis]), { ready: false, blockedBy: null });
+  const terminal = { ...running, status: 'blocked' as const };
+  assert.deepEqual(evaluateTaskDependencies(synthesis, [failed, terminal, synthesis]), { ready: true, blockedBy: null });
 });
 
 test('retry budget includes the initial attempt and is bounded', () => {
