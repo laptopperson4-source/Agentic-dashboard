@@ -108,7 +108,15 @@ async function isAlreadyInstalled() {
   const root = getInstallDirectory();
   try {
     const manifest = JSON.parse(await fs.readFile(path.join(root, 'manifest.json'), 'utf8'));
-    if (manifest.schemaVersion !== 1 || manifest.platform !== process.platform || manifest.arch !== process.arch) return false;
+    const ffmpegAsset = FFMPEG_ASSETS[key];
+    if (
+      !ffmpegAsset ||
+      manifest.schemaVersion !== 2 ||
+      manifest.platform !== process.platform ||
+      manifest.arch !== process.arch ||
+      manifest.ytDlpVersion !== YTDLP_VERSION ||
+      manifest.ffmpegVersion !== ffmpegAsset.version
+    ) return false;
     const files = manifest.files;
     if (!files || typeof files.ytDlp !== 'string' || typeof files.ffmpeg !== 'string' || typeof files.ffprobe !== 'string') return false;
     const resolve = relative => {
@@ -237,7 +245,7 @@ async function install() {
     await verifyExecutable(ffprobePath, ['-version'], 'FFprobe');
 
     const manifest = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       platform: process.platform,
       arch: process.arch,
       ytDlpVersion: YTDLP_VERSION,
