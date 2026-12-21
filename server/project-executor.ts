@@ -40,6 +40,14 @@ async function resolveTarget(relativePath: string, forWrite = false): Promise<st
     if (!forWrite) throw new Error('Project path does not exist.');
     throw new Error('Parent directory must already exist inside the project root.');
   }
+  if (forWrite) {
+    try {
+      const targetStat = await fs.lstat(target);
+      if (targetStat.isSymbolicLink()) throw new Error('Writing through symlinks is not permitted.');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
   try {
     const actual = await fs.realpath(target);
     if (actual !== root && !actual.startsWith(root + path.sep)) throw new Error('Symlink target escaped the configured project root.');

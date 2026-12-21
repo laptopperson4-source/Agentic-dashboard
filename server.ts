@@ -1661,6 +1661,91 @@ async function startServer(): Promise<void> {
     }
   });
 
+  // Project workspace selection and initialization
+  app.post('/api/project/open', (req, res) => {
+    if (!isLocalProjectRequest(req)) {
+      res.status(403).json({ error: 'Project selection is restricted to local requests.' });
+      return;
+    }
+    const parsed = z.object({ path: z.string().trim().min(1).max(2000) }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'A project directory path is required.' });
+      return;
+    }
+    try {
+      const resolved = fs.realpathSync(path.resolve(parsed.data.path));
+      if (!fs.statSync(resolved).isDirectory()) {
+        res.status(400).json({ error: 'The selected project path is not a directory.' });
+        return;
+      }
+      const state = store.getState();
+      const previous = state.settings.projectRootPath;
+      state.settings.projectRootPath = resolved;
+      store.recordActivity({
+        type: 'config.updated',
+        summary: 'Active project workspace changed',
+        detail: `Project root changed from ${previous} to ${resolved}.`,
+      });
+      store.commit();
+      res.json({ projectRootPath: resolved });
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Could not open the selected project directory.' });
+    }
+  });
+
+  app.post('/api/project/init', async (req, res) => {
+    if (!isLocalProjectRequest(req)) {
+      res.status(403).json({ error: 'Project initialization is restricted to local requests.' });
+      return;
+    }
+    if (!store.getState().settings.projectPermissions.allowFileWrites) {
+      res.status(403).json({ error: 'Project file writes are disabled in Settings.' });
+      return;
+    }
+    const parsed = z.object({ template: z.enum(['default']).optional().default('default') }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid project initialization template.' });
+      return;
+    }
+    try {
+      const root = fs.realpathSync(path.resolve(store.getState().settings.projectRootPath));
+      const agenticDir = path.join(root, '.agentic');
+      fs.mkdirSync(agenticDir, { recursive: true });
+      const guidancePath = path.join(agenticDir, 'AGENTIC.md');
+      if (fs.existsSync(guidancePath)) {
+        res.status(409).json({ error: '.agentic/AGENTIC.md already exists. It was not overwritten.' });
+        return;
+      }
+      const content = `# Agentic Project Guidance
+
+This file contains project-specific instructions for Agentic Systems.
+
+## Project conventions
+
+- Inspect the existing project structure and conventions before editing.
+- Prefer focused changes that solve the requested task without unrelated refactoring.
+- Preserve existing public interfaces unless a change is required.
+- Run relevant tests, lint, and build checks after implementation.
+- Do not expose secrets, credentials, environment files, or private keys.
+- Report assumptions, blockers, and verification results accurately.
+
+## Project-specific instructions
+
+Add architecture decisions, coding standards, test commands, and important constraints below.
+`;
+      const written = await writeProjectFile('.agentic/AGENTIC.md', content);
+      store.recordActivity({
+        type: 'config.updated',
+        summary: 'Initialized Agentic project guidance',
+        detail: 'Created .agentic/AGENTIC.md using the ' + parsed.data.template + ' template.',
+      });
+      store.commit();
+      res.status(201).json({ ...written, template: parsed.data.template });
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Project initialization failed.' });
+    }
+  });
+
   // Scoped project workspace tools
   app.get('/api/project/files', async (req, res) => {
     if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Project tools are restricted to local requests.' }); return; }

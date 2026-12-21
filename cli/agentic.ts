@@ -241,7 +241,12 @@ Commands:
   health                               Check backend health
   runtime info                         Show runtime state and execution settings
   runtime health                       Check backend health and runtime availability
+  project list                         Show the currently selected workspace
+  project open <project-path>           Set the active project workspace
+  project switch <project-path>         Switch the active workspace (alias for open)
   project info                         Show the configured project workspace
+  project scan                          Inspect root files and common project manifests
+  project init [--template default]     Create .agentic/AGENTIC.md without overwriting an existing file
   project files list [path]            List files in the configured project workspace
   project files read <path>            Read a permitted project file
   project files write <path> --content <text>
@@ -428,6 +433,69 @@ async function main(): Promise<void> {
   }
 
   if (cmd === 'project') {
+    if (!sub || sub === 'list') {
+      const snap = await apiRequest<DashboardSnapshot>('/api/state');
+      const project = { id: 'active', path: snap.settings.projectRootPath, active: true };
+      out([project], () => process.stdout.write(`active  ${project.path}\n`));
+      return;
+    }
+    if (sub === 'open' || sub === 'switch') {
+      const projectPath = positionals[2];
+      if (!projectPath) throw new Error(`Usage: agentic project ${sub} <project-path>`);
+      const result = await apiRequest<{ projectRootPath: string }>('/api/project/open', {
+        method: 'POST',
+        body: JSON.stringify({ path: path.resolve(projectPath) }),
+      });
+      out(result, () => process.stdout.write(`Active project workspace: ${result.projectRootPath}\n`));
+      return;
+    }
+    if (sub === 'scan') {
+      const listing = await apiRequest<{ root: string; entries: Array<{ name: string; path: string; type: 'file' | 'directory'; size: number | null }> }>('/api/project/files');
+      const manifestNames = ['package.json', 'bun.lock', 'bun.lockb', 'pnpm-lock.yaml', 'yarn.lock', 'requirements.txt', 'pyproject.toml', 'Cargo.toml', 'go.mod', 'pom.xml', 'build.gradle', 'build.gradle.kts', 'Gemfile'];
+      const manifests = listing.entries.filter((entry) => entry.type === 'file' && manifestNames.includes(entry.name));
+      const details: Array<{ file: string; content: string }> = [];
+      for (const manifest of manifests) {
+        if (manifest.name !== 'package.json' && manifest.name !== 'pyproject.toml' && manifest.name !== 'Cargo.toml' && manifest.name !== 'go.mod' && manifest.name !== 'requirements.txt') continue;
+        try {
+          const params = new URLSearchParams({ path: manifest.path });
+          const file = await apiRequest<{ content: string }>(`/api/project/file?${params.toString()}`);
+          details.push({ file: manifest.path, content: file.content.slice(0, 12000) });
+        } catch {
+          // Keep the manifest inventory even if an individual file is unreadable.
+        }
+      }
+      const packageManifest = details.find((item) => item.file === 'package.json');
+      type ProjectPackageManifest = { name?: string; scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+      let packageData: ProjectPackageManifest | null = null;
+      if (packageManifest) {
+        try { packageData = JSON.parse(packageManifest.content) as ProjectPackageManifest; } catch { packageData = null; }
+      }
+      const result = {
+        root: listing.root,
+        rootEntries: listing.entries,
+        manifests: manifests.map((item) => item.name),
+        package: packageData ? { name: packageData.name ?? null, scripts: packageData.scripts ?? {}, dependencies: Object.keys(packageData.dependencies ?? {}), devDependencies: Object.keys(packageData.devDependencies ?? {}) } : null,
+      };
+      out(result, () => {
+        process.stdout.write(`Project root: ${result.root}\n`);
+        process.stdout.write(`Root entries: ${result.rootEntries.length}\n`);
+        process.stdout.write(`Detected manifests: ${result.manifests.join(', ') || 'none'}\n`);
+        if (result.package) {
+          process.stdout.write(`Package: ${result.package.name ?? '(unnamed)'}\n`);
+          process.stdout.write(`Scripts: ${Object.keys(result.package.scripts).join(', ') || 'none'}\n`);
+          process.stdout.write(`Dependencies: ${result.package.dependencies.length} production, ${result.package.devDependencies.length} development\n`);
+        }
+      });
+      return;
+    }
+    if (sub === 'init') {
+      const result = await apiRequest<{ path: string; bytes: number; template: string }>('/api/project/init', {
+        method: 'POST',
+        body: JSON.stringify({ template: flagString(flags, 'template') ?? 'default' }),
+      });
+      out(result, () => process.stdout.write(`Initialized project guidance at ${result.path} (${result.bytes} bytes).\n`));
+      return;
+    }
     if (sub === 'info') {
       const snap = await apiRequest<DashboardSnapshot>('/api/state');
       const data = { projectRootPath: snap.settings.projectRootPath, permissions: snap.settings.projectPermissions };
