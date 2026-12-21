@@ -2,467 +2,198 @@ import React, { useMemo, useState } from 'react';
 import { Search, Terminal } from 'lucide-react';
 import { CliSnippet, EmptyState, inputClass, SectionHeading, Select } from '../ui/Primitives';
 
+type CommandStatus = 'Implemented' | 'Planned';
+
 interface CliCommandDoc {
   id: string;
-  category:
-    | 'Overview & setup'
-    | 'Credentials'
-    | 'Models'
-    | 'Workforce & agents'
-    | 'Agent logs'
-    | 'Objectives & tasks'
-    | 'Safety & approvals'
-    | 'Usage, pricing & limits'
-    | 'Activity & settings';
+  category: string;
   command: string;
   summary: string;
   flags: string;
   example: string;
+  status: CommandStatus;
 }
 
 const CLI_COMMANDS: CliCommandDoc[] = [
-  // Overview & setup
-  {
-    id: 'status',
-    category: 'Overview & setup',
-    command: 'agentic status',
-    summary: 'Show runtime health, active/idle agent counts, task totals, token consumption, connected providers, log count, and vault backend. Alias: overview.',
-    flags: '[--json] [--url <url>]',
-    example: 'npm run agentic -- status',
-  },
-  {
-    id: 'health',
-    category: 'Overview & setup',
-    command: 'agentic health',
-    summary: 'Verify backend server availability and retrieve the current runtime timestamp.',
-    flags: '[--json] [--url <url>]',
-    example: 'npm run agentic -- health',
-  },
-  {
-    id: 'setup-complete',
-    category: 'Overview & setup',
-    command: 'agentic setup complete',
-    summary: 'Complete first-time workspace onboarding and configure initial concurrency and automation settings.',
-    flags: '[--max-agents N] [--max-per-model N] [--auto-spawn bool] [--auto-role-switch bool] [--persistent-recovery bool] [--idle-retirement bool]',
-    example: 'npm run agentic -- setup complete --max-agents 12 --auto-spawn true',
-  },
-  {
-    id: 'setup-reset',
-    category: 'Overview & setup',
-    command: 'agentic setup reset',
-    summary: 'Re-open the onboarding setup wizard in the web dashboard.',
-    flags: '[--json]',
-    example: 'npm run agentic -- setup reset',
-  },
+  // Conversation and orchestration
+  { id: 'chat', category: 'Conversation & orchestration', command: 'agentic chat', summary: 'Start or resume a continuous conversational session. Send follow-up messages, ask questions, give instructions, and let Agentic keep working without requiring a new session for each turn.', flags: '[--session <session-id>] [--project <project-id>] [--model <model-id>]', example: 'agentic chat --project <project-id>', status: 'Planned' },
+  { id: 'chat-resume', category: 'Conversation & orchestration', command: 'agentic chat resume <session-id>', summary: 'Reopen a saved conversation with its context, active work, parked questions, and completed results.', flags: '[--follow]', example: 'agentic chat resume <session-id> --follow', status: 'Planned' },
+  { id: 'ask', category: 'Conversation & orchestration', command: 'agentic ask "<question>"', summary: 'Ask a question in a non-interactive turn while preserving the option to continue other work. If the answer needs longer research or execution, Agentic can park it and return the result when ready.', flags: '[--session <session-id>] [--model <model-id>] [--background]', example: 'agentic ask "Compare these two API designs" --background', status: 'Planned' },
+  { id: 'work-list', category: 'Conversation & orchestration', command: 'agentic work list', summary: 'Show active, queued, parked, completed, and failed work items, including work waiting on a model response or external dependency.', flags: '[--status <status>] [--session <session-id>]', example: 'agentic work list --status parked', status: 'Planned' },
+  { id: 'work-resume', category: 'Conversation & orchestration', command: 'agentic work resume <work-id>', summary: 'Resume a parked or interrupted work item and reconnect its result to the originating conversation.', flags: '[--session <session-id>]', example: 'agentic work resume <work-id>', status: 'Planned' },
+  { id: 'work-cancel', category: 'Conversation & orchestration', command: 'agentic work cancel <work-id>', summary: 'Cancel a queued or running work item without closing the surrounding conversation.', flags: '[--reason <reason>]', example: 'agentic work cancel <work-id> --reason "No longer needed"', status: 'Planned' },
+  { id: 'work-follow', category: 'Conversation & orchestration', command: 'agentic work follow <work-id>', summary: 'Follow progress and receive the final result when background work completes.', flags: '[--json]', example: 'agentic work follow <work-id>', status: 'Planned' },
 
-  // Credentials
-  {
-    id: 'cred-list',
-    category: 'Credentials',
-    command: 'agentic cred list',
-    summary: 'List stored provider credentials with masked keys, status, priority, and provider type. Aliases: credential, credentials.',
-    flags: '[--json]',
-    example: 'npm run agentic -- cred list',
-  },
-  {
-    id: 'cred-add',
-    category: 'Credentials',
-    command: 'agentic cred add',
-    summary: 'Add an API key to the encrypted local vault (via prompt, stdin, or env variable) and verify/discover models automatically.',
-    flags: '--provider <kind> --name <name> [--base-url <url>] [--priority N] [--no-verify] [--disabled] [--key-env VAR | --key-stdin | --key KEY]',
-    example: 'npm run agentic -- cred add --provider google-gemini --name "Gemini Primary" --key-env GEMINI_API_KEY',
-  },
-  {
-    id: 'cred-update',
-    category: 'Credentials',
-    command: 'agentic cred update <id>',
-    summary: 'Update credential display name, routing priority, base URL, or rotate its API secret.',
-    flags: '[--name <n>] [--priority N] [--base-url <url>] [--key-env VAR | --key-stdin]',
-    example: 'npm run agentic -- cred update crd_abc123 --priority 1',
-  },
-  {
-    id: 'cred-verify',
-    category: 'Credentials',
-    command: 'agentic cred verify <id>',
-    summary: 'Test connectivity against the provider endpoint and register newly discovered models.',
-    flags: '[--json]',
-    example: 'npm run agentic -- cred verify crd_abc123',
-  },
-  {
-    id: 'cred-toggle-delete',
-    category: 'Credentials',
-    command: 'agentic cred <enable|disable|delete> <id>',
-    summary: 'Enable or disable routing for a credential, or permanently delete it from the vault.',
-    flags: '[--json]',
-    example: 'npm run agentic -- cred enable crd_abc123',
-  },
+  // Project workspace
+  { id: 'project-list', category: 'Project workspace', command: 'agentic project list', summary: 'List registered project workspaces and show their paths and current selection.', flags: '[--json]', example: 'agentic project list', status: 'Planned' },
+  { id: 'project-open', category: 'Project workspace', command: 'agentic project open <project-path>', summary: 'Open a local folder as the active project workspace.', flags: '[--name <project-name>]', example: 'agentic project open <project-path>', status: 'Planned' },
+  { id: 'project-info', category: 'Project workspace', command: 'agentic project info', summary: 'Show the selected project path, detected stack, repository state, and workspace configuration.', flags: '[--project <project-id>]', example: 'agentic project info', status: 'Planned' },
+  { id: 'project-scan', category: 'Project workspace', command: 'agentic project scan', summary: 'Inspect project structure, languages, frameworks, scripts, dependencies, and likely entry points.', flags: '[--project <project-id>] [--deep]', example: 'agentic project scan --deep', status: 'Planned' },
+  { id: 'project-init', category: 'Project workspace', command: 'agentic project init', summary: 'Create Agentic workspace configuration and project guidance files in the selected project.', flags: '[--template <template-name>]', example: 'agentic project init --template <template-name>', status: 'Planned' },
+  { id: 'project-switch', category: 'Project workspace', command: 'agentic project switch <project-id>', summary: 'Switch the active workspace without losing other project registrations or conversation history.', flags: '', example: 'agentic project switch <project-id>', status: 'Planned' },
 
-  // Models
-  {
-    id: 'model-list',
-    category: 'Models',
-    command: 'agentic model list',
-    summary: 'List all registered models, enabled state, provider, and display names. Alias: models.',
-    flags: '[--json]',
-    example: 'npm run agentic -- model list',
-  },
-  {
-    id: 'model-discover',
-    category: 'Models',
-    command: 'agentic model discover',
-    summary: 'Re-verify every enabled credential and import newly available models into the catalog.',
-    flags: '[--json]',
-    example: 'npm run agentic -- model discover',
-  },
-  {
-    id: 'model-add',
-    category: 'Models',
-    command: 'agentic model add',
-    summary: 'Register a custom or explicit model ID under an existing credential with capabilities and role routing preferences.',
-    flags: '--credential <id> --provider <kind> --model <modelId> [--name <n>] [--caps a,b] [--roles a,b] [--context N] [--priority N] [--fallback <id>] [--disabled]',
-    example: 'npm run agentic -- model add --credential crd_abc123 --provider google-gemini --model gemini-2.5-pro --roles architect,developer',
-  },
-  {
-    id: 'model-update',
-    category: 'Models',
-    command: 'agentic model update <id>',
-    summary: 'Modify model name, priority, capability tags, preferred agent roles, context window, or fallback target.',
-    flags: '[--name <n>] [--priority N] [--caps a,b] [--roles a,b] [--context N] [--fallback <id|none>]',
-    example: 'npm run agentic -- model update mdl_xyz789 --priority 5 --roles developer,tester',
-  },
-  {
-    id: 'model-toggle-delete',
-    category: 'Models',
-    command: 'agentic model <enable|disable|delete> <id>',
-    summary: 'Enable or disable a model for agent dispatch, or delete it from the registry.',
-    flags: '[--json]',
-    example: 'npm run agentic -- model disable mdl_xyz789',
-  },
+  // Files and code execution
+  { id: 'files-list', category: 'Files & development', command: 'agentic files list <path>', summary: 'List files and directories inside the permitted project workspace.', flags: '[--recursive] [--pattern <glob>]', example: 'agentic files list <project-path> --pattern "*.ts"', status: 'Planned' },
+  { id: 'files-read', category: 'Files & development', command: 'agentic files read <file-path>', summary: 'Read a project file and return its contents within configured safety and size limits.', flags: '[--start <line>] [--end <line>]', example: 'agentic files read <file-path>', status: 'Planned' },
+  { id: 'files-write', category: 'Files & development', command: 'agentic files write <file-path>', summary: 'Create or update a project file through the guarded workspace executor.', flags: '--content <text> [--overwrite]', example: 'agentic files write <file-path> --content "<file-content>"', status: 'Planned' },
+  { id: 'files-search', category: 'Files & development', command: 'agentic files search "<query>"', summary: 'Search project files for text, symbols, or patterns and return matching locations.', flags: '[--path <directory>] [--glob <pattern>]', example: 'agentic files search "function createTask" --glob "*.ts"', status: 'Planned' },
+  { id: 'files-diff', category: 'Files & development', command: 'agentic files diff', summary: 'Show the current project changes, including modified, added, and deleted files.', flags: '[--staged] [--file <file-path>]', example: 'agentic files diff', status: 'Planned' },
+  { id: 'run', category: 'Files & development', command: 'agentic run "<instruction>"', summary: 'Ask Agentic to plan and execute a development task in the selected workspace, using available agents and tools under the active safety policy.', flags: '[--project <project-id>] [--background] [--model <model-id>]', example: 'agentic run "Fix the failing authentication tests" --background', status: 'Planned' },
+  { id: 'build', category: 'Files & development', command: 'agentic build', summary: 'Run the project build workflow and report command output and errors.', flags: '[--project <project-id>] [--watch]', example: 'agentic build', status: 'Planned' },
+  { id: 'test', category: 'Files & development', command: 'agentic test', summary: 'Run project tests and report failures with relevant context.', flags: '[--project <project-id>] [--watch] [--filter <pattern>]', example: 'agentic test --filter <test-pattern>', status: 'Planned' },
+  { id: 'lint', category: 'Files & development', command: 'agentic lint', summary: 'Run configured lint checks and summarize actionable findings.', flags: '[--project <project-id>] [--fix]', example: 'agentic lint', status: 'Planned' },
+  { id: 'review', category: 'Files & development', command: 'agentic review', summary: 'Review project changes for correctness, security, maintainability, and likely regressions.', flags: '[--base <git-ref>] [--file <file-path>]', example: 'agentic review --base <git-ref>', status: 'Planned' },
+  { id: 'debug', category: 'Files & development', command: 'agentic debug "<problem>"', summary: 'Investigate an error or unexpected behavior, gather relevant evidence, and propose or execute a guarded fix.', flags: '[--background] [--project <project-id>]', example: 'agentic debug "Investigate the startup failure" --background', status: 'Planned' },
 
-  // Workforce & agents
-  {
-    id: 'spawn',
-    category: 'Workforce & agents',
-    command: 'agentic spawn',
-    summary: 'Spawn a new autonomous agent with a name, specialization role, and optional pinned model. Alias: agent spawn.',
-    flags: '--name <name> --role <role> [--model <id>] [--status <st>] [--action <text>]',
-    example: 'npm run agentic -- spawn --name dev-core --role developer',
-  },
-  {
-    id: 'agent-list',
-    category: 'Workforce & agents',
-    command: 'agentic agent list',
-    summary: 'List all spawned agents with role, live status, pause flag, and latest action. Alias: agents.',
-    flags: '[--json]',
-    example: 'npm run agentic -- agent list',
-  },
-  {
-    id: 'agent-update',
-    category: 'Workforce & agents',
-    command: 'agentic agent update <id>',
-    summary: 'Update an agent name, role, assigned model, status, or last reported action.',
-    flags: '[--name <n>] [--role <r>] [--model <id|none>] [--status <s>] [--action <text>]',
-    example: 'npm run agentic -- agent update agt_1234 --role reviewer',
-  },
-  {
-    id: 'agent-lifecycle',
-    category: 'Workforce & agents',
-    command: 'agentic agent <pause|resume|retire|delete> <id>',
-    summary: 'Pause or resume task execution for an agent, mark it retiring, or delete its instance.',
-    flags: '[--json]',
-    example: 'npm run agentic -- agent pause agt_1234',
-  },
+  // Multimodal
+  { id: 'media-inspect', category: 'Multimodal perception', command: 'agentic media inspect <file-path>', summary: 'Inspect supported image, audio, or video input and return model-generated observations with media metadata.', flags: '[--type <image|audio|video>] [--model <model-id>]', example: 'agentic media inspect <media-file-path>', status: 'Planned' },
+  { id: 'media-image', category: 'Multimodal perception', command: 'agentic media image <image-path> "<question>"', summary: 'Ask a vision-capable model to inspect an image and answer a question about its contents.', flags: '[--model <model-id>]', example: 'agentic media image <image-path> "Describe the layout"', status: 'Planned' },
+  { id: 'media-video', category: 'Multimodal perception', command: 'agentic media video <video-path> "<question>"', summary: 'Analyze a video using extracted frames, timestamps, and available audio context.', flags: '[--from <time>] [--to <time>] [--model <model-id>]', example: 'agentic media video <video-path> "Summarize the sequence"', status: 'Planned' },
+  { id: 'media-audio', category: 'Multimodal perception', command: 'agentic media audio <audio-path> "<instruction>"', summary: 'Process audio with a compatible model for transcription, description, or sound understanding.', flags: '[--model <model-id>]', example: 'agentic media audio <audio-path> "Transcribe the speech"', status: 'Planned' },
 
-  // Agent logs
-  {
-    id: 'log-view',
-    category: 'Agent logs',
-    command: 'agentic log [agentId]',
-    summary: 'Inspect timestamped agent thoughts, messages, tool calls, outputs, and errors. Use --follow to tail live SSE logs.',
-    flags: '[--kind <k>] [--task <id>] [--search <q>] [--limit N] [--asc] [--follow]',
-    example: 'npm run agentic -- log --follow --limit 30',
-  },
-  {
-    id: 'log-add',
-    category: 'Agent logs',
-    command: 'agentic log add <agentId>',
-    summary: 'Append a timestamped log entry to an agent transcript.',
-    flags: '--kind <message|thought|action|tool|output|error|system> --summary <text> [--content <text>] [--task <id>]',
-    example: 'npm run agentic -- log add agt_1234 --kind message --summary "Verified build output"',
-  },
-  {
-    id: 'log-clear',
-    category: 'Agent logs',
-    command: 'agentic log clear [agentId]',
-    summary: 'Clear recorded log entries for a single agent or across all agents.',
-    flags: '[--json]',
-    example: 'npm run agentic -- log clear',
-  },
+  // Skills
+  { id: 'skills-list', category: 'Skills', command: 'agentic skills list', summary: 'List discovered skills, their descriptions, and source locations.', flags: '[--source <source-name>] [--json]', example: 'agentic skills list', status: 'Planned' },
+  { id: 'skills-search', category: 'Skills', command: 'agentic skills search "<query>"', summary: 'Find locally available or supported remote skills by capability and description.', flags: '[--source <source-name>]', example: 'agentic skills search "browser automation"', status: 'Planned' },
+  { id: 'skills-read', category: 'Skills', command: 'agentic skills read <skill-name>', summary: 'Read a skill's instructions and supported resources without executing its scripts.', flags: '', example: 'agentic skills read <skill-name>', status: 'Planned' },
+  { id: 'skills-install', category: 'Skills', command: 'agentic skills install <skill-source>', summary: 'Install a skill from a supported local or public source after applying permission checks.', flags: '[--name <skill-name>]', example: 'agentic skills install <skill-source>', status: 'Planned' },
+  { id: 'skills-deps', category: 'Skills', command: 'agentic skills dependencies <skill-name>', summary: 'Inspect and, when permitted, install a skill's declared dependencies.', flags: '[--install]', example: 'agentic skills dependencies <skill-name> --install', status: 'Planned' },
+  { id: 'skills-run', category: 'Skills', command: 'agentic skills run <skill-name> <script-name>', summary: 'Run a skill-provided script through the permission-controlled execution path.', flags: '[--arg <value> ...]', example: 'agentic skills run <skill-name> <script-name>', status: 'Planned' },
 
-  // Objectives & tasks
-  {
-    id: 'objective',
-    category: 'Objectives & tasks',
-    command: 'agentic objective "<title>"',
-    summary: 'Submit a project objective from the terminal, optionally decomposing it with a model or specifying manual tasks.',
-    flags: '[--desc <text>] [--model <id>] [--task <text> ...]',
-    example: 'npm run agentic -- objective "Add rate-limit retry metrics" --task "Update metrics calculator" --task "Add unit tests"',
-  },
-  {
-    id: 'task-list',
-    category: 'Objectives & tasks',
-    command: 'agentic task list',
-    summary: 'List queued, in-progress, blocked, completed, and failed tasks. Alias: tasks.',
-    flags: '[--status <queued|in-progress|blocked|completed|failed>]',
-    example: 'npm run agentic -- task list --status queued',
-  },
-  {
-    id: 'task-add',
-    category: 'Objectives & tasks',
-    command: 'agentic task add',
-    summary: 'Queue a task with optional objective linkage, required role, direct agent assignment, and dependency IDs.',
-    flags: '--title <t> [--desc <d>] [--objective <id>] [--role <r>] [--agent <id>] [--dep <id> ...] [--status <s>]',
-    example: 'npm run agentic -- task add --title "Audit API validation" --role reviewer',
-  },
-  {
-    id: 'task-update',
-    category: 'Objectives & tasks',
-    command: 'agentic task update <id>',
-    summary: 'Edit task title, description, status, assigned agent, required role, or recorded error text.',
-    flags: '[--title <t>] [--desc <d>] [--status <s>] [--agent <id|none>] [--role <r|none>] [--error <e>]',
-    example: 'npm run agentic -- task update tsk_5678 --role tester',
-  },
-  {
-    id: 'task-ops',
-    category: 'Objectives & tasks',
-    command: 'agentic task <status|assign|delete> <id> [value]',
-    summary: 'Set task status, assign or unassign an agent, or delete a task from the queue.',
-    flags: 'status: <queued|in-progress|blocked|completed|failed> · assign: <agentId|none>',
-    example: 'npm run agentic -- task status tsk_5678 queued',
-  },
+  // Runtime and diagnostics
+  { id: 'runtime-info', category: 'Runtime & diagnostics', command: 'agentic runtime info', summary: 'Show runtime configuration, active sessions, scheduler state, and execution capacity.', flags: '[--json]', example: 'agentic runtime info', status: 'Planned' },
+  { id: 'runtime-health', category: 'Runtime & diagnostics', command: 'agentic runtime health', summary: 'Check runtime and provider health, including unavailable or degraded components.', flags: '[--deep]', example: 'agentic runtime health --deep', status: 'Planned' },
+  { id: 'runtime-restart', category: 'Runtime & diagnostics', command: 'agentic runtime restart', summary: 'Restart the local Agentic runtime after confirming that active work is safely handled.', flags: '[--force]', example: 'agentic runtime restart', status: 'Planned' },
+  { id: 'doctor', category: 'Runtime & diagnostics', command: 'agentic doctor', summary: 'Run environment diagnostics for Node.js, project configuration, model credentials, media tooling, permissions, and connectivity.', flags: '[--fix] [--json]', example: 'agentic doctor', status: 'Planned' },
+  { id: 'diagnostics', category: 'Runtime & diagnostics', command: 'agentic diagnostics', summary: 'Collect a diagnostic report for troubleshooting without exposing secret values.', flags: '[--output <file-path>] [--redact]', example: 'agentic diagnostics --redact', status: 'Planned' },
 
-  // Safety & approvals
-  {
-    id: 'safety-get',
-    category: 'Safety & approvals',
-    command: 'agentic safety get',
-    summary: 'Display the active approval mode and each project permission flag (reads, writes, commands, deps, git, destructive).',
-    flags: '[--json]',
-    example: 'npm run agentic -- safety get',
-  },
-  {
-    id: 'safety-mode',
-    category: 'Safety & approvals',
-    command: 'agentic safety mode <mode>',
-    summary: 'Set when agents must wait for user confirmation: always, destructive-only, or autonomous (no approval for destructive work).',
-    flags: '<always|destructive-only|autonomous>',
-    example: 'npm run agentic -- safety mode destructive-only',
-  },
-  {
-    id: 'safety-set',
-    category: 'Safety & approvals',
-    command: 'agentic safety set <permission> <bool>',
-    summary: 'Toggle an individual capability permission or destructive auto-execution flag.',
-    flags: '<file-reads|file-writes|commands|deps|git|destructive> <true|false>',
-    example: 'npm run agentic -- safety set commands true',
-  },
-  {
-    id: 'approvals-list',
-    category: 'Safety & approvals',
-    command: 'agentic approvals list',
-    summary: 'List agent actions awaiting user confirmation or recently resolved. Alias: approval.',
-    flags: '[--pending] [--json]',
-    example: 'npm run agentic -- approvals list --pending',
-  },
-  {
-    id: 'approvals-decide',
-    category: 'Safety & approvals',
-    command: 'agentic approvals <approve|deny> <id>',
-    summary: 'Approve or deny a pending agent workspace action so the paused agent can proceed or abort.',
-    flags: '[--json]',
-    example: 'npm run agentic -- approvals approve apr_123456',
-  },
+  // Providers, models, agents
+  { id: 'status', category: 'Providers, models & agents', command: 'agentic status', summary: 'Show runtime health, agent and task counts, token usage, connected providers, and local vault status. Alias: overview.', flags: '[--json] [--url <url>]', example: 'agentic status', status: 'Implemented' },
+  { id: 'health', category: 'Providers, models & agents', command: 'agentic health', summary: 'Check whether the local Agentic server is reachable and return its runtime timestamp.', flags: '[--json] [--url <url>]', example: 'agentic health', status: 'Implemented' },
+  { id: 'cred-list', category: 'Providers, models & agents', command: 'agentic cred list', summary: 'List provider credentials with masked keys, status, priority, and provider type.', flags: '[--json]', example: 'agentic cred list', status: 'Implemented' },
+  { id: 'cred-add', category: 'Providers, models & agents', command: 'agentic cred add', summary: 'Add a provider secret to the local vault. Use a readable secret name and supply the key through an environment variable or stdin rather than putting it in shell history.', flags: '--provider <provider-slug> --name <secret-name> [--key-env <environment-variable>] [--key-stdin] [--base-url <url>] [--priority <number>]', example: 'agentic cred add --provider <provider-slug> --name <secret-name> --key-env <environment-variable>', status: 'Implemented' },
+  { id: 'cred-update', category: 'Providers, models & agents', command: 'agentic cred update <credential-id>', summary: 'Change a credential name, priority, base URL, or rotate its secret.', flags: '[--name <secret-name>] [--priority <number>] [--base-url <url>] [--key-env <environment-variable> | --key-stdin]', example: 'agentic cred update <credential-id> --name <secret-name>', status: 'Implemented' },
+  { id: 'cred-verify', category: 'Providers, models & agents', command: 'agentic cred verify <credential-id>', summary: 'Verify provider connectivity and discover available models.', flags: '[--json]', example: 'agentic cred verify <credential-id>', status: 'Implemented' },
+  { id: 'model-list', category: 'Providers, models & agents', command: 'agentic model list', summary: 'List registered models, provider, display name, and enabled state.', flags: '[--json]', example: 'agentic model list', status: 'Implemented' },
+  { id: 'model-discover', category: 'Providers, models & agents', command: 'agentic model discover', summary: 'Recheck enabled credentials and discover newly available models.', flags: '[--json]', example: 'agentic model discover', status: 'Implemented' },
+  { id: 'model-add', category: 'Providers, models & agents', command: 'agentic model add', summary: 'Register a model ID against a credential with capabilities, roles, context size, priority, and fallback.', flags: '--credential <credential-id> --provider <provider-slug> --model <model-id> [--caps <capability-slugs>] [--roles <role-slugs>]', example: 'agentic model add --credential <credential-id> --provider <provider-slug> --model <model-id>', status: 'Implemented' },
+  { id: 'agent-spawn', category: 'Providers, models & agents', command: 'agentic spawn', summary: 'Create an agent with a name, role, and optional model assignment.', flags: '--name <agent-name> --role <role-slug> [--model <model-id>]', example: 'agentic spawn --name <agent-name> --role <role-slug>', status: 'Implemented' },
+  { id: 'agent-list', category: 'Providers, models & agents', command: 'agentic agent list', summary: 'List agents, roles, status, pause state, and latest action.', flags: '[--json]', example: 'agentic agent list', status: 'Implemented' },
 
-  // Usage, pricing & limits
-  {
-    id: 'usage',
-    category: 'Usage, pricing & limits',
-    command: 'agentic usage',
-    summary: 'Summarize recorded token consumption, request volume, and USD cost grouped by provider, credential, model, agent, or task.',
-    flags: '[--by provider|credential|model|agent|task]',
-    example: 'npm run agentic -- usage --by model',
-  },
-  {
-    id: 'pricing-list',
-    category: 'Usage, pricing & limits',
-    command: 'agentic pricing list',
-    summary: 'Inspect configured per-million-token pricing tables and version history.',
-    flags: '[--json]',
-    example: 'npm run agentic -- pricing list',
-  },
-  {
-    id: 'pricing-set',
-    category: 'Usage, pricing & limits',
-    command: 'agentic pricing set',
-    summary: 'Create a new versioned USD pricing entry for a provider and model ID.',
-    flags: '--provider <kind> --model <modelId> --input <usd> --output <usd> [--cached <usd>] --source <note>',
-    example: 'npm run agentic -- pricing set --provider google-gemini --model gemini-2.5-flash --input 0.15 --output 0.60 --source "Google AI pricing"',
-  },
-  {
-    id: 'limits-set',
-    category: 'Usage, pricing & limits',
-    command: 'agentic limits set',
-    summary: 'Set or clear daily USD, monthly USD, daily token caps, and alert threshold percentage.',
-    flags: '[--daily-usd <n|none>] [--monthly-usd <n|none>] [--daily-tokens <n|none>] [--alert-pct N]',
-    example: 'npm run agentic -- limits set --daily-usd 10 --alert-pct 80',
-  },
+  // Tasks, approvals and logs
+  { id: 'objective', category: 'Tasks, approvals & logs', command: 'agentic objective "<objective-title>"', summary: 'Create an objective and optionally decompose it into tasks using a selected model or manually supplied task descriptions.', flags: '[--desc <description>] [--model <model-id>] [--task <task-title> ...]', example: 'agentic objective "<objective-title>" --task "<task-title>"', status: 'Implemented' },
+  { id: 'task-list', category: 'Tasks, approvals & logs', command: 'agentic task list', summary: 'List queued, running, blocked, completed, and failed tasks.', flags: '[--status <task-status>]', example: 'agentic task list --status queued', status: 'Implemented' },
+  { id: 'task-add', category: 'Tasks, approvals & logs', command: 'agentic task add', summary: 'Create a task with optional objective, role, agent, and dependencies.', flags: '--title <task-title> [--desc <description>] [--objective <objective-id>] [--role <role-slug>] [--agent <agent-id>] [--dep <task-id> ...]', example: 'agentic task add --title "<task-title>" --role <role-slug>', status: 'Implemented' },
+  { id: 'approvals', category: 'Tasks, approvals & logs', command: 'agentic approvals list', summary: 'List pending or resolved action approvals. Approve or deny an action by its approval ID.', flags: '[--pending] · approve <approval-id> · deny <approval-id>', example: 'agentic approvals list --pending', status: 'Implemented' },
+  { id: 'logs', category: 'Tasks, approvals & logs', command: 'agentic log', summary: 'Inspect agent messages, thoughts, tool calls, outputs, and errors; optionally follow live log events.', flags: '[<agent-id>] [--kind <log-kind>] [--task <task-id>] [--search <query>] [--follow]', example: 'agentic log --follow', status: 'Implemented' },
 
-  // Activity & settings
-  {
-    id: 'activity-list',
-    category: 'Activity & settings',
-    command: 'agentic activity',
-    summary: 'Query operational audit events filtered by type, provider, agent, model, task, or search phrase.',
-    flags: '[--type <t>] [--provider <p>] [--agent <id>] [--model <m>] [--task <id>] [--search <q>] [--limit N]',
-    example: 'npm run agentic -- activity --limit 25',
-  },
-  {
-    id: 'activity-clear',
-    category: 'Activity & settings',
-    command: 'agentic activity clear',
-    summary: 'Clear the stored operational activity event log.',
-    flags: '[--json]',
-    example: 'npm run agentic -- activity clear',
-  },
-  {
-    id: 'settings-get',
-    category: 'Activity & settings',
-    command: 'agentic settings get [dot.path]',
-    summary: 'Print the complete runtime settings object or inspect a single dot-delimited setting path.',
-    flags: '[dot.path] [--json]',
-    example: 'npm run agentic -- settings get runtime.maxConcurrentAgents',
-  },
-  {
-    id: 'settings-set',
-    category: 'Activity & settings',
-    command: 'agentic settings set <dot.path> <value>',
-    summary: 'Update any setting by dot-path or pass a full JSON patch object via --json.',
-    flags: '<dot.path> <value> | --json \'<object>\'',
-    example: 'npm run agentic -- settings set runtime.maxConcurrentAgents 8',
-  },
+  // Governance and observability
+  { id: 'safety', category: 'Governance & observability', command: 'agentic safety get', summary: 'Show approval mode and the current file, command, dependency, Git, and destructive-action permissions.', flags: '', example: 'agentic safety get', status: 'Implemented' },
+  { id: 'safety-mode', category: 'Governance & observability', command: 'agentic safety mode <approval-mode>', summary: 'Set the approval policy: always, destructive-only, or autonomous.', flags: '<always|destructive-only|autonomous>', example: 'agentic safety mode <approval-mode>', status: 'Implemented' },
+  { id: 'usage', category: 'Governance & observability', command: 'agentic usage', summary: 'Aggregate tokens, request counts, and recorded cost by provider, credential, model, agent, or task.', flags: '[--by <provider|credential|model|agent|task>]', example: 'agentic usage --by <grouping>', status: 'Implemented' },
+  { id: 'pricing', category: 'Governance & observability', command: 'agentic pricing list', summary: 'View configured model pricing. Use pricing set to add a versioned input/output pricing record.', flags: 'set --provider <provider-slug> --model <model-id> --input <usd> --output <usd> --source <source-note>', example: 'agentic pricing list', status: 'Implemented' },
+  { id: 'limits', category: 'Governance & observability', command: 'agentic limits set', summary: 'Set daily or monthly USD limits, daily token limits, and alert thresholds.', flags: '[--daily-usd <amount|none>] [--monthly-usd <amount|none>] [--daily-tokens <number|none>] [--alert-pct <percent>]', example: 'agentic limits set --daily-usd <amount> --alert-pct <percent>', status: 'Implemented' },
+  { id: 'activity', category: 'Governance & observability', command: 'agentic activity', summary: 'Filter operational events by type, provider, agent, model, task, or search phrase.', flags: '[--type <event-type>] [--provider <provider-slug>] [--agent <agent-id>] [--model <model-id>] [--task <task-id>] [--search <query>]', example: 'agentic activity --limit <number>', status: 'Implemented' },
+  { id: 'settings', category: 'Governance & observability', command: 'agentic settings get [setting.path]', summary: 'Read all runtime settings or inspect one dot-delimited setting. Use settings set to update a value.', flags: 'set <setting.path> <value> | set --json <json-object>', example: 'agentic settings get <setting.path>', status: 'Implemented' },
+
+  // Backup and export
+  { id: 'export', category: 'Backup & export', command: 'agentic export <logs|usage|activity|report>', summary: 'Export selected operational data or a consolidated report to a local file in a supported format.', flags: '--output <file-path> [--format <json|csv|markdown>] [--from <date>] [--to <date>]', example: 'agentic export report --output <report-file-path> --format markdown', status: 'Planned' },
+  { id: 'backup', category: 'Backup & export', command: 'agentic backup', summary: 'Create a local backup of Agentic configuration and supported application data, excluding plaintext secrets.', flags: '--output <backup-file-path>', example: 'agentic backup --output <backup-file-path>', status: 'Planned' },
+  { id: 'restore', category: 'Backup & export', command: 'agentic restore <backup-file-path>', summary: 'Restore supported Agentic data from a validated backup, with a preview before changes are applied.', flags: '[--dry-run] [--include-settings] [--include-history]', example: 'agentic restore <backup-file-path> --dry-run', status: 'Planned' },
 ];
 
-const CATEGORIES = [
-  'All categories',
-  'Overview & setup',
-  'Credentials',
-  'Models',
-  'Workforce & agents',
-  'Agent logs',
-  'Objectives & tasks',
-  'Safety & approvals',
-  'Usage, pricing & limits',
-  'Activity & settings',
-] as const;
+const CATEGORIES = ['All categories', ...Array.from(new Set(CLI_COMMANDS.map((item) => item.category)))];
 
 export const CliView: React.FC = () => {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<string>('All categories');
+  const [status, setStatus] = useState<string>('All statuses');
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return CLI_COMMANDS.filter((item) => {
       if (category !== 'All categories' && item.category !== category) return false;
+      if (status !== 'All statuses' && item.status !== status) return false;
       if (!q) return true;
-      const hay = `${item.command} ${item.summary} ${item.flags} ${item.category} ${item.example}`.toLowerCase();
-      return hay.includes(q);
+      return `${item.command} ${item.summary} ${item.flags} ${item.category} ${item.example}`.toLowerCase().includes(q);
     });
-  }, [search, category]);
+  }, [search, category, status]);
+
+  const implementedCount = CLI_COMMANDS.filter((item) => item.status === 'Implemented').length;
+  const plannedCount = CLI_COMMANDS.length - implementedCount;
 
   return (
     <div className="space-y-6">
       <SectionHeading
         title="CLI command reference"
-        description="Reference for the supported Agentic Systems terminal commands, including runtime status, providers, models, agents, tasks, safety approvals, usage, and activity."
+        description="The target command-line interface for the finished Agentic Systems. It covers continuous conversation, deferred work, project development, multimodal perception, skills, runtime operations, and administration. Commands marked Planned are part of the target interface and are not yet implemented."
       />
 
-      {/* Quick invocation bar */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-        <CliSnippet label="Run" command="npm run agentic -- <command>" />
-        <CliSnippet label="Custom URL" command="npm run agentic -- --url http://127.0.0.1:7331 status" />
+        <CliSnippet label="Run a command" command="agentic <command>" />
+        <CliSnippet label="Local development" command="npm run agentic -- <command>" />
       </div>
 
-      {/* Global flags strip */}
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3 bg-panel border border-border-subtle rounded-lg text-xs text-ink-secondary">
-        <div className="flex items-center gap-2 text-ink-primary font-medium">
-          <Terminal className="w-3.5 h-3.5 text-accent-hover shrink-0" aria-hidden="true" />
-          <span>Global flags</span>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="px-4 py-3 bg-panel border border-border-subtle rounded-lg">
+          <div className="text-xs text-ink-muted">Total documented commands</div>
+          <div className="text-xl font-semibold text-ink-primary tabular-nums">{CLI_COMMANDS.length}</div>
         </div>
-        <div>
-          <code className="font-mono text-ink-primary">--url &lt;url&gt;</code>{' '}
-          <span>Override server base URL (defaults to AGENTIC_URL or :7331)</span>
+        <div className="px-4 py-3 bg-panel border border-border-subtle rounded-lg">
+          <div className="text-xs text-ink-muted">Implemented in current CLI</div>
+          <div className="text-xl font-semibold text-ink-primary tabular-nums">{implementedCount}</div>
         </div>
-        <div>
-          <code className="font-mono text-ink-primary">--json</code>{' '}
-          <span>Emit structured JSON for scripting</span>
-        </div>
-        <div>
-          <code className="font-mono text-ink-primary">--help</code>{' '}
-          <span>Print usage summary</span>
+        <div className="px-4 py-3 bg-panel border border-border-subtle rounded-lg">
+          <div className="text-xs text-ink-muted">Planned for finished CLI</div>
+          <div className="text-xl font-semibold text-ink-primary tabular-nums">{plannedCount}</div>
         </div>
       </div>
 
-      {/* Search and Category Filter */}
-      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+      <div className="px-4 py-3 bg-panel border border-border-subtle rounded-lg text-xs text-ink-secondary leading-relaxed">
+        <div className="flex items-center gap-2 text-ink-primary font-medium mb-2">
+          <Terminal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>Command conventions</span>
+        </div>
+        <p>Placeholders use descriptive kebab-case slugs such as <code className="text-ink-primary">&lt;secret-name&gt;</code>, <code className="text-ink-primary">&lt;model-id&gt;</code>, and <code className="text-ink-primary">&lt;project-path&gt;</code>. Replace the complete placeholder, including angle brackets, with your value. Copy buttons copy the command template shown.</p>
+        <p className="mt-2">Global options: <code className="text-ink-primary">--url &lt;url&gt;</code> selects the local server URL; <code className="text-ink-primary">--json</code> requests structured output; <code className="text-ink-primary">--help</code> prints command help. The default local server port is 7331.</p>
+      </div>
+
+      <div className="flex flex-col sm:flex-row gap-3">
         <div className="relative flex-1 min-w-0">
-          <Search
-            className="w-3.5 h-3.5 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-            aria-hidden="true"
-          />
+          <Search className="w-3.5 h-3.5 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
           <input
             type="search"
             aria-label="Search CLI commands"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter commands, flags, or descriptions..."
+            placeholder="Search commands, functions, or flags..."
             className={`${inputClass} pl-8`}
           />
         </div>
-        <div className="w-full sm:w-60 shrink-0">
-          <Select
-            ariaLabel="Filter CLI commands by category"
-            value={category}
-            onChange={setCategory}
-            options={CATEGORIES.map((c) => ({ value: c, label: c }))}
-          />
+        <div className="w-full sm:w-64 shrink-0">
+          <Select ariaLabel="Filter CLI commands by category" value={category} onChange={setCategory} options={CATEGORIES.map((c) => ({ value: c, label: c }))} />
         </div>
-        <div className="text-xs font-mono tabular-nums text-ink-muted shrink-0">
-          {filtered.length} / {CLI_COMMANDS.length} commands
+        <div className="w-full sm:w-44 shrink-0">
+          <Select ariaLabel="Filter CLI commands by implementation status" value={status} onChange={setStatus} options={[{ value: 'All statuses', label: 'All statuses' }, { value: 'Implemented', label: 'Implemented' }, { value: 'Planned', label: 'Planned' }]} />
         </div>
       </div>
 
-      {/* Commands Table / List */}
+      <div className="text-xs font-mono tabular-nums text-ink-muted">{filtered.length} / {CLI_COMMANDS.length} commands shown</div>
+
       {filtered.length === 0 ? (
-        <EmptyState
-          title="No matching CLI commands"
-          description="Try clearing the search query or selecting All categories to inspect every available command."
-        />
+        <EmptyState title="No matching CLI commands" description="Try a different search term or clear the category and status filters." />
       ) : (
         <div className="bg-panel border border-border-subtle rounded-lg divide-y divide-border-subtle">
           {filtered.map((item) => (
             <div key={item.id} className="p-4 sm:p-5 space-y-2.5">
-              <div className="flex flex-col md:flex-row md:items-baseline justify-between gap-2">
-                <code className="font-mono text-sm font-medium text-ink-primary break-all">
-                  {item.command}
-                </code>
-                <span className="text-[11px] font-medium text-ink-secondary shrink-0">
-                  {item.category}
-                </span>
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
+                <code className="font-mono text-sm font-medium text-ink-primary break-all">{item.command}</code>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-[11px] text-ink-secondary">{item.category}</span>
+                  <span className={`text-[10px] font-medium px-2 py-1 rounded border ${item.status === 'Implemented' ? 'text-ink-secondary border-border-subtle' : 'text-ink-muted border-border-subtle'}`}>{item.status}</span>
+                </div>
               </div>
               <p className="text-xs text-ink-secondary leading-relaxed">{item.summary}</p>
-              <div className="text-[11px] text-ink-muted font-mono break-words">
-                <span className="text-ink-secondary">Options:</span> {item.flags}
-              </div>
+              {item.flags && <div className="text-[11px] text-ink-muted font-mono break-words"><span className="text-ink-secondary">Arguments:</span> {item.flags}</div>}
               <CliSnippet command={item.example} />
             </div>
           ))}
