@@ -336,7 +336,7 @@ class AgentRuntime {
     let cachedTokens = last.cachedTokens;
 
     let coordinationNudgeSent = false;
-    for (let step = 0; step < 8; step++) {
+    for (let step = 0; step < 40; step++) {
       const request = parseToolRequest(last.text);
       if (!request) {
         const initialCoordinator = canCoordinate && params.task.title.startsWith('Coordinate objective:');
@@ -628,9 +628,12 @@ class AgentRuntime {
       cachedTokens += last.cachedTokens;
     }
 
+    if (canCoordinate && params.task.title.startsWith('Coordinate objective:') && !store.getState().tasks.some((item) => item.objectiveId === params.task.objectiveId && item.title.startsWith('Synthesize objective results:'))) {
+      return { ...last, ok: false, text: null, error: 'Coordinator reached the tool limit without queuing final synthesis.', inputTokens, outputTokens, cachedTokens };
+    }
     return {
       ...last,
-      text: 'Execution stopped after reaching the 8-step project-tool limit. Last model response: ' + (last.text ?? ''),
+      text: 'Execution stopped after reaching the 40-step tool limit. Last model response: ' + (last.text ?? ''),
       inputTokens,
       outputTokens,
       cachedTokens,
