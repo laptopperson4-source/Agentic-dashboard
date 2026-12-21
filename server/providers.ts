@@ -391,7 +391,8 @@ export async function runObjectiveDecompositionCall(params: {
 export type ProviderMessagePart =
   | { kind: 'text'; text: string }
   | { kind: 'image'; mimeType: string; data: string; timestampMs?: number }
-  | { kind: 'audio'; mimeType: string; data: string };
+  | { kind: 'audio'; mimeType: string; data: string }
+  | { kind: 'video'; url: string; mimeType?: string };
 
 export type ProviderMessage = { role: 'system' | 'user' | 'assistant'; content: string | ProviderMessagePart[] };
 
@@ -400,10 +401,10 @@ export async function runAgentCompletionCall(params: { provider: ProviderKind; a
  const checked=validateProviderBaseUrl(params.baseUrl,{allowLoopback:params.allowLoopback});
  if(!checked.valid)return {ok:false,text:null,inputTokens:0,outputTokens:0,cachedTokens:0,usageSource:'locally-estimated',latencyMs:0,statusCode:null,rateLimited:false,error:checked.error};
  const started=Date.now();
- const estimateInput=()=>params.messages.reduce((n,m)=>n+(typeof m.content==='string'?estimateTokens(m.content):m.content.reduce((sum,p)=>sum+(p.kind==='text'?estimateTokens(p.text):Math.ceil(p.data.length/4)),0)),0);
+ const estimateInput=()=>params.messages.reduce((n,m)=>n+(typeof m.content==='string'?estimateTokens(m.content):m.content.reduce((sum,p)=>sum+(p.kind==='text'?estimateTokens(p.text):p.kind==='video'?estimateTokens(p.url):Math.ceil(p.data.length/4)),0)),0);
  try {
   if(params.provider==='google-gemini'){
-   const contents=params.messages.filter(m=>m.role!=='system').map(m=>({role:m.role==='assistant'?'model':'user',parts:typeof m.content==='string'?[{text:m.content}]:m.content.map(p=>p.kind==='text'?{text:p.text}:p.kind==='image'?{inline_data:{mime_type:p.mimeType,data:p.data}}:{inline_data:{mime_type:p.mimeType,data:p.data}})}));
+   const contents=params.messages.filter(m=>m.role!=='system').map(m=>({role:m.role==='assistant'?'model':'user',parts:typeof m.content==='string'?[{text:m.content}]:m.content.map(p=>p.kind==='text'?{text:p.text}:p.kind==='video'?{file_data:{file_uri:p.url,mime_type:p.mimeType??'video/mp4'}}:{inline_data:{mime_type:p.mimeType,data:p.data}})}));
    const system=params.messages.find(m=>m.role==='system')?.content;
    const systemText=typeof system==='string'?system:system?.map(p=>p.kind==='text'?p.text:'').join('\n')??'';
    const res=await fetchWithTimeout(checked.normalized+'/models/'+encodeURIComponent(params.modelId)+':generateContent',{method:'POST',headers:{...buildAuthHeaders(params.provider,params.apiKey),'Content-Type':'application/json'},body:JSON.stringify({systemInstruction:systemText?{parts:[{text:systemText}]}:undefined,contents,generationConfig:{temperature:0.2}})},params.timeoutMs??60000);
@@ -414,6 +415,8 @@ export async function runAgentCompletionCall(params: { provider: ProviderKind; a
    const u=d.usageMetadata;const reported=typeof u?.promptTokenCount==='number'||typeof u?.candidatesTokenCount==='number';
    return {ok:true,text,inputTokens:reported?(u?.promptTokenCount??0):estimateInput(),outputTokens:reported?(u?.candidatesTokenCount??0):estimateTokens(text),cachedTokens:u?.cachedContentTokenCount??0,usageSource:reported?'provider-reported':'locally-estimated',latencyMs,statusCode:res.status,rateLimited:false,error:null};
   }
+  const hasVideo=params.messages.some(m=>Array.isArray(m.content)&&m.content.some(p=>p.kind==='video'));
+  if(hasVideo)return {ok:false,text:null,inputTokens:0,outputTokens:0,cachedTokens:0,usageSource:'locally-estimated',latencyMs:Date.now()-started,statusCode:null,rateLimited:false,error:'URL-backed video input is currently supported through the Google Gemini adapter only.'};
   const hasAudio=params.messages.some(m=>Array.isArray(m.content)&&m.content.some(p=>p.kind==='audio'));
   if(hasAudio)return {ok:false,text:null,inputTokens:0,outputTokens:0,cachedTokens:0,usageSource:'locally-estimated',latencyMs:Date.now()-started,statusCode:null,rateLimited:false,error:'This provider adapter does not expose a verified audio-input format. Select a Gemini model for native audio perception.'};
   const messages=params.messages.map(m=>({role:m.role,content:typeof m.content==='string'?m.content:m.content.map(p=>p.kind==='text'?{type:'text',text:p.text}:p.kind==='image'?{type:'image_url',image_url:{url:'data:'+p.mimeType+';base64,'+p.data}}:{type:'text',text:'Audio input is unsupported by this adapter.'})}));
