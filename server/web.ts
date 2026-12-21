@@ -206,15 +206,12 @@ export function rankSearchResults(
   query: string,
   candidates: Array<{ title: string; url: string; snippet: string }>,
   limit = 8,
-  options: { minimumCoverage?: number; minimumScore?: number } = {},
 ): Array<{ title: string; url: string; snippet: string }> {
   const terms = [...new Set(searchTokens(query))];
   if (!terms.length) return [];
-  const defaultMinimumCoverage = terms.length === 1
+  const minimumCoverage = terms.length === 1
     ? 1
     : Math.min(terms.length, Math.max(2, Math.ceil(terms.length * 0.4)));
-  const minimumCoverage = Math.max(1, Math.min(terms.length, options.minimumCoverage ?? defaultMinimumCoverage));
-  const minimumScore = Math.max(1, options.minimumScore ?? 4);
   const ranked: Array<{
     item: { title: string; url: string; snippet: string };
     score: number;
@@ -246,7 +243,7 @@ export function rankSearchResults(
     const phraseBonus = phrase.length > 0 && titleAndSnippet.includes(phrase) ? 3 : 0;
     const totalScore = score + phraseBonus;
 
-    if (coverage < minimumCoverage || totalScore < minimumScore) return;
+    if (coverage < minimumCoverage || totalScore < 4) return;
     ranked.push({ item, score: totalScore, index, canonicalUrl });
   });
 
@@ -258,6 +255,44 @@ export function rankSearchResults(
       return true;
     })
     .slice(0, boundedLimit).map(({ item }) => item);
+}
+
+
+
+const MIN_TAVILY_RELEVANCE_SCORE = 0.25;
+
+/**
+ * Tavily already returns semantically ranked results. Preserve that order and
+ * only discard malformed entries, near-zero relevance scores, and duplicate URLs.
+ */
+export function parseTavilySearchResults(
+  payload: unknown,
+  limit = 8,
+): Array<{ title: string; url: string; snippet: string }> {
+  if (!payload || typeof payload !== 'object' || !('results' in payload) ||
+      !Array.isArray((payload as { results?: unknown }).results)) return [];
+
+  const max = Math.max(1, Math.min(20, Math.floor(limit) || 8));
+  const seen = new Set<string>();
+  const results: Array<{ title: string; url: string; snippet: string }> = [];
+
+  for (const candidate of (payload as { results: unknown[] }).results) {
+    if (!candidate || typeof candidate !== 'object') continue;
+    const item = candidate as Record<string, unknown>;
+    const title = typeof item.title === 'string' ? item.title.trim().slice(0, 240) : '';
+    const url = typeof item.url === 'string' ? item.url.trim() : '';
+    const snippet = typeof item.content === 'string' ? item.content.trim().slice(0, 1200) : '';
+    const score = typeof item.score === 'number' ? item.score : Number.NaN;
+    if (!title || !url || !Number.isFinite(score) || score < MIN_TAVILY_RELEVANCE_SCORE) continue;
+
+    let canonicalUrl: string;
+    try { canonicalUrl = canonicalSearchUrl(url); } catch { continue; }
+    if (seen.has(canonicalUrl)) continue;
+    seen.add(canonicalUrl);
+    results.push({ title, url, snippet });
+    if (results.length >= max) break;
+  }
+  return results;
 }
 
 function searchCandidateLimit(limit: number): number {
@@ -282,6 +317,45 @@ async function validateSearchResults(
     if (results.length >= Math.max(1, Math.min(20, limit))) break;
   }
   return results;
+}
+
+
+
+async function searchTavily(clean: string, limit: number, apiKey: string) {
+  const candidateLimit = searchCandidateLimit(limit);
+  const response = await fetch('https://api.tavily.com/search', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + apiKey,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({
+      query: clean,
+      search_depth: 'basic',
+      max_results: candidateLimit,
+      include_answer: false,
+      include_raw_content: false,
+    }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error('Tavily Search API returned HTTP ' + response.status + '.');
+  }
+
+  const raw = (await readBounded(response, MAX_PAGE_BYTES)).toString('utf8');
+  let payload: unknown;
+  try { payload = JSON.parse(raw); }
+  catch { throw new Error('Tavily Search API returned invalid JSON.'); }
+
+  const extracted = parseTavilySearchResults(payload, candidateLimit);
+  const validated = await validateSearchResults(extracted, 'https://api.tavily.com', candidateLimit);
+  const results = validated.slice(0, Math.max(1, Math.min(20, limit)));
+  if (!results.length) {
+    throw new Error(`Tavily returned no relevant, usable results (parsed: ${extracted.length}, public HTTPS URLs: ${validated.length}).`);
+  }
+  return { provider: 'Tavily Search API', results };
 }
 
 async function searchDuckDuckGo(clean: string, limit: number) {
@@ -314,24 +388,28 @@ async function searchBingRss(clean: string, limit: number) {
   const candidateLimit = searchCandidateLimit(limit);
   const extracted = parseBingRssResults(xml, candidateLimit);
   const validated = await validateSearchResults(extracted, 'https://www.bing.com', candidateLimit);
-  const strictResults = rankSearchResults(clean, validated, limit);
-  // RSS snippets are often sparse or paraphrased. If strict ranking finds nothing,
-  // retain only candidates with at least one lexical match rather than returning
-  // an empty result set or allowing wholly unrelated pages through.
-  const relaxedResults = strictResults.length
-    ? []
-    : rankSearchResults(clean, validated, limit, { minimumCoverage: 1, minimumScore: 1 });
-  const results = strictResults.length ? strictResults : relaxedResults;
+  const results = rankSearchResults(clean, validated, limit);
   if (!results.length) {
     const feedType = /<rss\b/i.test(xml) ? 'RSS' : /<feed\b/i.test(xml) ? 'Atom' : 'unrecognized';
     throw new Error(`Bing RSS returned no relevant, usable search results (feed: ${feedType}, parsed: ${extracted.length}, public URLs: ${validated.length}, relevant: ${results.length}).`);
   }
-  return { provider: strictResults.length ? 'Bing RSS' : 'Bing RSS (relaxed relevance)', results };
+  return { provider: 'Bing RSS', results };
 }
 
 export async function searchWeb(query: string, limit = 8) {
   const clean = query.trim();
   if (!clean || clean.length > 500) throw new Error('Search query must contain 1–500 characters.');
+  let tavilyError: string | null = null;
+  const tavilyApiKey = process.env.TAVILY_API_KEY?.trim();
+  if (tavilyApiKey) {
+    try {
+      const result = await searchTavily(clean, limit, tavilyApiKey);
+      return { query: clean, ...result };
+    } catch (error) {
+      tavilyError = error instanceof Error ? error.message : String(error);
+    }
+  }
+
   let duckDuckGoError = 'unknown error';
   try {
     const result = await searchDuckDuckGo(clean, limit);
@@ -344,7 +422,8 @@ export async function searchWeb(query: string, limit = 8) {
     return { query: clean, ...result };
   } catch (error) {
     const bingError = error instanceof Error ? error.message : String(error);
-    throw new Error('DuckDuckGo search failed (' + duckDuckGoError + '); Bing RSS fallback failed (' + bingError + ').');
+    const tavilyFailure = tavilyError ? 'Tavily Search API failed (' + tavilyError + '); ' : '';
+    throw new Error(tavilyFailure + 'DuckDuckGo search failed (' + duckDuckGoError + '); Bing RSS fallback failed (' + bingError + ').');
   }
 }
 
