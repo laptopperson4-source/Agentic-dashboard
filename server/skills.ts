@@ -126,8 +126,14 @@ export async function installSkillFromGitHub(repositoryUrl: string, skillPath = 
       if (Buffer.byteLength(raw, 'utf8') > MAX_SKILL_FILE) continue;
       const meta = parseSkillFrontmatter(raw);
       const target = path.join(destination, meta.name);
-      await fs.rm(target, { recursive: true, force: true });
-      await fs.cp(source, target, { recursive: true, filter: (src) => !src.split(path.sep).some(part => part === '.git' || part === 'node_modules') });
+      const targetExists = await fs.lstat(target).then(() => true).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return false;
+        throw error;
+      });
+      if (targetExists) {
+        throw new Error(`Skill "${meta.name}" is already installed. Remove or rename the existing skill before importing a replacement.`);
+      }
+      await fs.cp(source, target, { recursive: true, errorOnExist: true, force: false, filter: (src) => !src.split(path.sep).some(part => part === '.git' || part === 'node_modules') });
       installed.push(meta.name);
     }
     if (!installed.length) throw new Error('No valid skills were found to install.');
