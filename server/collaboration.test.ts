@@ -9,6 +9,7 @@ import {
   getRetryBudget,
   getDispatchWaitReason,
   normalizeWorkspaceLockPath,
+  isHelperCrossCheckTitle,
   normalizeCoordinatorPlan,
   validateCoordinatorDelegation,
   recoverInterruptedWork,
@@ -165,4 +166,11 @@ test('Coordinator plan normalization assigns a safe specialist role to unspecifi
     { index: 0, title: 'Investigate objective', description: 'Work', requiredRole: null, dependsOnIndexes: [] },
   ]);
   assert.equal(normalized[0].requiredRole, 'researcher');
+});
+
+
+test('helper cross-check plan titles are recognized regardless of capitalization or hyphenation', () => {
+  assert.equal(isHelperCrossCheckTitle('Independent Helper cross-check'), true);
+  assert.equal(isHelperCrossCheckTitle('Independent Helper Cross-Check'), true);
+  assert.equal(isHelperCrossCheckTitle('Backend architecture review'), false);
 });

@@ -136,6 +136,10 @@ export interface NormalizedCoordinatorPlanEntry extends CoordinatorPlanEntry {
 }
 
 /** Remove orchestration-only steps and remap dependencies onto specialist work items. */
+export function isHelperCrossCheckTitle(title: string): boolean {
+  return /\bhelper\b.*\b(cross[\s-]?check|cross[\s-]?review)\b|\b(cross[\s-]?check|cross[\s-]?review)\b.*\bhelper\b/i.test(title);
+}
+
 export function normalizeCoordinatorPlan(items: CoordinatorPlanEntry[]): NormalizedCoordinatorPlanEntry[] {
   const specialistRoles = new Set(['architect', 'researcher', 'developer', 'reviewer', 'tester', 'debugger']);
   const retained = items.filter((item) => item.requiredRole !== 'coordinator' && item.requiredRole !== 'helper');
@@ -164,13 +168,14 @@ export function validateCoordinatorDelegation(tasks: TaskRecord[], coordinatorTa
 }
 
 export function getDispatchWaitReason(input: {
-  dependencyPending?: boolean; eligibleModelCount: number; credentialedModelCount: number; coolingModelCount?: number;
+  dependencyPending?: boolean; eligibleModelCount: number; credentialedModelCount: number; coolingModelCount?: number; credentialBusyCount?: number;
   capacityAvailable: boolean; agentAvailable: boolean; autoSpawn: boolean;
 }): string | null {
   if (input.dependencyPending) return 'Waiting for one or more task dependencies to reach a terminal state.';
   if (input.eligibleModelCount === 0) return 'No compatible chat model is available for this agent role. Enable or discover a general-text model.';
   if (input.credentialedModelCount === 0) return 'Compatible chat models exist, but none has an enabled credential with a usable secret.';
   if ((input.coolingModelCount ?? 0) >= input.credentialedModelCount && input.credentialedModelCount > 0) return 'All compatible models are temporarily cooling down after provider failures or rate limits.';
+  if ((input.credentialBusyCount ?? 0) >= input.credentialedModelCount && input.credentialedModelCount > 0) return 'Waiting for active requests using the available provider credentials to finish; requests are serialized to reduce rate-limit bursts.';
   if (!input.capacityAvailable) return 'All compatible models are at their configured concurrent-instance limit.';
   if (!input.agentAvailable && !input.autoSpawn) return 'No idle agent is available and automatic agent spawning is disabled.';
   return null;

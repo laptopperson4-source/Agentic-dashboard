@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { canAcquireWorkspaceMutationLease, canWriteWithWorkspaceLease, dependencyResultContext, evaluateTaskDependencies, getDispatchWaitReason, getRetryBudget, normalizeWorkspaceLockPath, normalizeCoordinatorPlan, recoverInterruptedWork, validateCoordinatorDelegation, validateTaskDependencies, visibleAgentMessages } from './collaboration.ts';
+import { canAcquireWorkspaceMutationLease, canWriteWithWorkspaceLease, dependencyResultContext, evaluateTaskDependencies, getDispatchWaitReason, getRetryBudget, normalizeWorkspaceLockPath, isHelperCrossCheckTitle, normalizeCoordinatorPlan, recoverInterruptedWork, validateCoordinatorDelegation, validateTaskDependencies, visibleAgentMessages } from './collaboration.ts';
 import { store } from './store.ts';
 import { getSecret } from './vault.ts';
 import { runAgentCompletionCall, type ProviderMessagePart } from './providers.ts';
@@ -143,6 +143,8 @@ class AgentRuntime {
   private active = new Set<string>();
   private activeByModel = new Map<string, number>();
   private activeModelByTask = new Map<string, string>();
+  private activeByCredential = new Map<string, number>();
+  private activeCredentialByTask = new Map<string, string>();
   private modelCooldownUntil = new Map<string, number>();
   private credentialCooldownUntil = new Map<string, number>();
   private lastTick = 0;
@@ -718,8 +720,15 @@ class AgentRuntime {
     const taskIdsByPlanIndex = new Map<number, string>();
     const existingByTitle = new Map(children.map((item) => [item.title.toLowerCase(), item]));
     for (const item of planItems) {
-      const existing = existingByTitle.get(item.title.toLowerCase());
+      const helperWorkstream = isHelperCrossCheckTitle(item.title);
+      const existing = helperWorkstream
+        ? children.find((child) => child.useHelperPool || isHelperCrossCheckTitle(child.title))
+        : existingByTitle.get(item.title.toLowerCase());
       if (existing) {
+        if (helperWorkstream) {
+          existing.useHelperPool = true;
+          existing.requiredRole = 'reviewer';
+        }
         taskIdsByPlanIndex.set(item.index, existing.id);
         continue;
       }
@@ -734,7 +743,7 @@ class AgentRuntime {
         dependsOnTaskIds: item.dependsOnIndexes
           .map((dependency) => taskIdsByPlanIndex.get(dependency))
           .filter((dependency): dependency is string => Boolean(dependency)),
-        requiredRole: item.requiredRole,
+        requiredRole: helperWorkstream ? 'reviewer' : item.requiredRole,
         inputTokens: 0,
         outputTokens: 0,
         lastError: null,
@@ -746,7 +755,7 @@ class AgentRuntime {
         maxAttempts: getRetryBudget(state.settings.runtime.retryMaxAttempts),
         parentTaskId: task.id,
         delegatedByAgentId: agent.id,
-        useHelperPool: false,
+        useHelperPool: helperWorkstream,
       };
       state.tasks.unshift(delegated);
       children.push(delegated);
@@ -768,6 +777,12 @@ class AgentRuntime {
       });
     }
 
+    for (const child of children) {
+      if (isHelperCrossCheckTitle(child.title)) {
+        child.useHelperPool = true;
+        child.requiredRole = 'reviewer';
+      }
+    }
     let primaryTasks = children.filter((item) => !item.useHelperPool);
     if (primaryTasks.length === 0) {
       const id = 'tsk_' + crypto.randomUUID().slice(0, 10);
@@ -798,7 +813,6 @@ class AgentRuntime {
       primaryTasks = [fallbackTask];
       store.recordActivity({ type: 'task.created', summary: 'Coordinator fallback created a specialist analysis task', taskId: id, agentId: agent.id });
     }
-
     if (primaryTasks.length >= 2 && !children.some((item) => item.useHelperPool)) {
       const id = 'tsk_' + crypto.randomUUID().slice(0, 10);
       const helper: TaskRecord = {
@@ -905,6 +919,7 @@ class AgentRuntime {
       model.healthStatus !== 'unreachable' &&
       (this.modelCooldownUntil.get(model.id) ?? 0) <= Date.now() &&
       (this.credentialCooldownUntil.get(model.credentialId) ?? 0) <= Date.now() &&
+      (this.activeByCredential.get(model.credentialId) ?? 0) === 0 &&
       s.credentials.some((credential) => credential.id === model.credentialId && credential.enabled && getSecret(credential.id));
     const hasCapacity = (model: ModelRecord) => {
       const live = s.agents.filter((agent) => agent.status !== 'offline' && agent.status !== 'retiring' && agent.assignedModelId === model.id);
@@ -1016,7 +1031,7 @@ class AgentRuntime {
         : undefined;
       const role = t.requiredRole ?? agent?.role ?? 'developer';
       let model = agent?.assignedModelId
-        ? s.models.find((m) => m.id === agent!.assignedModelId && m.enabled && m.available && m.healthStatus !== 'unreachable' && (this.modelCooldownUntil.get(m.id) ?? 0) <= Date.now() && (this.credentialCooldownUntil.get(m.credentialId) ?? 0) <= Date.now())
+        ? s.models.find((m) => m.id === agent!.assignedModelId && m.enabled && m.available && m.healthStatus !== 'unreachable' && (this.modelCooldownUntil.get(m.id) ?? 0) <= Date.now() && (this.credentialCooldownUntil.get(m.credentialId) ?? 0) <= Date.now() && (this.activeByCredential.get(m.credentialId) ?? 0) === 0)
         : undefined;
       model = model && isModelEligibleForRole(model, role) ? model : undefined;
       model = model ?? this.modelFor(role, t.useHelperPool === true);
@@ -1025,12 +1040,13 @@ class AgentRuntime {
         const enabledModels = roleModels.filter((item) => item.enabled && item.available && item.healthStatus !== 'unreachable');
         const credentialedModels = enabledModels.filter((item) => s.credentials.some((credential) => credential.id === item.credentialId && credential.enabled && getSecret(credential.id)));
         const coolingModelCount = credentialedModels.filter((item) => (this.modelCooldownUntil.get(item.id) ?? 0) > Date.now() || (this.credentialCooldownUntil.get(item.credentialId) ?? 0) > Date.now()).length;
+        const credentialBusyCount = credentialedModels.filter((item) => (this.activeByCredential.get(item.credentialId) ?? 0) > 0).length;
         const liveCapacity = credentialedModels.some((item) => {
-          if ((this.modelCooldownUntil.get(item.id) ?? 0) > Date.now() || (this.credentialCooldownUntil.get(item.credentialId) ?? 0) > Date.now()) return false;
+          if ((this.modelCooldownUntil.get(item.id) ?? 0) > Date.now() || (this.credentialCooldownUntil.get(item.credentialId) ?? 0) > Date.now() || (this.activeByCredential.get(item.credentialId) ?? 0) > 0) return false;
           const live = s.agents.filter((agentItem) => agentItem.status !== 'offline' && agentItem.status !== 'retiring' && agentItem.assignedModelId === item.id);
           return (this.activeByModel.get(item.id) ?? 0) < s.settings.runtime.maxInstancesPerModel && (live.length < s.settings.runtime.maxInstancesPerModel || live.some((agentItem) => agentItem.status === 'idle' && !agentItem.paused));
         });
-        const reason = getDispatchWaitReason({ dependencyPending: false, eligibleModelCount: roleModels.length, credentialedModelCount: credentialedModels.length, coolingModelCount, capacityAvailable: liveCapacity, agentAvailable: false, autoSpawn: s.settings.runtime.autoSpawn });
+        const reason = getDispatchWaitReason({ dependencyPending: false, eligibleModelCount: roleModels.length, credentialedModelCount: credentialedModels.length, coolingModelCount, credentialBusyCount, capacityAvailable: liveCapacity, agentAvailable: false, autoSpawn: s.settings.runtime.autoSpawn });
         if (reason && t.dispatchReason !== reason) {
           t.dispatchReason = reason; t.updatedAt = new Date().toISOString();
           store.recordActivity({ type: 'task.updated', severity: 'warning', summary: 'Task queued: ' + t.title, detail: reason, taskId: t.id }); store.commit();
@@ -1070,11 +1086,18 @@ class AgentRuntime {
       this.active.add(t.id);
       this.activeByModel.set(model.id, (this.activeByModel.get(model.id) ?? 0) + 1);
       this.activeModelByTask.set(t.id, model.id);
+      this.activeByCredential.set(model.credentialId, (this.activeByCredential.get(model.credentialId) ?? 0) + 1);
+      this.activeCredentialByTask.set(t.id, model.credentialId);
       void this.execute(t, agent, model).finally(() => {
         this.active.delete(t.id);
         const activeModelId = this.activeModelByTask.get(t.id) ?? model.id;
         this.activeModelByTask.delete(t.id);
         this.activeByModel.set(activeModelId, Math.max(0, (this.activeByModel.get(activeModelId) ?? 1) - 1));
+        const activeCredentialId = this.activeCredentialByTask.get(t.id);
+        if (activeCredentialId) {
+          this.activeCredentialByTask.delete(t.id);
+          this.activeByCredential.set(activeCredentialId, Math.max(0, (this.activeByCredential.get(activeCredentialId) ?? 1) - 1));
+        }
         void this.tick();
       });
     }
@@ -1148,6 +1171,13 @@ class AgentRuntime {
           item.id !== agent.id && item.status !== 'offline' && item.status !== 'retiring' && item.assignedModelId === m.id
         ).length;
         if (modelActiveCount >= s.settings.runtime.maxInstancesPerModel || otherLiveAgents >= s.settings.runtime.maxInstancesPerModel) continue;
+        const activeCredentialId = this.activeCredentialByTask.get(task.id) ?? initial.credentialId;
+        if (activeCredentialId !== m.credentialId) {
+          if ((this.activeByCredential.get(m.credentialId) ?? 0) > 0) continue;
+          this.activeByCredential.set(activeCredentialId, Math.max(0, (this.activeByCredential.get(activeCredentialId) ?? 1) - 1));
+          this.activeByCredential.set(m.credentialId, (this.activeByCredential.get(m.credentialId) ?? 0) + 1);
+          this.activeCredentialByTask.set(task.id, m.credentialId);
+        }
         this.activeByModel.set(activeModelId, Math.max(0, (this.activeByModel.get(activeModelId) ?? 1) - 1));
         this.activeByModel.set(m.id, modelActiveCount + 1);
         this.activeModelByTask.set(task.id, m.id);

@@ -52,7 +52,7 @@ export function classifyProviderFailure(statusCode: number | null, error: string
   kind: ProviderFailureKind; retryable: boolean; modelScoped: boolean; cooldownMs: number;
 } {
   const message = (error ?? '').toLowerCase();
-  if (rateLimited || statusCode === 429) return { kind: 'rate-limited', retryable: true, modelScoped: true, cooldownMs: 15_000 };
+  if (rateLimited || statusCode === 429) return { kind: 'rate-limited', retryable: true, modelScoped: false, cooldownMs: 20_000 };
   if (statusCode === 401 || statusCode === 403 || /invalid api key|unauthorized|authentication failed/.test(message)) {
     return { kind: 'authentication', retryable: false, modelScoped: false, cooldownMs: 60_000 };
   }

@@ -32,7 +32,7 @@ test('role capability scoring prefers coding models for developers and tool-awar
 });
 
 test('provider failures are classified into credential, model, rate-limit and transient scopes', () => {
-  assert.equal(classifyProviderFailure(429, 'rate limit').kind, 'rate-limited');
+  assert.deepEqual(classifyProviderFailure(429, 'rate limit'), { kind: 'rate-limited', retryable: true, modelScoped: false, cooldownMs: 20_000 });
   assert.equal(classifyProviderFailure(401, 'unauthorized').kind, 'authentication');
   assert.equal(classifyProviderFailure(400, 'model_terms_required').kind, 'model-incompatible');
   assert.equal(classifyProviderFailure(400, 'invalid JSON schema').kind, 'request-invalid');
