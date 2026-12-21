@@ -288,6 +288,7 @@ Commands:
                                        Create and optionally follow an autonomous objective
   work list [--status <status>]        List objectives and their tasks
   work resume <objective-or-task-id>   Requeue blocked or failed tasks
+  work cancel <objective-or-task-id>   Remove queued/blocked tasks (active interruption unsupported)
   work follow <objective-or-task-id>   Follow task progress until it stops
 
   setup complete [--max-agents N] [--max-per-model N] [--auto-spawn bool]
