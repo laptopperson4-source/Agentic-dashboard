@@ -579,8 +579,10 @@ async function main(): Promise<void> {
     if (!action || !mediaPath || !['inspect', 'image', 'video', 'audio'].includes(action)) {
       throw new Error('Usage: agentic media <inspect|image|video|audio> <file-path> "<question>" [--model <model-id>]');
     }
-    const prompt = flagString(flags, 'prompt') ?? positionals.slice(3).join(' ').trim() ||
-      (action === 'audio' ? 'Transcribe and analyze the audio. Identify speech, speakers where distinguishable, and relevant sounds.' : action === 'video' ? 'Analyze the video sequence. Describe events in order and cite timestamps when available.' : action === 'image' ? 'Describe the image in detail, separating visible facts from interpretation.' : 'Analyze this media and report observable details, important content, and uncertainty.');
+    const prompt = flagString(flags, 'prompt') ?? (
+      positionals.slice(3).join(' ').trim() ||
+      (action === 'audio' ? 'Transcribe and analyze the audio. Identify speech, speakers where distinguishable, and relevant sounds.' : action === 'video' ? 'Analyze the video sequence. Describe events in order and cite timestamps when available.' : action === 'image' ? 'Describe the image in detail, separating visible facts from interpretation.' : 'Analyze this media and report observable details, important content, and uncertainty.')
+    );
     const result = await apiRequest<{
       ok: boolean;
       path: string;
