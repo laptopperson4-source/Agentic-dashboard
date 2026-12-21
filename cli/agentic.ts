@@ -315,6 +315,7 @@ async function main(): Promise<void> {
       ...init,
       headers: {
         'Content-Type': 'application/json',
+        ...(process.env.AGENTIC_API_TOKEN ? { Authorization: `Bearer ${process.env.AGENTIC_API_TOKEN}` } : {}),
         ...(init?.headers ?? {}),
       },
     });
@@ -748,7 +749,10 @@ async function main(): Promise<void> {
         else printAgentLogEntry(e);
       }
       const sseRes = await fetch(`${baseUrl}/api/events`, {
-        headers: { Accept: 'text/event-stream' },
+        headers: {
+          Accept: 'text/event-stream',
+          ...(process.env.AGENTIC_API_TOKEN ? { Authorization: `Bearer ${process.env.AGENTIC_API_TOKEN}` } : {}),
+        },
       });
       if (!sseRes.ok || !sseRes.body) {
         throw new Error(`Unable to stream events (HTTP ${sseRes.status})`);
