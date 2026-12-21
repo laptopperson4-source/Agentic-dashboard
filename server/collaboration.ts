@@ -72,7 +72,7 @@ export function dependencyResultContext(tasks: TaskRecord[], task: TaskRecord, m
 }
 
 export function canAcquireWorkspaceMutationLease(locks: WorkspaceFileLock[], taskId: string): boolean {
-  return !locks.some((lock) => lock.taskId !== taskId && lock.path !== '__workspace_mutation__');
+  return !locks.some((lock) => lock.taskId !== taskId);
 }
 
 export function canWriteWithWorkspaceLease(locks: WorkspaceFileLock[], taskId: string): boolean {
