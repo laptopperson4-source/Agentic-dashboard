@@ -243,7 +243,7 @@ Commands:
   health                               Check backend health
   runtime info                         Show runtime state and execution settings
   runtime health                       Check backend health and runtime availability
-  runtime restart                     Restart the task scheduler when no agent is executing
+  runtime restart                     Restart the server process when no agent is executing
   web search <query>                  Search the public web
   web open <https-url>                Open a public HTML/text page
   web download <https-url>            Download a public resource
