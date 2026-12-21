@@ -16,6 +16,8 @@ test('model classification separates chat, transcription, speech generation, cla
 test('capability inference adds task type and preserves provider-reported modalities', () => {
   assert.deepEqual(inferModelCapabilities('whisper-large-v3'), ['transcription']);
   assert.ok(inferModelCapabilities('gpt-4-vision', ['reasoning'], ['image', 'text']).includes('vision'));
+  assert.ok(inferModelCapabilities('gemini-2.5-flash').includes('vision'));
+  assert.ok(inferModelCapabilities('gemini-3.1-pro-preview').includes('vision'));
   assert.ok(inferModelCapabilities('gpt-oss-120b', ['tool-calling']).includes('general-text'));
 });
 
