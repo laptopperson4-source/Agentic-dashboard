@@ -1048,6 +1048,18 @@ async function main(): Promise<void> {
       });
       return;
     }
+    if (sub === 'cancel') {
+      const active = selectedTasks.filter((task) => task.status === 'in-progress');
+      if (active.length) throw new Error(`Cannot cancel work while task(s) are actively executing: ${active.map((task) => task.id).join(', ')}. Active-task interruption is not supported yet.`);
+      const cancellable = selectedTasks.filter((task) => task.status === 'queued' || task.status === 'blocked');
+      for (const task of cancellable) {
+        await apiRequest(`/api/tasks/${encodeURIComponent(task.id)}`, { method: 'DELETE' });
+      }
+      out({ workId, removedQueuedTasks: cancellable.map((task) => task.id) }, () => {
+        process.stdout.write(`Removed ${cancellable.length} queued/blocked task(s). Completed and failed task history was left unchanged.\n`);
+      });
+      return;
+    }
     if (sub === 'follow') {
       const ids = new Set(selectedTasks.map((task) => task.id));
       const timeoutRaw = flagString(flags, 'timeout');
@@ -1075,7 +1087,7 @@ async function main(): Promise<void> {
       process.exitCode = 1;
       return;
     }
-    throw new Error('Usage: agentic work <list|resume|follow>');
+    throw new Error('Usage: agentic work <list|resume|cancel|follow>');
   }
 
   // Health
