@@ -169,6 +169,97 @@ export function parseBingRssResults(xml: string, limit = 8): Array<{ title: stri
   return results;
 }
 
+
+const SEARCH_STOP_WORDS = new Set([
+  'a', 'an', 'and', 'are', 'as', 'at', 'be', 'been', 'being', 'but', 'by',
+  'for', 'from', 'how', 'in', 'into', 'is', 'it', 'its', 'of', 'on', 'or',
+  'the', 'their', 'this', 'that', 'these', 'those', 'to', 'using', 'was',
+  'were', 'what', 'when', 'where', 'which', 'who', 'why', 'with',
+]);
+
+function searchTokens(value: string): string[] {
+  return value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/)
+    .filter((token) => token.length > 1 && !SEARCH_STOP_WORDS.has(token))
+    .map((token) => token.length > 4 && token.endsWith('ies')
+      ? token.slice(0, -3) + 'y'
+      : token.length > 4 && token.endsWith('s')
+        ? token.slice(0, -1)
+        : token);
+}
+
+function canonicalSearchUrl(raw: string): string {
+  const url = new URL(raw);
+  url.hash = '';
+  url.hostname = url.hostname.toLowerCase().replace(/^www\./, '');
+  for (const key of [...url.searchParams.keys()]) {
+    if (/^(utm_.+|gclid|dclid|fbclid|msclkid|ref|ref_src|source)$/i.test(key)) {
+      url.searchParams.delete(key);
+    }
+  }
+  url.searchParams.sort();
+  if (url.pathname.length > 1) url.pathname = url.pathname.replace(/\/+$/, '');
+  return url.toString();
+}
+
+export function rankSearchResults(
+  query: string,
+  candidates: Array<{ title: string; url: string; snippet: string }>,
+  limit = 8,
+): Array<{ title: string; url: string; snippet: string }> {
+  const terms = [...new Set(searchTokens(query))];
+  if (!terms.length) return [];
+  const minimumCoverage = terms.length === 1
+    ? 1
+    : Math.min(terms.length, Math.max(2, Math.ceil(terms.length * 0.4)));
+  const ranked: Array<{
+    item: { title: string; url: string; snippet: string };
+    score: number;
+    index: number;
+    canonicalUrl: string;
+  }> = [];
+  const seen = new Set<string>();
+
+  candidates.forEach((item, index) => {
+    let canonicalUrl: string;
+    try { canonicalUrl = canonicalSearchUrl(item.url); } catch { return; }
+    if (seen.has(canonicalUrl)) return;
+    seen.add(canonicalUrl);
+
+    let hostnameAndPath = '';
+    try {
+      const parsed = new URL(item.url);
+      hostnameAndPath = parsed.hostname + ' ' + parsed.pathname;
+    } catch { return; }
+
+    const titleTokens = new Set(searchTokens(item.title));
+    const snippetTokens = new Set(searchTokens(item.snippet));
+    const urlTokens = new Set(searchTokens(hostnameAndPath));
+    const titleHits = terms.filter((term) => titleTokens.has(term)).length;
+    const snippetHits = terms.filter((term) => snippetTokens.has(term)).length;
+    const urlHits = terms.filter((term) => urlTokens.has(term)).length;
+    const coverage = terms.filter((term) =>
+      titleTokens.has(term) || snippetTokens.has(term) || urlTokens.has(term)).length;
+    const score = titleHits * 5 + snippetHits * 2 + urlHits;
+    const phrase = searchTokens(query).join(' ');
+    const titleAndSnippet = searchTokens(item.title + ' ' + item.snippet).join(' ');
+    const phraseBonus = phrase.length > 0 && titleAndSnippet.includes(phrase) ? 3 : 0;
+    const totalScore = score + phraseBonus;
+
+    if (coverage < minimumCoverage || totalScore < 4) return;
+    ranked.push({ item, score: totalScore, index, canonicalUrl });
+  });
+
+  const boundedLimit = Math.max(1, Math.min(20, Math.floor(limit) || 8));
+  return ranked.sort((a, b) => b.score - a.score || a.index - b.index)
+    .slice(0, boundedLimit).map(({ item }) => item);
+}
+
+function searchCandidateLimit(limit: number): number {
+  const bounded = Math.max(1, Math.min(20, Math.floor(limit) || 8));
+  return Math.min(20, Math.max(bounded, bounded * 3));
+}
+
 async function validateSearchResults(
   extracted: Array<{ title: string; url: string; snippet: string }>,
   baseUrl: string,
@@ -197,9 +288,11 @@ async function searchDuckDuckGo(clean: string, limit: number) {
   if (/anomaly-modal|captcha|challenge|unfortunately, bots/i.test(html)) {
     throw new Error('DuckDuckGo returned an anti-bot challenge.');
   }
-  const extracted = parseDuckDuckGoResults(html, limit);
-  const results = await validateSearchResults(extracted, 'https://duckduckgo.com', limit);
-  if (!results.length) throw new Error('DuckDuckGo returned no usable search results.');
+  const candidateLimit = searchCandidateLimit(limit);
+  const extracted = parseDuckDuckGoResults(html, candidateLimit);
+  const validated = await validateSearchResults(extracted, 'https://duckduckgo.com', candidateLimit);
+  const results = rankSearchResults(clean, validated, limit);
+  if (!results.length) throw new Error('DuckDuckGo returned no relevant, usable search results.');
   return { provider: 'DuckDuckGo HTML', results };
 }
 
@@ -211,9 +304,11 @@ async function searchBingRss(clean: string, limit: number) {
   const { response } = await safeFetch(url.toString(), 'application/rss+xml, application/xml;q=0.9, text/xml;q=0.8');
   if (!response.ok) throw new Error('Bing RSS returned HTTP ' + response.status + '.');
   const xml = (await readBounded(response, MAX_PAGE_BYTES)).toString('utf8');
-  const extracted = parseBingRssResults(xml, limit);
-  const results = await validateSearchResults(extracted, 'https://www.bing.com', limit);
-  if (!results.length) throw new Error('Bing RSS returned no usable search results.');
+  const candidateLimit = searchCandidateLimit(limit);
+  const extracted = parseBingRssResults(xml, candidateLimit);
+  const validated = await validateSearchResults(extracted, 'https://www.bing.com', candidateLimit);
+  const results = rankSearchResults(clean, validated, limit);
+  if (!results.length) throw new Error('Bing RSS returned no relevant, usable search results.');
   return { provider: 'Bing RSS', results };
 }
 
