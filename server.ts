@@ -904,6 +904,10 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Model not found.' });
       return;
     }
+    if (parsed.data.assignedRole !== undefined && parsed.data.assignedRole !== null && !isModelEligibleForRole(model, 'developer')) {
+      res.status(400).json({ error: 'This model family is not eligible for agent roles. Keep it unassigned; it remains available for its supported task type.' });
+      return;
+    }
     if (parsed.data.displayName !== undefined) model.displayName = parsed.data.displayName;
     if (parsed.data.capabilities !== undefined) {
       model.capabilities = parsed.data.capabilities;
@@ -912,10 +916,6 @@ async function startServer(): Promise<void> {
     if (parsed.data.assignedRole !== undefined) model.roleAssignmentSource = 'manual';
     if (parsed.data.assignedRole !== undefined && parsed.data.assignedRole !== model.assignedRole) {
       const nextRole = parsed.data.assignedRole;
-      if (nextRole !== null && !isModelEligibleForRole(model, 'developer')) {
-        res.status(400).json({ error: 'This model family is not eligible for agent roles. Keep it unassigned; it remains available for its supported task type.' });
-        return;
-      }
       if (nextRole && nextRole !== 'helper') {
         const owner = state.models.find((candidate) => candidate.id !== model.id && candidate.assignedRole === nextRole);
         if (owner) { owner.assignedRole = model.assignedRole ?? 'helper'; owner.updatedAt = new Date().toISOString(); }
