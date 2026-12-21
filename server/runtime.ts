@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { canAcquireWorkspaceMutationLease, canWriteWithWorkspaceLease, dependencyResultContext, evaluateTaskDependencies, getDispatchWaitReason, getRetryBudget, normalizeWorkspaceLockPath, recoverInterruptedWork, validateCoordinatorDelegation, validateTaskDependencies, visibleAgentMessages } from './collaboration.ts';
+import { canAcquireWorkspaceMutationLease, canWriteWithWorkspaceLease, dependencyResultContext, evaluateTaskDependencies, getDispatchWaitReason, getRetryBudget, normalizeWorkspaceLockPath, normalizeCoordinatorPlan, recoverInterruptedWork, validateCoordinatorDelegation, validateTaskDependencies, visibleAgentMessages } from './collaboration.ts';
 import { store } from './store.ts';
 import { getSecret } from './vault.ts';
 import { runAgentCompletionCall, type ProviderMessagePart } from './providers.ts';
@@ -675,6 +675,228 @@ class AgentRuntime {
     };
   }
 
+
+  private createCoordinatorFallback(task: TaskRecord, agent: AgentInstance, reason: string): string | null {
+    if (agent.role !== 'coordinator' || !task.title.startsWith('Coordinate objective:') || !task.objectiveId) return null;
+
+    const planPrefix = 'Proposed work plan (JSON): ';
+    const planLine = task.description.split(String.fromCharCode(10)).find((line) => line.startsWith(planPrefix));
+    let planItems: ReturnType<typeof normalizeCoordinatorPlan> = [];
+    if (planLine) {
+      try {
+        const raw = JSON.parse(planLine.slice(planPrefix.length)) as unknown;
+        if (Array.isArray(raw)) {
+          const entries = raw.flatMap((value, position) => {
+            if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
+            const item = value as Record<string, unknown>;
+            if (typeof item.title !== 'string') return [];
+            return [{
+              index: Number.isInteger(item.index) ? item.index as number : position,
+              title: item.title,
+              description: typeof item.description === 'string' ? item.description : '',
+              requiredRole: typeof item.requiredRole === 'string' ? item.requiredRole : null,
+              dependsOnIndexes: Array.isArray(item.dependsOnIndexes)
+                ? item.dependsOnIndexes.filter((index): index is number => typeof index === 'number' && Number.isInteger(index))
+                : [],
+            }];
+          });
+          planItems = normalizeCoordinatorPlan(entries);
+        }
+      } catch {
+        planItems = [];
+      }
+    }
+
+    const state = store.getState();
+    const children = state.tasks.filter((item) =>
+      item.objectiveId === task.objectiveId &&
+      item.parentTaskId === task.id &&
+      !item.title.startsWith('Synthesize objective results:'),
+    );
+    if (planItems.length === 0 && children.length === 0) return null;
+
+    const taskIdsByPlanIndex = new Map<number, string>();
+    const existingByTitle = new Map(children.map((item) => [item.title.toLowerCase(), item]));
+    for (const item of planItems) {
+      const existing = existingByTitle.get(item.title.toLowerCase());
+      if (existing) {
+        taskIdsByPlanIndex.set(item.index, existing.id);
+        continue;
+      }
+      const id = 'tsk_' + crypto.randomUUID().slice(0, 10);
+      const delegated: TaskRecord = {
+        id,
+        objectiveId: task.objectiveId,
+        title: item.title,
+        description: item.description,
+        status: 'queued',
+        assignedAgentId: null,
+        dependsOnTaskIds: item.dependsOnIndexes
+          .map((dependency) => taskIdsByPlanIndex.get(dependency))
+          .filter((dependency): dependency is string => Boolean(dependency)),
+        requiredRole: item.requiredRole,
+        inputTokens: 0,
+        outputTokens: 0,
+        lastError: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        completedAt: null,
+        result: null,
+        attemptCount: 0,
+        maxAttempts: getRetryBudget(state.settings.runtime.retryMaxAttempts),
+        parentTaskId: task.id,
+        delegatedByAgentId: agent.id,
+        useHelperPool: false,
+      };
+      state.tasks.unshift(delegated);
+      children.push(delegated);
+      taskIdsByPlanIndex.set(item.index, id);
+      store.recordAgentMessage({
+        objectiveId: task.objectiveId,
+        taskId: id,
+        fromAgentId: agent.id,
+        toAgentId: null,
+        kind: 'delegation',
+        content: 'Deterministic Coordinator fallback delegated "' + item.title + '" to ' + item.requiredRole + '.',
+      });
+      store.recordActivity({
+        type: 'task.created',
+        summary: 'Coordinator fallback delegated "' + item.title + '"',
+        detail: item.description,
+        taskId: id,
+        agentId: agent.id,
+      });
+    }
+
+    let primaryTasks = children.filter((item) => !item.useHelperPool);
+    if (primaryTasks.length === 0) {
+      const id = 'tsk_' + crypto.randomUUID().slice(0, 10);
+      const fallbackTask: TaskRecord = {
+        id,
+        objectiveId: task.objectiveId,
+        title: 'Specialist analysis: ' + (state.objectives.find((item) => item.id === task.objectiveId)?.title ?? 'Objective'),
+        description: 'Analyze the objective brief and produce a concrete specialist work product. The original Coordinator plan did not contain a usable specialist task.',
+        status: 'queued',
+        assignedAgentId: null,
+        dependsOnTaskIds: [],
+        requiredRole: 'researcher',
+        inputTokens: 0,
+        outputTokens: 0,
+        lastError: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        completedAt: null,
+        result: null,
+        attemptCount: 0,
+        maxAttempts: getRetryBudget(state.settings.runtime.retryMaxAttempts),
+        parentTaskId: task.id,
+        delegatedByAgentId: agent.id,
+        useHelperPool: false,
+      };
+      state.tasks.unshift(fallbackTask);
+      children.push(fallbackTask);
+      primaryTasks = [fallbackTask];
+      store.recordActivity({ type: 'task.created', summary: 'Coordinator fallback created a specialist analysis task', taskId: id, agentId: agent.id });
+    }
+
+    if (primaryTasks.length >= 2 && !children.some((item) => item.useHelperPool)) {
+      const id = 'tsk_' + crypto.randomUUID().slice(0, 10);
+      const helper: TaskRecord = {
+        id,
+        objectiveId: task.objectiveId,
+        title: 'Independent Helper cross-check',
+        description: 'Independently cross-check the specialist work products. Identify omissions, contradictions, unsupported conclusions and additional risks. Do not modify project files.',
+        status: 'queued',
+        assignedAgentId: null,
+        dependsOnTaskIds: primaryTasks.map((item) => item.id),
+        requiredRole: 'reviewer',
+        inputTokens: 0,
+        outputTokens: 0,
+        lastError: null,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        completedAt: null,
+        result: null,
+        attemptCount: 0,
+        maxAttempts: getRetryBudget(state.settings.runtime.retryMaxAttempts),
+        parentTaskId: task.id,
+        delegatedByAgentId: agent.id,
+        useHelperPool: true,
+      };
+      state.tasks.unshift(helper);
+      children.push(helper);
+      store.recordAgentMessage({
+        objectiveId: task.objectiveId,
+        taskId: id,
+        fromAgentId: agent.id,
+        toAgentId: null,
+        kind: 'delegation',
+        content: 'Deterministic Coordinator fallback delegated an independent cross-check through the Helper pool.',
+      });
+      store.recordActivity({ type: 'task.created', summary: 'Coordinator fallback delegated independent Helper cross-check', taskId: id, agentId: agent.id });
+    }
+
+    const delegationError = validateCoordinatorDelegation(state.tasks, task.id);
+    if (delegationError) return null;
+
+    const synthesisTitle = 'Synthesize objective results:';
+    let synthesis = state.tasks.find((item) => item.objectiveId === task.objectiveId && item.title.startsWith(synthesisTitle));
+    const dependencies = [...new Set([task.id, ...children.map((item) => item.id)])];
+    if (!synthesis) {
+      const now = new Date().toISOString();
+      synthesis = {
+        id: 'tsk_' + crypto.randomUUID().slice(0, 10),
+        objectiveId: task.objectiveId,
+        title: synthesisTitle + ' ' + (state.objectives.find((item) => item.id === task.objectiveId)?.title ?? 'Objective'),
+        description: 'Review all delegated task results using get_task_results and list_messages. Resolve contradictions, identify failed or blocked work, explain its impact and produce the best possible integrated deliverable. Clearly mark incomplete work; never claim full completion when any required task failed. Do not delegate further tasks.',
+        status: 'queued',
+        assignedAgentId: null,
+        dependsOnTaskIds: dependencies,
+        requiredRole: 'coordinator',
+        inputTokens: 0,
+        outputTokens: 0,
+        lastError: null,
+        createdAt: now,
+        updatedAt: now,
+        completedAt: null,
+        result: null,
+        attemptCount: 0,
+        maxAttempts: getRetryBudget(state.settings.runtime.retryMaxAttempts),
+        runAfterFailures: true,
+        parentTaskId: task.id,
+        delegatedByAgentId: agent.id,
+        useHelperPool: false,
+      };
+      state.tasks.unshift(synthesis);
+      store.recordAgentMessage({
+        objectiveId: task.objectiveId,
+        taskId: synthesis.id,
+        fromAgentId: agent.id,
+        toAgentId: null,
+        kind: 'status',
+        content: 'Coordinator fallback queued final synthesis after deterministic specialist delegation.',
+      });
+      store.recordActivity({ type: 'task.created', summary: 'Coordinator fallback queued final synthesis', taskId: synthesis.id, agentId: agent.id });
+    } else {
+      synthesis.dependsOnTaskIds = dependencies;
+      synthesis.runAfterFailures = true;
+      synthesis.updatedAt = new Date().toISOString();
+    }
+
+    store.recordAgentMessage({
+      objectiveId: task.objectiveId,
+      taskId: task.id,
+      fromAgentId: agent.id,
+      toAgentId: null,
+      kind: 'status',
+      content: 'Coordinator tool orchestration did not complete; server-side fallback created ' + children.length + ' specialist/Helper task(s) and queued synthesis. Provider failure: ' + reason,
+    });
+    store.commit();
+    return 'Coordinator orchestration fallback activated after model/tool-protocol failure. Delegated ' +
+      children.length + ' specialist/Helper task(s) and queued final synthesis. Original provider failure: ' + reason;
+  }
+
+
   private modelFor(role: AgentRole, helperFirst = false) {
     const s = store.getState();
     const hasUsableCredential = (model: ModelRecord) =>
@@ -1076,6 +1298,52 @@ class AgentRuntime {
       if (attempts < maxAttempts) {
         await new Promise((resolve) => setTimeout(resolve, Math.min(3000, 250 * (2 ** Math.max(0, attempts - 1)))));
       }
+    }
+
+    const coordinatorFallback = this.createCoordinatorFallback(task, agent, error);
+    if (coordinatorFallback) {
+      const end = new Date().toISOString();
+      store.releaseWorkspaceLocks(task.id);
+      task.status = 'completed';
+      task.result = coordinatorFallback;
+      task.lastError = null;
+      task.completedAt = end;
+      task.updatedAt = end;
+      agent.status = 'idle';
+      agent.currentTaskId = null;
+      agent.lastAction = 'Completed with deterministic orchestration fallback';
+      agent.lastActivityAt = end;
+      agent.updatedAt = end;
+      const history = agent.taskHistory.find((item) => item.taskId === task.id);
+      if (history) {
+        history.status = 'completed';
+        history.endedAt = end;
+      }
+      store.recordAgentMessage({
+        objectiveId: task.objectiveId,
+        taskId: task.id,
+        fromAgentId: agent.id,
+        toAgentId: null,
+        kind: 'result',
+        content: coordinatorFallback,
+      });
+      store.recordAgentLog({
+        agentId: agent.id,
+        taskId: task.id,
+        kind: 'output',
+        summary: 'Completed Coordinator task using deterministic orchestration fallback',
+        content: coordinatorFallback,
+      });
+      store.recordActivity({
+        type: 'task.completed',
+        severity: 'warning',
+        summary: agent.name + ' completed Coordinator task using deterministic fallback',
+        detail: coordinatorFallback,
+        agentId: agent.id,
+        taskId: task.id,
+      });
+      store.commit();
+      return;
     }
 
     const end = new Date().toISOString();
