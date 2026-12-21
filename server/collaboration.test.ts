@@ -1,12 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  canAcquireWorkspaceLock,
   dependencyResultContext,
+  getRetryBudget,
   normalizeWorkspaceLockPath,
+  recoverInterruptedWork,
+  validatePlanDependencyIndexes,
   validateTaskDependencies,
   visibleAgentMessages,
 } from './collaboration.ts';
-import type { AgentMessageRecord, TaskRecord } from '../src/shared/types.ts';
+import type { AgentInstance, AgentMessageRecord, TaskRecord, WorkspaceFileLock } from '../src/shared/types.ts';
 
 const task = (id: string, dependsOnTaskIds: string[] = [], objectiveId = 'obj-1'): TaskRecord => ({
   id, objectiveId, title: id, description: '', status: 'completed', assignedAgentId: null,
@@ -50,4 +54,45 @@ test('dependency context includes durable upstream task results', () => {
   const context = dependencyResultContext(tasks, { ...task('c'), dependsOnTaskIds: ['a', 'b'] });
   assert.match(context, /Result for a/);
   assert.match(context, /Result for b/);
+});
+
+test('workspace file locks are exclusive across tasks and reusable by their owner', () => {
+  const locks: WorkspaceFileLock[] = [
+    { path: 'src/app.tsx', taskId: 'task-a', agentId: 'agent-a', acquiredAt: '2026-01-01T00:00:00Z' },
+  ];
+  assert.equal(canAcquireWorkspaceLock(locks, 'src/app.tsx', 'task-a'), true);
+  assert.equal(canAcquireWorkspaceLock(locks, 'src/app.tsx', 'task-b'), false);
+  assert.equal(canAcquireWorkspaceLock(locks, 'src/other.tsx', 'task-b'), true);
+});
+
+test('decomposition dependency indexes must form a forward-safe ordered plan', () => {
+  assert.equal(validatePlanDependencyIndexes(3, 2, [0, 1]), null);
+  assert.ok(validatePlanDependencyIndexes(3, 1, [2]));
+  assert.ok(validatePlanDependencyIndexes(3, 1, [1]));
+  assert.ok(validatePlanDependencyIndexes(3, 2, [0, 0]));
+  assert.ok(validatePlanDependencyIndexes(3, 2, [-1]));
+});
+
+test('retry budget includes the initial attempt and is bounded', () => {
+  assert.equal(getRetryBudget(0), 1);
+  assert.equal(getRetryBudget(3), 4);
+  assert.equal(getRetryBudget(99), 11);
+});
+
+test('runtime recovery requeues interrupted tasks and releases stale file locks', () => {
+  const tasks = [{ ...task('a'), status: 'in-progress' as const, assignedAgentId: 'agent-a' }];
+  const agents = [{
+    id: 'agent-a', name: 'developer-a', role: 'developer', assignedModelId: null, assignedCredentialId: null,
+    currentTaskId: 'a', status: 'working', paused: false, contextNamespace: 'ctx-a', inputTokens: 0,
+    outputTokens: 0, cachedTokens: 0, startedAt: '2026-01-01T00:00:00Z', executionDurationMs: 0,
+    lastActivityAt: '2026-01-01T00:00:00Z', lastAction: 'Working', taskHistory: [],
+    createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+  }] as AgentInstance[];
+  const locks: WorkspaceFileLock[] = [{ path: 'src/app.tsx', taskId: 'a', agentId: 'agent-a', acquiredAt: '2026-01-01T00:00:00Z' }];
+  assert.equal(recoverInterruptedWork(tasks, agents, locks), true);
+  assert.equal(tasks[0].status, 'queued');
+  assert.equal(tasks[0].assignedAgentId, null);
+  assert.equal(agents[0].status, 'idle');
+  assert.equal(agents[0].currentTaskId, null);
+  assert.equal(locks.length, 0);
 });
