@@ -52,7 +52,7 @@ import {
 import { listProjectFiles, readProjectFile, runProjectCommand, writeProjectFile } from './server/project-executor.ts';
 import { searchWeb, openWeb, downloadWeb } from './server/web.ts';
 import { getRetryBudget, validatePlanDependencyIndexes, validateTaskDependencies } from './server/collaboration.ts';
-import { isModelEligibleForRole } from './server/model-routing.ts';
+import { isModelEligibleForRole, normalizeModelRoleAssignments } from './server/model-routing.ts';
 
 const providerKindSchema = z.enum([
   'openai-compatible',
@@ -276,11 +276,6 @@ function getParamId(req: Request): string {
   return Array.isArray(raw) ? raw[0] : raw;
 }
 
-function allocateNextModelRole(models: ModelRecord[]): ModelRecord['assignedRole'] {
-  const occupied = new Set(models.map((model) => model.assignedRole).filter((role): role is NonNullable<ModelRecord['assignedRole']> => Boolean(role) && role !== 'helper'));
-  return ALL_AGENT_ROLES.find((role) => !occupied.has(role.id))?.id ?? 'helper';
-}
-
 function mergeDiscoveredModels(
   credential: ProviderCredential,
   discovered: Awaited<ReturnType<typeof verifyAndDiscoverProvider>>['models'],
@@ -301,6 +296,7 @@ function mergeDiscoveredModels(
         existing.capabilities = item.capabilities;
         existing.capabilitiesSource = item.capabilitiesSource;
       }
+      if (!isModelEligibleForRole(existing, 'developer')) existing.assignedRole = null;
       existing.healthStatus = 'healthy';
       existing.lastCheckedAt = now;
       existing.lastError = null;
@@ -319,7 +315,8 @@ function mergeDiscoveredModels(
         capabilitiesSource: item.capabilitiesSource,
         contextWindow: item.contextWindow,
         preferredRoles: [],
-        assignedRole: allocateNextModelRole(state.models),
+        assignedRole: null,
+        roleAssignmentSource: 'automatic',
         priority: 10,
         fallbackModelId: null,
         healthStatus: 'healthy',
@@ -328,10 +325,13 @@ function mergeDiscoveredModels(
         createdAt: now,
         updatedAt: now,
       };
+      record.assignedRole = null;
+      record.roleAssignmentSource = 'automatic';
       state.models.push(record);
       added += 1;
     }
   }
+  normalizeModelRoleAssignments(state.models);
   return added;
 }
 
@@ -869,7 +869,8 @@ async function startServer(): Promise<void> {
       capabilitiesSource: parsed.data.capabilities.length > 0 ? 'user-configured' : 'unknown',
       contextWindow: parsed.data.contextWindow,
       preferredRoles: parsed.data.preferredRoles,
-      assignedRole: allocateNextModelRole(state.models),
+      assignedRole: null,
+      roleAssignmentSource: 'automatic',
       priority: parsed.data.priority,
       fallbackModelId: parsed.data.fallbackModelId,
       healthStatus: 'unknown',
@@ -878,6 +879,7 @@ async function startServer(): Promise<void> {
       createdAt: now,
       updatedAt: now,
     };
+    normalizeModelRoleAssignments([...state.models, record]);
     state.models.push(record);
     store.recordActivity({
       type: 'model.updated',
@@ -902,7 +904,16 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Model not found.' });
       return;
     }
+    if (parsed.data.assignedRole !== undefined && parsed.data.assignedRole !== null && !isModelEligibleForRole(model, 'developer')) {
+      res.status(400).json({ error: 'This model family is not eligible for agent roles. Keep it unassigned; it remains available for its supported task type.' });
+      return;
+    }
     if (parsed.data.displayName !== undefined) model.displayName = parsed.data.displayName;
+    if (parsed.data.capabilities !== undefined) {
+      model.capabilities = parsed.data.capabilities;
+      model.capabilitiesSource = parsed.data.capabilities.length > 0 ? 'user-configured' : 'unknown';
+    }
+    if (parsed.data.assignedRole !== undefined) model.roleAssignmentSource = 'manual';
     if (parsed.data.assignedRole !== undefined && parsed.data.assignedRole !== model.assignedRole) {
       const nextRole = parsed.data.assignedRole;
       if (nextRole && nextRole !== 'helper') {
@@ -916,10 +927,6 @@ async function startServer(): Promise<void> {
     if (parsed.data.priority !== undefined) model.priority = parsed.data.priority;
     if (parsed.data.fallbackModelId !== undefined) model.fallbackModelId = parsed.data.fallbackModelId;
     if (parsed.data.contextWindow !== undefined) model.contextWindow = parsed.data.contextWindow;
-    if (parsed.data.capabilities !== undefined) {
-      model.capabilities = parsed.data.capabilities;
-      model.capabilitiesSource = parsed.data.capabilities.length > 0 ? 'user-configured' : 'unknown';
-    }
     model.updatedAt = new Date().toISOString();
     store.recordActivity({
       type: 'model.updated',

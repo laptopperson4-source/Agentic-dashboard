@@ -1,4 +1,5 @@
-import type { AgentRole, ModelCapability, ModelRecord } from '../src/shared/types.ts';
+import { ALL_AGENT_ROLES } from '../src/shared/types.ts';
+import type { AgentRole, ModelAssignedRole, ModelCapability, ModelRecord } from '../src/shared/types.ts';
 
 export type ModelTaskType = 'chat' | 'transcription' | 'audio-generation' | 'classification' | 'embedding';
 export type ProviderFailureKind = 'rate-limited' | 'authentication' | 'model-incompatible' | 'request-invalid' | 'transient' | 'unknown';
@@ -31,6 +32,71 @@ export function isModelEligibleForRole(model: Pick<ModelRecord, 'modelId' | 'cap
   // Model-family classification is authoritative for known non-chat endpoints. Metadata gaps
   // must not exclude valid chat models from older/custom provider catalogs.
   return true;
+}
+
+export function allocateNextModelRole(
+  models: Pick<ModelRecord, 'modelId' | 'capabilities' | 'capabilitiesSource' | 'assignedRole'>[],
+  candidate: Pick<ModelRecord, 'modelId' | 'capabilities' | 'capabilitiesSource'>,
+): ModelAssignedRole | null {
+  if (!isModelEligibleForRole(candidate, 'developer')) return null;
+  const occupied = new Set(models
+    .filter((model) => isModelEligibleForRole(model, 'developer'))
+    .map((model) => model.assignedRole)
+    .filter((role): role is AgentRole => Boolean(role) && role !== 'helper'));
+  const available = ALL_AGENT_ROLES.filter((role) => !occupied.has(role.id));
+  available.sort((a, b) => roleCapabilityScore(candidate, a.id) - roleCapabilityScore(candidate, b.id));
+  return available[0]?.id ?? 'helper';
+}
+
+export function normalizeModelRoleAssignments(models: ModelRecord[]): void {
+  const occupied = new Set<AgentRole>();
+  const automatic: ModelRecord[] = [];
+
+  for (const model of models) {
+    if (!isModelEligibleForRole(model, 'developer')) {
+      model.assignedRole = null;
+      model.roleAssignmentSource = 'automatic';
+      continue;
+    }
+    // Before roleAssignmentSource existed, persisted assignments could be either
+    // user-selected or automatically allocated. Preserve any eligible legacy
+    // assignment rather than guessing and overwriting a user's configuration.
+    if (model.roleAssignmentSource === 'manual' || (model.roleAssignmentSource === undefined && model.assignedRole !== null)) {
+      model.roleAssignmentSource = 'manual';
+      if (model.assignedRole && model.assignedRole !== 'helper') {
+        if (!occupied.has(model.assignedRole)) occupied.add(model.assignedRole);
+        else model.assignedRole = null;
+      }
+      continue;
+    }
+    model.roleAssignmentSource = 'automatic';
+    model.assignedRole = null;
+    automatic.push(model);
+  }
+
+  // Globally match the strongest available model/role pair first. This avoids
+  // assigning a generic model to Developer before a coding-capable model arrives.
+  const availableRoles = ALL_AGENT_ROLES.filter((role) => !occupied.has(role.id));
+  const remaining = [...automatic];
+  while (availableRoles.length > 0 && remaining.length > 0) {
+    let bestModelIndex = 0;
+    let bestRoleIndex = 0;
+    let bestScore = Number.POSITIVE_INFINITY;
+    for (let modelIndex = 0; modelIndex < remaining.length; modelIndex += 1) {
+      for (let roleIndex = 0; roleIndex < availableRoles.length; roleIndex += 1) {
+        const score = roleCapabilityScore(remaining[modelIndex], availableRoles[roleIndex].id);
+        if (score < bestScore) {
+          bestScore = score;
+          bestModelIndex = modelIndex;
+          bestRoleIndex = roleIndex;
+        }
+      }
+    }
+    const [model] = remaining.splice(bestModelIndex, 1);
+    const [role] = availableRoles.splice(bestRoleIndex, 1);
+    model.assignedRole = role.id;
+  }
+  for (const model of remaining) model.assignedRole = 'helper';
 }
 
 export function roleCapabilityScore(model: Pick<ModelRecord, 'capabilities'>, role: AgentRole): number {

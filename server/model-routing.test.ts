@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyModelTaskType, classifyProviderFailure, inferModelCapabilities, isModelEligibleForRole, roleCapabilityScore } from './model-routing.ts';
+import { classifyModelTaskType, classifyProviderFailure, inferModelCapabilities, isModelEligibleForRole, normalizeModelRoleAssignments, roleCapabilityScore } from './model-routing.ts';
 import type { ModelRecord } from '../src/shared/types.ts';
 
 const model = (modelId: string, capabilities: ModelRecord['capabilities'] = [], capabilitiesSource: ModelRecord['capabilitiesSource'] = 'unknown'): Pick<ModelRecord, 'modelId' | 'capabilities' | 'capabilitiesSource'> => ({ modelId, capabilities, capabilitiesSource });
@@ -39,4 +39,86 @@ test('provider failures are classified into credential, model, rate-limit and tr
   assert.equal(classifyProviderFailure(400, 'model_terms_required').kind, 'model-incompatible');
   assert.equal(classifyProviderFailure(400, 'invalid JSON schema').kind, 'request-invalid');
   assert.equal(classifyProviderFailure(503, 'upstream unavailable').kind, 'transient');
+});
+
+
+test('automatic role assignments match model capabilities and exclude non-chat endpoints', () => {
+  const makeRecord = (modelId: string, capabilities: ModelRecord['capabilities'], assignedRole: ModelRecord['assignedRole'], source: ModelRecord['roleAssignmentSource'] = 'automatic'): ModelRecord => ({
+    id: modelId,
+    modelId,
+    displayName: modelId,
+    provider: 'groq',
+    credentialId: 'cred',
+    enabled: true,
+    isCustom: false,
+    available: true,
+    capabilities,
+    capabilitiesSource: 'provider-reported',
+    contextWindow: null,
+    preferredRoles: [],
+    assignedRole,
+    roleAssignmentSource: source,
+    priority: 1,
+    fallbackModelId: null,
+    healthStatus: 'healthy',
+    lastCheckedAt: null,
+    lastError: null,
+    createdAt: '',
+    updatedAt: '',
+  });
+  const models = [
+    makeRecord('whisper-large-v3', ['transcription'], 'developer'),
+    makeRecord('canopylabs/orpheus-v1-english', ['audio-output'], 'architect'),
+    makeRecord('generic-chat', ['general-text'], 'reviewer'),
+    makeRecord('coding-model', ['coding', 'general-text'], 'architect'),
+    makeRecord('tool-aware-model', ['tool-calling', 'general-text'], 'developer'),
+    makeRecord('manually-selected-model', ['general-text'], 'reviewer', 'manual'),
+  ];
+  normalizeModelRoleAssignments(models);
+  assert.equal(models[0].assignedRole, null);
+  assert.equal(models[1].assignedRole, null);
+  assert.equal(models[3].assignedRole, 'developer');
+  assert.equal(models[4].assignedRole, 'coordinator');
+  assert.equal(models[5].assignedRole, 'reviewer');
+  assert.equal(models[5].roleAssignmentSource, 'manual');
+  assert.equal(models[2].assignedRole, 'researcher');
+});
+
+
+test('legacy eligible role assignments and priorities survive capability migration', () => {
+  const legacyModel = (modelId: string, assignedRole: ModelRecord['assignedRole'], priority: number): ModelRecord => ({
+    id: modelId,
+    modelId,
+    displayName: modelId,
+    provider: 'groq',
+    credentialId: 'cred',
+    enabled: true,
+    isCustom: false,
+    available: true,
+    capabilities: ['coding', 'general-text'],
+    capabilitiesSource: 'provider-reported',
+    contextWindow: null,
+    preferredRoles: [],
+    assignedRole,
+    priority,
+    fallbackModelId: null,
+    healthStatus: 'healthy',
+    lastCheckedAt: null,
+    lastError: null,
+    createdAt: '',
+    updatedAt: '',
+  });
+  const first = legacyModel('legacy-coding-one', 'developer', 2);
+  const second = legacyModel('legacy-coding-two', 'reviewer', 4);
+  const whisper = legacyModel('whisper-large-v3', 'tester', 1);
+
+  normalizeModelRoleAssignments([first, second, whisper]);
+
+  assert.equal(first.assignedRole, 'developer');
+  assert.equal(second.assignedRole, 'reviewer');
+  assert.equal(first.roleAssignmentSource, 'manual');
+  assert.equal(second.roleAssignmentSource, 'manual');
+  assert.equal(first.priority, 2);
+  assert.equal(second.priority, 4);
+  assert.equal(whisper.assignedRole, null);
 });
