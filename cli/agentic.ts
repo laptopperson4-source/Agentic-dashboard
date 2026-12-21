@@ -268,6 +268,12 @@ Commands:
   media video <video-path> "<question>" [--model <model-id>]
   media audio <audio-path> "<instruction>" [--model <model-id>]
                                        Inspect project image, video, or audio with a compatible model
+  ask "<question>" [--model <model-id>]  Ask a configured model a single-turn question
+  review [--path <file-path>] [--model <model-id>]
+                                       Review a project file or current Git diff
+  debug "<problem>" [--path <file-path>] [--model <model-id>]
+                                       Analyze a problem with optional project-file context
+  resource list                         List files in .agentic/resources
   skills list [--source <source>]       List installed Agent Skills
   skills search "<query>"               Search installed skills by name or description
   skills read <skill-name>              Read skill instructions and file inventory
@@ -638,6 +644,72 @@ async function main(): Promise<void> {
       return;
     }
     throw new Error('Usage: agentic files <search|diff>');
+  }
+
+  // Single-turn model assistance, project review and debugging
+  if (cmd === 'ask' || cmd === 'review' || cmd === 'debug') {
+    let prompt = '';
+    let systemPrompt = 'You are Agentic Systems, a precise software engineering assistant. Base conclusions on supplied context and identify uncertainty.';
+    if (cmd === 'ask') {
+      prompt = positionals.slice(1).join(' ').trim();
+      if (!prompt) throw new Error('Usage: agentic ask "<question>" [--model <model-id>]');
+    } else if (cmd === 'review') {
+      const filePath = flagString(flags, 'path');
+      let context = '';
+      if (filePath) {
+        const params = new URLSearchParams({ path: filePath });
+        const file = await apiRequest<{ content: string }>(`/api/project/file?${params.toString()}`);
+        context = `File: ${filePath}\n\n${file.content.slice(0, 24_000)}`;
+      } else {
+        const diff = await apiRequest<{ stdout: string; stderr: string; exitCode: number }>('/api/project/commands', {
+          method: 'POST',
+          body: JSON.stringify({ command: 'git-diff' }),
+        });
+        context = diff.stdout.slice(0, 24_000);
+        if (!context.trim()) throw new Error('No Git diff is available to review. Supply --path <file-path> to review a file.');
+      }
+      systemPrompt = 'You are a senior software reviewer. Prioritize concrete correctness bugs, security risks, regressions, and missing tests. Do not invent issues. Cite file paths and line references when available. Put the most important findings first.';
+      prompt = `Review the following project change. Report actionable findings, severity, rationale, and recommended fixes. If there are no material findings, say so clearly.\n\n${context}`;
+    } else {
+      const problem = positionals.slice(1).join(' ').trim();
+      if (!problem) throw new Error('Usage: agentic debug "<problem>" [--path <file-path>] [--model <model-id>]');
+      const filePath = flagString(flags, 'path');
+      let context = '';
+      if (filePath) {
+        const params = new URLSearchParams({ path: filePath });
+        const file = await apiRequest<{ content: string }>(`/api/project/file?${params.toString()}`);
+        context = `\n\nRelevant file (${filePath}):\n${file.content.slice(0, 24_000)}`;
+      }
+      systemPrompt = 'You are a debugging engineer. Trace likely causes from evidence, distinguish confirmed facts from hypotheses, and propose the smallest safe diagnostic or corrective steps. Do not claim to have run code.';
+      prompt = `Debug this problem: ${problem}${context}`;
+    }
+    const result = await apiRequest<{
+      ok: boolean;
+      answer: string | null;
+      error: string | null;
+      model: { displayName: string; provider: string; modelId: string };
+      usage: { totalTokens: number; costUsd: number | null; latencyMs: number };
+    }>('/api/assistant/ask', {
+      method: 'POST',
+      body: JSON.stringify({ prompt, systemPrompt, modelId: flagString(flags, 'model') }),
+    });
+    out(result, () => {
+      if (result.answer) process.stdout.write(`${result.answer}\n`);
+      if (result.error) process.stderr.write(`Assistant error: ${result.error}\n`);
+      process.stdout.write(`Model: ${result.model.displayName} | ${result.usage.totalTokens} tokens | ${result.usage.latencyMs}ms\n`);
+    });
+    if (!result.ok) process.exitCode = 1;
+    return;
+  }
+
+  if (cmd === 'resource') {
+    if (sub !== 'list') throw new Error('Usage: agentic resource list');
+    const result = await apiRequest<{ resources: Array<{ path: string; name: string; type: 'file' | 'directory'; size: number | null }> }>('/api/resources');
+    out(result.resources, () => {
+      if (!result.resources.length) process.stdout.write('No project resources found in .agentic/resources.\n');
+      for (const resource of result.resources) process.stdout.write(`${resource.type === 'directory' ? '[dir] ' : '[file] '}${resource.path}${resource.size === null ? '' : ` (${resource.size} bytes)`}\n`);
+    });
+    return;
   }
 
   // Multimodal project media perception
