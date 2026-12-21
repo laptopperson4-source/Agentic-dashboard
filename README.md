@@ -38,6 +38,10 @@ npm run agentic -- --help
 npm run agentic -- status
 npm run agentic -- runtime info
 npm run agentic -- project files list
+npm run agentic -- run "Implement the requested feature" --background
+npm run agentic -- work resume <objective-or-task-id>
+npm run agentic -- work follow <objective-or-task-id>
+npm run agentic -- work list
 ```
 
 Set `AGENTIC_URL` to use a different server URL. `AGENTIC_API_TOKEN` is automatically sent by the CLI when configured.
