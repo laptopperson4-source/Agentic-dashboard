@@ -84,8 +84,9 @@ Objectives are executed through a dedicated Coordinator task. The Coordinator de
 - Completed dependency results and relevant shared messages are injected into downstream task context.
 - Delegated task dependencies are validated; self-dependencies, missing cross-objective dependencies, duplicates, and cycles are rejected.
 - Helper-pool tasks are independent task executions that prefer models assigned the shared Helper role. Normal role selection and model failover remain available.
-- Project writes acquire per-file task leases. A different task cannot overwrite a leased file until the owning task completes or fails. Leases are released on task termination and cleared after runtime recovery.
+- Project writes acquire per-file task leases. A different task cannot overwrite a leased file until the owning task completes or fails. Build, lint, test, and dependency-install commands acquire a workspace-wide mutation lease so they cannot race with file edits. Leases are released on task termination and cleared after runtime recovery.
 - Provider execution uses the configured retry budget, bounded backoff, and model fallback. Known non-retryable client errors are not repeatedly sent to the same model.
+- Tasks whose dependencies fail are marked blocked instead of remaining queued indefinitely. Final synthesis waits until delegated tasks are terminal, including failed/blocked tasks, and reports incomplete work rather than silently hanging.
 - On restart, interrupted tasks are returned to the queue when persistent recovery is enabled; stale agents and file leases are reset.
 
 Agent communication history is available in the dashboard snapshot and through `GET /api/objectives/:id/messages` and `GET /api/tasks/:id/messages`.
