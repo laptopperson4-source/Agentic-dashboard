@@ -83,3 +83,42 @@ test('automatic role assignments match model capabilities and exclude non-chat e
   assert.equal(models[5].roleAssignmentSource, 'manual');
   assert.equal(models[2].assignedRole, 'researcher');
 });
+
+
+test('legacy eligible role assignments and priorities survive capability migration', () => {
+  const legacyModel = (modelId: string, assignedRole: ModelRecord['assignedRole'], priority: number): ModelRecord => ({
+    id: modelId,
+    modelId,
+    displayName: modelId,
+    provider: 'groq',
+    credentialId: 'cred',
+    enabled: true,
+    isCustom: false,
+    available: true,
+    capabilities: ['coding', 'general-text'],
+    capabilitiesSource: 'provider-reported',
+    contextWindow: null,
+    preferredRoles: [],
+    assignedRole,
+    priority,
+    fallbackModelId: null,
+    healthStatus: 'healthy',
+    lastCheckedAt: null,
+    lastError: null,
+    createdAt: '',
+    updatedAt: '',
+  });
+  const first = legacyModel('legacy-coding-one', 'developer', 2);
+  const second = legacyModel('legacy-coding-two', 'reviewer', 4);
+  const whisper = legacyModel('whisper-large-v3', 'tester', 1);
+
+  normalizeModelRoleAssignments([first, second, whisper]);
+
+  assert.equal(first.assignedRole, 'developer');
+  assert.equal(second.assignedRole, 'reviewer');
+  assert.equal(first.roleAssignmentSource, 'manual');
+  assert.equal(second.roleAssignmentSource, 'manual');
+  assert.equal(first.priority, 2);
+  assert.equal(second.priority, 4);
+  assert.equal(whisper.assignedRole, null);
+});
