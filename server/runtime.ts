@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { dependencyResultContext, normalizeWorkspaceLockPath, validateTaskDependencies, visibleAgentMessages } from './collaboration.ts';
+import { dependencyResultContext, getRetryBudget, normalizeWorkspaceLockPath, recoverInterruptedWork, validateTaskDependencies, visibleAgentMessages } from './collaboration.ts';
 import { store } from './store.ts';
 import { getSecret } from './vault.ts';
 import { runAgentCompletionCall, type ProviderMessagePart } from './providers.ts';
@@ -148,23 +148,11 @@ class AgentRuntime {
     if (this.timer) return;
     const s = store.getState();
     let changed = false;
-    if (s.workspaceLocks.length > 0) { s.workspaceLocks = []; changed = true; }
     if (s.settings.runtime.persistentRecovery) {
-      for (const t of s.tasks) {
-        if (t.status === 'in-progress') {
-          t.status = 'queued';
-          t.assignedAgentId = null;
-          t.lastError = 'Recovered after runtime restart; returned to queue.';
-          changed = true;
-        }
-      }
-      for (const a of s.agents) {
-        if (a.status !== 'offline' && a.status !== 'retiring') {
-          a.status = 'idle';
-          a.currentTaskId = null;
-          changed = true;
-        }
-      }
+      changed = recoverInterruptedWork(s.tasks, s.agents, s.workspaceLocks);
+    } else if (s.workspaceLocks.length > 0) {
+      s.workspaceLocks = [];
+      changed = true;
     }
     const now = new Date().toISOString();
     for (const apr of s.pendingApprovals) {
@@ -444,7 +432,7 @@ class AgentRuntime {
             toolResult = { task: existing, alreadyQueued: true };
           } else {
             const now = new Date().toISOString();
-            const dependencies = state.tasks.filter((item) => item.objectiveId === params.task.objectiveId && item.id !== params.task.id && item.requiredRole !== 'coordinator').map((item) => item.id);
+            const dependencies = [params.task.id, ...state.tasks.filter((item) => item.objectiveId === params.task.objectiveId && item.id !== params.task.id && item.requiredRole !== 'coordinator').map((item) => item.id)];
             const synthesis: TaskRecord = {
               id: 'tsk_' + crypto.randomUUID().slice(0, 10),
               objectiveId: params.task.objectiveId,
@@ -452,7 +440,7 @@ class AgentRuntime {
               description: 'Review all completed delegated task results using get_task_results and list_messages. Resolve contradictions, identify incomplete work and produce the final integrated deliverable. Do not delegate further tasks.',
               status: 'queued', assignedAgentId: null, dependsOnTaskIds: dependencies, requiredRole: 'coordinator',
               inputTokens: 0, outputTokens: 0, lastError: null, createdAt: now, updatedAt: now, completedAt: null,
-              result: null, attemptCount: 0, maxAttempts: Math.max(1, state.settings.runtime.retryMaxAttempts + 1),
+              result: null, attemptCount: 0, maxAttempts: getRetryBudget(state.settings.runtime.retryMaxAttempts),
               parentTaskId: params.task.id, delegatedByAgentId: params.agent.id, useHelperPool: false,
             };
             state.tasks.unshift(synthesis);
@@ -756,7 +744,7 @@ class AgentRuntime {
     const now = new Date().toISOString();
     task.status = 'in-progress';
     task.assignedAgentId = agent.id;
-    task.maxAttempts = Math.max(1, s.settings.runtime.retryMaxAttempts + 1);
+    task.maxAttempts = getRetryBudget(s.settings.runtime.retryMaxAttempts);
     task.updatedAt = now;
     agent.status = agent.role === 'researcher' ? 'researching' : agent.role === 'tester' ? 'testing' : 'working';
     agent.currentTaskId = task.id;
