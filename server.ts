@@ -1747,19 +1747,24 @@ async function startServer(): Promise<void> {
     };
     if (parsed.data.dryRun) { res.json({ preview, applied: false }); return; }
     state.credentials = restorableCredentials;
-    state.models = (backup.models as ModelRecord[]).filter((item) => credentialIds.has(item.credentialId));
-    state.agents = backup.agents as AgentInstance[];
+    const restoredModels = (backup.models as ModelRecord[]).filter((item) => credentialIds.has(item.credentialId));
+    const restoredModelIds = new Set(restoredModels.map((item) => item.id));
+    state.models = restoredModels.map((item) => ({
+      ...item,
+      fallbackModelId: item.fallbackModelId && restoredModelIds.has(item.fallbackModelId) ? item.fallbackModelId : null,
+    }));
+    state.agents = (backup.agents as AgentInstance[]).map((agent) => ({
+      ...agent,
+      assignedModelId: agent.assignedModelId && restoredModelIds.has(agent.assignedModelId) ? agent.assignedModelId : null,
+      status: agent.status === 'offline' || agent.status === 'retiring' ? agent.status : 'idle',
+      currentTaskId: null,
+    }));
     state.objectives = backup.objectives as ObjectiveRecord[];
     state.tasks = (backup.tasks as TaskRecord[]).map((task) =>
       task.status === 'in-progress'
         ? { ...task, status: 'queued', assignedAgentId: null, lastError: 'Recovered from backup; queued for execution.' }
         : task,
     );
-    state.agents = state.agents.map((agent) => ({
-      ...agent,
-      status: agent.status === 'offline' || agent.status === 'retiring' ? agent.status : 'idle',
-      currentTaskId: null,
-    }));
     state.pricing = backup.pricing as PricingVersion[];
     if (parsed.data.includeHistory) {
       state.usage = backup.usage as typeof state.usage;
@@ -1774,8 +1779,10 @@ async function startServer(): Promise<void> {
     if (parsed.data.includeSettings && backup.settings && typeof backup.settings === 'object') {
       state.settings = { ...state.settings, ...(backup.settings as typeof state.settings) };
     }
-    state.onboardingCompleted = Boolean(backup.onboardingCompleted);
-    state.onboardingCompletedAt = typeof backup.onboardingCompletedAt === 'string' ? backup.onboardingCompletedAt : null;
+    if (parsed.data.includeSettings) {
+      state.onboardingCompleted = Boolean(backup.onboardingCompleted);
+      state.onboardingCompletedAt = typeof backup.onboardingCompletedAt === 'string' ? backup.onboardingCompletedAt : null;
+    }
     store.recordActivity({ type: 'config.updated', summary: 'Restored Agentic backup', detail: 'Restored application state; credential secrets were retained only when matching local vault entries existed.' });
     store.commit();
     res.json({ preview, applied: true });
