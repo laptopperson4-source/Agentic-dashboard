@@ -340,26 +340,32 @@ function parseDecomposedTasks(text: string): Array<{
   dependsOnIndexes: number[];
 }> {
   const trimmed = text.trim();
-  const fenceMatch = /```(?:json)?\s*([\s\S]*?)```/.exec(trimmed);
+  const fenceMatch = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
   const candidate = fenceMatch ? fenceMatch[1].trim() : trimmed;
   const parsed = JSON.parse(candidate) as unknown;
-  if (!Array.isArray(parsed)) return [];
+  if (!Array.isArray(parsed) || parsed.length === 0 || parsed.length > 30) {
+    throw new Error('Decomposition must return an array containing between 1 and 30 tasks.');
+  }
   const validRoles = new Set<string>(ALL_AGENT_ROLES.map((r) => r.id));
-  return parsed
-    .filter((row): row is Record<string, unknown> => Boolean(row && typeof row === 'object'))
-    .map((row) => ({
-      title: typeof row.title === 'string' ? row.title.trim().slice(0, 160) : '',
-      description: typeof row.description === 'string' ? row.description.trim().slice(0, 1500) : '',
-      requiredRole:
-        typeof row.requiredRole === 'string' && validRoles.has(row.requiredRole)
-          ? (row.requiredRole as AgentRole)
-          : null,
-      dependsOnIndexes: Array.isArray(row.dependsOnIndexes)
-        ? row.dependsOnIndexes.filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0)
-        : [],
-    }))
-    .filter((row) => row.title.length > 0)
-    .slice(0, 8);
+  return parsed.map((row, index) => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) throw new Error('Task ' + (index + 1) + ' must be an object.');
+    const value = row as Record<string, unknown>;
+    const title = typeof value.title === 'string' ? value.title.trim().slice(0, 160) : '';
+    if (!title) throw new Error('Task ' + (index + 1) + ' is missing a title.');
+    const dependsOnIndexes = Array.isArray(value.dependsOnIndexes) ? value.dependsOnIndexes.map((dependency) => {
+      if (typeof dependency !== 'number' || !Number.isInteger(dependency) || dependency < 0 || dependency >= parsed.length || dependency === index || dependency > index) {
+        throw new Error('Task ' + (index + 1) + ' contains an invalid dependency index.');
+      }
+      return dependency;
+    }) : [];
+    if (new Set(dependsOnIndexes).size !== dependsOnIndexes.length) throw new Error('Task ' + (index + 1) + ' contains duplicate dependencies.');
+    return {
+      title,
+      description: typeof value.description === 'string' ? value.description.trim().slice(0, 1500) : '',
+      requiredRole: typeof value.requiredRole === 'string' && validRoles.has(value.requiredRole) ? value.requiredRole as AgentRole : null,
+      dependsOnIndexes,
+    };
+  });
 }
 
 async function startServer(): Promise<void> {
