@@ -326,6 +326,24 @@ export interface AgentLogEntry {
   metadata: Record<string, string | number | boolean | null> | null;
 }
 
+export interface AgentMessageRecord {
+  id: string;
+  objectiveId: string | null;
+  taskId: string | null;
+  fromAgentId: string;
+  toAgentId: string | null;
+  kind: 'finding' | 'delegation' | 'question' | 'answer' | 'result' | 'status' | 'system';
+  content: string;
+  createdAt: string;
+}
+
+export interface WorkspaceFileLock {
+  path: string;
+  taskId: string;
+  agentId: string;
+  acquiredAt: string;
+}
+
 export interface ObjectiveRecord {
   id: string;
   title: string;
@@ -352,6 +370,12 @@ export interface TaskRecord {
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
+  result?: string | null;
+  attemptCount?: number;
+  maxAttempts?: number;
+  parentTaskId?: string | null;
+  delegatedByAgentId?: string | null;
+  useHelperPool?: boolean;
 }
 
 export interface UsageRecord {
@@ -524,6 +548,8 @@ export interface DashboardSnapshot {
   pricing: PricingVersion[];
   activity: ActivityEvent[];
   agentLogs: AgentLogEntry[];
+  agentMessages?: AgentMessageRecord[];
+  workspaceLocks?: WorkspaceFileLock[];
   pendingApprovals: PendingApprovalRecord[];
   settings: AppSettings;
   environment: EnvironmentInfo;
