@@ -64,7 +64,7 @@ async function runYtDlp(args: string[], timeoutMs: number, maxStdoutBytes = 1_00
     child.on('error', error => {
       clearTimeout(timer);
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        reject(new Error('yt-dlp is required for online video perception but was not found on PATH. Install yt-dlp, then restart Agentic.'));
+        reject(new Error('Agentic could not start its managed yt-dlp binary. Re-run npm install to repair the video tools, then retry.'));
       } else {
         reject(new Error('Could not start yt-dlp: ' + error.message));
       }
