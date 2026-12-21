@@ -604,7 +604,7 @@ class AgentRuntime {
           store.commit();
           toolResult = await writeProjectFile(rawPath, request.content ?? '');
         } else if (request.name === 'run_command') {
-          if (['project-build', 'project-test', 'install-dependencies'].includes(request.command ?? '')) {
+          if (['project-build', 'project-lint', 'project-test', 'install-dependencies'].includes(request.command ?? '')) {
             this.acquireWorkspaceMutationLease(params.task, params.agent);
           } else {
             if (!canWriteWithWorkspaceLease(store.getState().workspaceLocks, params.task.id)) {
