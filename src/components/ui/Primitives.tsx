@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Copy, Terminal, X } from 'lucide-react';
 
+type IconType = React.ComponentType<{ className?: string }>;
+
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
   size?: 'sm' | 'md';
@@ -15,11 +17,13 @@ export const Button: React.FC<ButtonProps> = ({
   ...props
 }) => {
   const base =
-    'inline-flex items-center justify-center gap-2 font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent cursor-pointer';
-  const sizing = size === 'sm' ? 'px-3 py-1.5 text-xs' : 'px-4 py-2 text-sm';
+    'inline-flex items-center justify-center gap-2 font-medium rounded-lg border transition-[background-color,border-color,color,box-shadow] duration-150 whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent cursor-pointer';
+  const sizing = size === 'sm' ? 'px-3.5 py-2 text-xs' : 'px-5 py-2.5 text-sm';
   const variants = {
-    primary: 'bg-accent border-accent text-white hover:bg-accent-pressed',
-    secondary: 'bg-panel border-border-strong text-ink-primary hover:bg-panel-hover',
+    primary:
+      'bg-accent border-accent text-white hover:bg-accent-pressed hover:border-accent-pressed',
+    secondary:
+      'bg-transparent border-border-strong text-ink-primary hover:bg-panel-hover hover:border-[#4A4A4A]',
     ghost: 'bg-transparent border-transparent text-ink-secondary hover:text-ink-primary hover:bg-panel-hover',
     danger: 'bg-[#2A1417] border-[#59242B] text-[#FCA5A5] hover:bg-[#3A1A1E] hover:text-white',
   };
@@ -30,7 +34,42 @@ export const Panel: React.FC<{
   children: React.ReactNode;
   className?: string;
 }> = ({ children, className = '' }) => (
-  <div className={`bg-panel border border-border-subtle rounded-lg ${className}`}>{children}</div>
+  <div className={`bg-panel border border-border-subtle rounded-2xl ${className}`}>{children}</div>
+);
+
+/** Titled card. Header sits on the same surface as the content, no divider. */
+export const Card: React.FC<{
+  title?: string;
+  description?: string;
+  icon?: IconType;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+  className?: string;
+  bodyClassName?: string;
+  /** Remove body padding (for lists and tables that run edge to edge). */
+  flush?: boolean;
+  ariaLabel?: string;
+}> = ({ title, description, icon: Icon, action, children, className = '', bodyClassName = '', flush = false, ariaLabel }) => (
+  <section
+    aria-label={ariaLabel ?? title}
+    className={`bg-panel border border-border-subtle rounded-2xl min-w-0 ${className}`}
+  >
+    {(title || action) && (
+      <header className="flex items-start justify-between gap-4 px-6 pt-6 pb-5">
+        <div className="min-w-0">
+          {title && (
+            <h2 className="text-lg font-semibold text-ink-primary tracking-tight flex items-center gap-2.5">
+              {Icon && <Icon className="w-[18px] h-[18px] text-ink-muted shrink-0" />}
+              <span className="truncate">{title}</span>
+            </h2>
+          )}
+          {description && <p className="text-sm text-ink-muted mt-1">{description}</p>}
+        </div>
+        {action && <div className="flex items-center gap-2 shrink-0">{action}</div>}
+      </header>
+    )}
+    <div className={flush ? bodyClassName : `px-6 pb-6 ${title || action ? '' : 'pt-6'} ${bodyClassName}`}>{children}</div>
+  </section>
 );
 
 export const SectionHeading: React.FC<{
@@ -38,10 +77,10 @@ export const SectionHeading: React.FC<{
   description?: string;
   action?: React.ReactNode;
 }> = ({ title, description, action }) => (
-  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-border-subtle">
+  <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 pb-4">
     <div className="min-w-0">
-      <h2 className="text-lg font-semibold text-ink-primary tracking-tight">{title}</h2>
-      {description && <p className="text-xs text-ink-secondary mt-1 max-w-2xl">{description}</p>}
+      <h2 className="text-4xl font-semibold text-ink-primary tracking-tight">{title}</h2>
+      {description && <p className="text-base text-ink-secondary mt-3 max-w-2xl leading-relaxed">{description}</p>}
     </div>
     {action && <div className="flex items-center gap-2 shrink-0">{action}</div>}
   </div>
@@ -52,8 +91,9 @@ export const MetricTile: React.FC<{
   value: string | number;
   subtext?: string;
   tone?: 'default' | 'accent' | 'positive' | 'warning' | 'danger';
+  icon?: IconType;
   className?: string;
-}> = ({ label, value, subtext, tone = 'default', className = '' }) => {
+}> = ({ label, value, subtext, tone = 'default', icon: Icon, className = '' }) => {
   const toneClass = {
     default: 'text-ink-primary',
     accent: 'text-accent-hover',
@@ -61,19 +101,24 @@ export const MetricTile: React.FC<{
     warning: 'text-[#FBBF24]',
     danger: 'text-[#F87171]',
   }[tone];
-  const isLongText = typeof value === 'string' && value.length > 9;
+  const isLongText = typeof value === 'string' && value.length > 7;
   return (
-    <div className={`px-4 py-4 bg-panel border border-border-subtle rounded-lg min-w-0 ${className}`}>
-      <div className="text-xs text-ink-secondary truncate">{label}</div>
-      <div
-        className={`mt-1.5 font-medium font-mono tabular-nums tracking-tight truncate ${
-          isLongText ? 'text-lg leading-7' : 'text-2xl'
-        } ${toneClass}`}
-        title={String(value)}
-      >
-        {value}
+    <div className={`p-6 bg-panel border border-border-subtle rounded-2xl min-w-0 flex flex-col justify-between gap-6 ${className}`}>
+      <div className="flex items-center justify-between gap-3">
+        <div className="text-sm text-ink-secondary">{label}</div>
+        {Icon && <Icon className="w-4 h-4 text-ink-muted shrink-0" />}
       </div>
-      {subtext && <div className="mt-1 text-[11px] text-ink-muted truncate">{subtext}</div>}
+      <div>
+        <div
+          className={`font-medium font-mono tabular-nums tracking-tighter truncate ${
+            isLongText ? 'text-4xl' : 'text-5xl'
+          } ${toneClass}`}
+          title={String(value)}
+        >
+          {value}
+        </div>
+        {subtext && <div className="mt-2 text-sm text-ink-muted truncate">{subtext}</div>}
+      </div>
     </div>
   );
 };
@@ -89,29 +134,33 @@ const TONE_MAP: Record<Tone, string> = {
   violet: 'text-[#C4B5FD]',
 };
 
-// Zero-pill clean status label: unboxed semantic text with optional quiet indicator square (never decorative pulsing dots)
+// Plain coloured text. No dot, no pill: the word carries the status.
 export const StatusLabel: React.FC<{ label: string; tone?: Tone; className?: string }> = ({
   label,
   tone = 'neutral',
   className = '',
-}) => (
-  <span className={`inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap ${TONE_MAP[tone]} ${className}`}>
-    <span
-      aria-hidden="true"
-      className="w-1.5 h-1.5 rounded-[1px] bg-current shrink-0 opacity-85"
-    />
-    <span>{label}</span>
-  </span>
-);
+}) => <span className={`text-xs font-medium whitespace-nowrap ${TONE_MAP[tone]} ${className}`}>{label}</span>;
 
 export const EmptyState: React.FC<{
   title: string;
   description: string;
   action?: React.ReactNode;
-}> = ({ title, description, action }) => (
-  <div className="flex flex-col items-center justify-center text-center px-6 py-12 bg-panel border border-border-subtle rounded-lg">
+  icon?: IconType;
+  /** Drop the outer frame when the empty state already sits inside a card. */
+  bare?: boolean;
+}> = ({ title, description, action, icon: Icon, bare = false }) => (
+  <div
+    className={`flex flex-col items-center justify-center text-center px-6 ${
+      bare ? 'py-8' : 'py-14 bg-panel border border-dashed border-border-strong rounded-2xl'
+    }`}
+  >
+    {Icon && (
+      <span className="w-11 h-11 rounded-xl bg-canvas border border-border-subtle flex items-center justify-center mb-4">
+        <Icon className="w-5 h-5 text-ink-muted" />
+      </span>
+    )}
     <h3 className="text-sm font-semibold text-ink-primary">{title}</h3>
-    <p className="text-xs text-ink-secondary mt-1.5 max-w-md leading-relaxed">{description}</p>
+    <p className="text-[13px] text-ink-secondary mt-1.5 max-w-md leading-relaxed">{description}</p>
     {action && <div className="mt-5 flex items-center gap-2">{action}</div>}
   </div>
 );
@@ -124,7 +173,7 @@ export const Field: React.FC<{
   children: React.ReactNode;
 }> = ({ label, htmlFor, hint, error, children }) => (
   <div className="space-y-1.5">
-    <label htmlFor={htmlFor} className="block text-xs font-medium text-ink-secondary">
+    <label htmlFor={htmlFor} className="block text-[13px] font-medium text-ink-secondary">
       {label}
     </label>
     {children}
@@ -134,7 +183,7 @@ export const Field: React.FC<{
 );
 
 export const inputClass =
-  'w-full px-3 py-2 text-sm bg-canvas border border-border-strong rounded-md text-ink-primary placeholder:text-ink-muted focus:border-accent focus:outline-none transition-colors';
+  'w-full px-3.5 py-2.5 text-sm bg-canvas border border-border-strong rounded-lg text-ink-primary placeholder:text-ink-muted hover:border-[#444] focus:border-accent focus:ring-4 focus:ring-accent/15 focus:outline-none transition-[border-color,box-shadow] duration-150';
 
 export interface SelectOption<T extends string = string> {
   value: T;
@@ -339,8 +388,8 @@ export function Select<T extends string = string>({
         disabled={disabled}
         onClick={() => !disabled && setOpen((prev) => !prev)}
         onKeyDown={handleKeyDown}
-        className={`w-full inline-flex items-center justify-between bg-canvas border rounded-md text-left transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed focus:outline-none ${
-          open ? 'border-accent' : 'border-border-strong hover:border-[#4A4A4A]'
+        className={`w-full inline-flex items-center justify-between bg-canvas border rounded-lg text-left transition-[border-color,box-shadow] duration-150 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed focus:outline-none ${
+          open ? 'border-accent ring-4 ring-accent/15' : 'border-border-strong hover:border-[#4A4A4A]'
         } ${sizeClass} ${className}`}
       >
         <span className={`truncate ${selectedOption ? 'text-ink-primary' : 'text-ink-muted'}`}>
@@ -371,7 +420,7 @@ export function Select<T extends string = string>({
               maxHeight: coords.maxHeight,
               zIndex: 70,
             }}
-            className="bg-[#1B1B1B] border border-[#363636] rounded-md shadow-2xl shadow-black/70 p-1 overflow-y-auto focus:outline-none"
+            className="bg-[#1B1B1B] border border-[#363636] rounded-xl shadow-raised p-1.5 overflow-y-auto focus:outline-none"
           >
             {options.length === 0 ? (
               <div className="px-2.5 py-2 text-xs text-ink-muted">No options</div>
@@ -391,7 +440,7 @@ export function Select<T extends string = string>({
                     disabled={opt.disabled}
                     onMouseEnter={() => !opt.disabled && setHighlightedIndex(idx)}
                     onClick={() => commitSelection(opt)}
-                    className={`w-full flex items-center justify-between gap-2.5 px-2.5 py-1.5 rounded-[4px] text-left transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                    className={`w-full flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                       isHighlighted
                         ? 'bg-[#282828] text-ink-primary'
                         : isSelected
@@ -437,7 +486,7 @@ export const CliSnippet: React.FC<{
   };
 
   return (
-    <div className={`flex items-center justify-between gap-3 px-3 py-2 bg-canvas border border-border-subtle rounded-md ${className}`}>
+    <div className={`flex items-center justify-between gap-3 px-3.5 py-2.5 bg-canvas border border-border-subtle rounded-lg ${className}`}>
       <div className="flex items-center gap-2 min-w-0">
         <Terminal aria-hidden="true" className="w-3.5 h-3.5 text-ink-muted shrink-0" />
         {label && <span className="text-[11px] text-ink-muted shrink-0">{label}</span>}
@@ -519,13 +568,13 @@ export const Modal: React.FC<{
   if (!open) return null;
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
       role="dialog"
       aria-modal="true"
       aria-label={title}
     >
-      <div className={`w-full ${widthClass} bg-surface border border-border-strong rounded-lg max-h-[90vh] flex flex-col`}>
-        <div className="flex items-start justify-between gap-4 px-5 py-4 border-b border-border-subtle">
+      <div className={`w-full ${widthClass} bg-surface border border-border-strong rounded-3xl shadow-raised max-h-[90vh] flex flex-col`}>
+        <div className="flex items-start justify-between gap-4 px-6 py-5 border-b border-border-subtle">
           <div className="min-w-0">
             <h3 className="text-base font-semibold text-ink-primary">{title}</h3>
             {description && <p className="text-xs text-ink-secondary mt-1">{description}</p>}
@@ -539,7 +588,7 @@ export const Modal: React.FC<{
             <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="p-5 overflow-y-auto">{children}</div>
+        <div className="p-6 overflow-y-auto">{children}</div>
       </div>
     </div>
   );
@@ -564,13 +613,13 @@ export const Drawer: React.FC<{
   if (!open) return null;
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/65"
+      className="fixed inset-0 z-50 flex justify-end bg-black/65 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label={title}
     >
-      <div className="w-full max-w-xl bg-surface border-l border-border-strong h-full flex flex-col">
-        <div className="flex items-start justify-between gap-4 px-5 py-4 border-b border-border-subtle">
+      <div className="w-full max-w-xl bg-surface border-l border-border-strong shadow-raised h-full flex flex-col">
+        <div className="flex items-start justify-between gap-4 px-6 py-5 border-b border-border-subtle">
           <div className="min-w-0">
             <h3 className="text-base font-semibold text-ink-primary truncate">{title}</h3>
             {subtitle && <p className="text-xs text-ink-secondary mt-0.5 font-mono">{subtitle}</p>}
@@ -584,7 +633,7 @@ export const Drawer: React.FC<{
             <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="p-5 overflow-y-auto flex-1">{children}</div>
+        <div className="p-6 overflow-y-auto flex-1">{children}</div>
       </div>
     </div>
   );

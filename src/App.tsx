@@ -116,7 +116,7 @@ export default function App() {
   if (loadError && !snapshot) {
     return (
       <div className="min-h-screen bg-canvas text-ink-primary flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-panel border border-border-subtle rounded-lg p-6 space-y-4 text-center">
+        <div className="max-w-md w-full bg-panel border border-border-subtle rounded-2xl shadow-raised p-8 space-y-4 text-center">
           <h1 className="text-base font-semibold">Cannot connect to local Agentic runtime</h1>
           <p className="text-xs text-ink-secondary leading-relaxed">{loadError}</p>
           <div className="flex justify-center">
@@ -152,6 +152,10 @@ export default function App() {
       activeSection={activeSection}
       onSelectSection={handleSelectSection}
       connectionState={connectionState}
+      badges={{
+        overview: snapshot.pendingApprovals.filter((a) => a.status === 'pending').length,
+        tasks: snapshot.tasks.filter((t) => t.status === 'queued' || t.status === 'in-progress').length,
+      }}
     >
       {activeSection === 'overview' && (
         <OverviewView
