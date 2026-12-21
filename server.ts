@@ -1737,17 +1737,16 @@ async function startServer(): Promise<void> {
       status: agent.status === 'offline' || agent.status === 'retiring' ? agent.status : 'idle',
       currentTaskId: null,
     }));
-    state.pendingApprovals = state.pendingApprovals.map((approval) =>
-      approval.status === 'pending'
-        ? { ...approval, status: 'denied', resolvedAt: new Date().toISOString() }
-        : approval,
-    );
     state.pricing = backup.pricing as PricingVersion[];
     if (parsed.data.includeHistory) {
       state.usage = backup.usage as typeof state.usage;
       state.activity = backup.activity as typeof state.activity;
       state.agentLogs = backup.agentLogs as typeof state.agentLogs;
-      state.pendingApprovals = backup.pendingApprovals as typeof state.pendingApprovals;
+      state.pendingApprovals = (backup.pendingApprovals as typeof state.pendingApprovals).map((approval) =>
+        approval.status === 'pending'
+          ? { ...approval, status: 'denied', resolvedAt: new Date().toISOString() }
+          : approval,
+      );
     }
     if (parsed.data.includeSettings && backup.settings && typeof backup.settings === 'object') {
       state.settings = { ...state.settings, ...(backup.settings as typeof state.settings) };
