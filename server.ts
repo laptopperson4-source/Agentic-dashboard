@@ -352,8 +352,8 @@ async function startServer(): Promise<void> {
   if (bindLocalhostOnly && !isLoopbackHost) {
     throw new Error('HOST cannot expose Agentic beyond localhost while bindLocalhostOnly is enabled.');
   }
-  if (!isLoopbackHost && !remoteApiToken) {
-    throw new Error('Remote binding requires AGENTIC_API_TOKEN. Set a strong random token before exposing the API.');
+  if (!isLoopbackHost && (!remoteApiToken || remoteApiToken.length < 32)) {
+    throw new Error('Remote binding requires AGENTIC_API_TOKEN with at least 32 characters.');
   }
 
   const app = express();
@@ -364,7 +364,8 @@ async function startServer(): Promise<void> {
       next();
       return;
     }
-    const supplied = (req.get('authorization') ?? '').replace(/^Bearer\\s+/i, '') || req.get('x-agentic-token') || '';
+    const authorization = req.get('authorization') ?? '';
+    const supplied = (authorization.startsWith('Bearer ') ? authorization.slice(7) : '') || req.get('x-agentic-token') || '';
     const suppliedBuffer = Buffer.from(supplied);
     const expectedBuffer = Buffer.from(remoteApiToken ?? '');
     if (suppliedBuffer.length !== expectedBuffer.length || !crypto.timingSafeEqual(suppliedBuffer, expectedBuffer)) {
