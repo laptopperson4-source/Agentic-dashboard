@@ -681,6 +681,8 @@ class AgentRuntime {
       model.enabled &&
       model.available &&
       model.healthStatus !== 'unreachable' &&
+      (this.modelCooldownUntil.get(model.id) ?? 0) <= Date.now() &&
+      (this.credentialCooldownUntil.get(model.credentialId) ?? 0) <= Date.now() &&
       s.credentials.some((credential) => credential.id === model.credentialId && credential.enabled && getSecret(credential.id));
     const hasCapacity = (model: ModelRecord) => {
       const live = s.agents.filter((agent) => agent.status !== 'offline' && agent.status !== 'retiring' && agent.assignedModelId === model.id);
@@ -749,7 +751,7 @@ class AgentRuntime {
       if (this.active.size >= s.settings.runtime.maxConcurrentAgents) {
         const reason = 'Global concurrent-agent limit reached (' + s.settings.runtime.maxConcurrentAgents + ').';
         if (t.dispatchReason !== reason) { t.dispatchReason = reason; t.updatedAt = new Date().toISOString(); store.recordActivity({ type: 'task.updated', severity: 'warning', summary: 'Task queued: ' + t.title, detail: reason, taskId: t.id }); store.commit(); }
-        break;
+        continue;
       }
       if (this.active.has(t.id)) continue;
       const dependencyGate = evaluateTaskDependencies(t, s.tasks);
@@ -800,11 +802,13 @@ class AgentRuntime {
         const roleModels = s.models.filter((item) => isModelEligibleForRole(item, role));
         const enabledModels = roleModels.filter((item) => item.enabled && item.available && item.healthStatus !== 'unreachable');
         const credentialedModels = enabledModels.filter((item) => s.credentials.some((credential) => credential.id === item.credentialId && credential.enabled && getSecret(credential.id)));
+        const coolingModelCount = credentialedModels.filter((item) => (this.modelCooldownUntil.get(item.id) ?? 0) > Date.now() || (this.credentialCooldownUntil.get(item.credentialId) ?? 0) > Date.now()).length;
         const liveCapacity = credentialedModels.some((item) => {
+          if ((this.modelCooldownUntil.get(item.id) ?? 0) > Date.now() || (this.credentialCooldownUntil.get(item.credentialId) ?? 0) > Date.now()) return false;
           const live = s.agents.filter((agentItem) => agentItem.status !== 'offline' && agentItem.status !== 'retiring' && agentItem.assignedModelId === item.id);
           return (this.activeByModel.get(item.id) ?? 0) < s.settings.runtime.maxInstancesPerModel && (live.length < s.settings.runtime.maxInstancesPerModel || live.some((agentItem) => agentItem.status === 'idle' && !agentItem.paused));
         });
-        const reason = getDispatchWaitReason({ dependencyPending: false, eligibleModelCount: roleModels.length, credentialedModelCount: credentialedModels.length, capacityAvailable: liveCapacity, agentAvailable: false, autoSpawn: s.settings.runtime.autoSpawn });
+        const reason = getDispatchWaitReason({ dependencyPending: false, eligibleModelCount: roleModels.length, credentialedModelCount: credentialedModels.length, coolingModelCount, capacityAvailable: liveCapacity, agentAvailable: false, autoSpawn: s.settings.runtime.autoSpawn });
         if (reason && t.dispatchReason !== reason) {
           t.dispatchReason = reason; t.updatedAt = new Date().toISOString();
           store.recordActivity({ type: 'task.updated', severity: 'warning', summary: 'Task queued: ' + t.title, detail: reason, taskId: t.id }); store.commit();
@@ -897,7 +901,7 @@ class AgentRuntime {
         .sort((a, b) => {
           const fallbackRank = (model: ModelRecord) =>
             model.assignedRole === 'helper' ? 0 : model.assignedRole === null ? 1 : 2;
-          return fallbackRank(a) - fallbackRank(b) || a.priority - b.priority;
+          return fallbackRank(a) - fallbackRank(b) || roleCapabilityScore(a, task.requiredRole ?? agent.role) - roleCapabilityScore(b, task.requiredRole ?? agent.role) || a.priority - b.priority;
         }),
     ].filter((m, i, arr) => arr.findIndex((x) => x.id === m.id) === i);
 
