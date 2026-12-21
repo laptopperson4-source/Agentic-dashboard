@@ -21,7 +21,8 @@ function isPrivateIp(ip: string): boolean {
   if (family === 4) return isPrivateIpv4(ip);
   if (family === 6) {
     const normalized = ip.toLowerCase();
-    if (normalized === '::' || normalized === '::1' || normalized.startsWith('fc') ||
+    const firstHextet = Number.parseInt(normalized.split(':')[0] || '0', 16);
+    if ((firstHextet & 0xe000) !== 0x2000 || normalized.startsWith('2001:db8:') || normalized.startsWith('::') || normalized.startsWith('fc') ||
         normalized.startsWith('fd') || normalized.startsWith('fe8') ||
         normalized.startsWith('fe9') || normalized.startsWith('fea') ||
         normalized.startsWith('feb') || normalized.startsWith('ff')) return true;
