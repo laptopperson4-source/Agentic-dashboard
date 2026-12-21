@@ -380,7 +380,7 @@ async function decomposeObjectiveWithFallback(
 ): Promise<{ items: ObjectivePlanItem[]; modelId: string | null; error: string | null }> {
   const state = store.getState();
   const candidates = state.models
-    .filter((model) => model.enabled && model.available)
+    .filter((model) => model.enabled && model.available && model.healthStatus !== 'unreachable')
     .sort((a, b) => {
       if (a.id === preferredModelId) return -1;
       if (b.id === preferredModelId) return 1;
