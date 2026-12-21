@@ -1536,9 +1536,21 @@ async function startServer(): Promise<void> {
   // Single-turn assistant requests for ask, review and debug workflows
   app.post('/api/assistant/ask', async (req, res) => {
     const parsed = z.object({
-      prompt: z.string().trim().min(1).max(30_000),
+      prompt: z.string().trim().min(1).max(30_000).optional(),
+      messages: z.array(z.object({
+        role: z.enum(['user', 'assistant']),
+        content: z.string().trim().min(1).max(30_000),
+      })).min(1).max(40).optional(),
       systemPrompt: z.string().trim().max(8_000).optional().default('You are Agentic Systems, a precise software engineering assistant. Base conclusions on supplied context and identify uncertainty.'),
       modelId: z.string().trim().min(1).max(200).optional(),
+    }).superRefine((value, context) => {
+      if (!value.prompt && !value.messages?.length) {
+        context.addIssue({ code: z.ZodIssueCode.custom, message: 'A prompt or conversation message history is required.' });
+      }
+      const totalCharacters = (value.prompt?.length ?? 0) + (value.messages ?? []).reduce((total, message) => total + message.content.length, 0);
+      if (totalCharacters > 80_000) {
+        context.addIssue({ code: z.ZodIssueCode.custom, message: 'Conversation context is limited to 80,000 characters per request.' });
+      }
     }).safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ ok: false, error: parsed.error.issues[0]?.message || 'Invalid assistant request.' });
@@ -1568,7 +1580,7 @@ async function startServer(): Promise<void> {
         modelId: model.modelId,
         messages: [
           { role: 'system', content: parsed.data.systemPrompt },
-          { role: 'user', content: parsed.data.prompt },
+          ...(parsed.data.messages ?? [{ role: 'user' as const, content: parsed.data.prompt ?? '' }]),
         ],
         allowLoopback: state.settings.security.allowCustomLoopbackEndpoints,
         timeoutMs: state.settings.runtime.requestTimeoutSeconds * 1000,
