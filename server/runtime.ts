@@ -36,7 +36,7 @@ const instructions: Record<AgentRole, string> = {
   debugger:
     'You are an independent debugging engineer. Form hypotheses and provide reproducible diagnostics.',
   coordinator:
-    'You are an independent coordinator. Identify dependencies, sequence work and report blockers.',
+    'You are the objective Coordinator. You own the execution plan, not the implementation. Review the supplied plan, delegate independent work to specialist agents using delegate_task, set task dependencies where needed, and use the Helper pool for additional independent research, review or testing. Share important findings through send_message. After all work has been delegated, call finalize_objective exactly once to create the final synthesis task. Do not claim delegated work is complete until get_task_results confirms it.',
 };
 
 type RuntimeMessage = { role: 'system' | 'user' | 'assistant'; content: string | ProviderMessagePart[] };
@@ -128,7 +128,7 @@ function parseToolRequest(
         toAgentId: typeof value.toAgentId === 'string' ? value.toAgentId : null,
       };
     }
-    if (value.name === 'get_task_results' || value.name === 'list_messages') {
+    if (value.name === 'get_task_results' || value.name === 'list_messages' || value.name === 'finalize_objective') {
       return { name: value.name };
     }
     return null;
@@ -348,12 +348,12 @@ class AgentRuntime {
             'install_skill_dependencies',
           ].includes(request.name) &&
           !canUseTools && !['send_message', 'get_task_results', 'list_messages'].includes(request.name) &&
-          !(canCoordinate && request.name === 'delegate_task')
+          !(canCoordinate && ['delegate_task', 'finalize_objective'].includes(request.name))
         ) {
           throw new Error('This agent role is not authorized to use project editing, installation or command tools.');
         }
 
-        const internalCollaborationTool = ['delegate_task', 'send_message', 'get_task_results', 'list_messages'].includes(request.name);
+        const internalCollaborationTool = ['delegate_task', 'send_message', 'get_task_results', 'list_messages', 'finalize_objective'].includes(request.name);
         const permissions = store.getState().settings.projectPermissions;
         const safety = internalCollaborationTool
           ? { permitted: true, requiresApproval: false, actionType: 'read_file' as const, summary: 'Internal collaboration operation', target: 'Agentic shared state', destructive: false, reason: 'Internal orchestration operation.', blockedReason: null }
@@ -402,7 +402,31 @@ class AgentRuntime {
           }
         }
 
-        if (request.name === 'delegate_task') {
+        if (request.name === 'finalize_objective') {
+          if (!canCoordinate) throw new Error('Only the Coordinator may finalize an objective.');
+          const state = store.getState();
+          const existing = state.tasks.find((item) => item.objectiveId === params.task.objectiveId && item.title.startsWith('Synthesize objective results:'));
+          if (existing) {
+            toolResult = { task: existing, alreadyQueued: true };
+          } else {
+            const now = new Date().toISOString();
+            const dependencies = state.tasks.filter((item) => item.objectiveId === params.task.objectiveId && item.id !== params.task.id && item.requiredRole !== 'coordinator').map((item) => item.id);
+            const synthesis: TaskRecord = {
+              id: 'tsk_' + crypto.randomUUID().slice(0, 10),
+              objectiveId: params.task.objectiveId,
+              title: 'Synthesize objective results: ' + (state.objectives.find((item) => item.id === params.task.objectiveId)?.title ?? 'Objective'),
+              description: 'Review all completed delegated task results using get_task_results and list_messages. Resolve contradictions, identify incomplete work and produce the final integrated deliverable. Do not delegate further tasks.',
+              status: 'queued', assignedAgentId: null, dependsOnTaskIds: dependencies, requiredRole: 'coordinator',
+              inputTokens: 0, outputTokens: 0, lastError: null, createdAt: now, updatedAt: now, completedAt: null,
+              result: null, attemptCount: 0, maxAttempts: Math.max(1, state.settings.runtime.retryMaxAttempts + 1),
+              parentTaskId: params.task.id, delegatedByAgentId: params.agent.id, useHelperPool: false,
+            };
+            state.tasks.unshift(synthesis);
+            store.recordAgentMessage({ objectiveId: synthesis.objectiveId, taskId: synthesis.id, fromAgentId: params.agent.id, toAgentId: null, kind: 'status', content: 'Coordinator queued final synthesis after delegated tasks.' });
+            store.commit();
+            toolResult = { task: synthesis, dependencies };
+          }
+        } else if (request.name === 'delegate_task') {
           if (!canCoordinate) throw new Error('Only the Coordinator may delegate new tasks.');
           const state = store.getState();
           const objectiveTasks = state.tasks.filter((item) => item.objectiveId === params.task.objectiveId);
@@ -746,12 +770,12 @@ class AgentRuntime {
     for (const m of models) {
       if (attempts >= maxAttempts) break;
       attempts += 1;
-      task.attemptCount = (task.attemptCount ?? 0) + 1;
-      task.maxAttempts = maxAttempts;
-      store.commit();
       const c = s.credentials.find((x) => x.id === m.credentialId && x.enabled);
       const key = c ? getSecret(c.id) : null;
       if (!c || !key) continue;
+      task.attemptCount = (task.attemptCount ?? 0) + 1;
+      task.maxAttempts = maxAttempts;
+      store.commit();
 
       const result = await this.executeAgentTurn({
         agent,
