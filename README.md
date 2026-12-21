@@ -57,6 +57,10 @@ npm run agentic -- export report --output agentic-report.md --format markdown
 npm run agentic -- media image <image-path> "Describe the interface"
 npm run agentic -- media video <video-path> "Summarize the sequence"
 npm run agentic -- media audio <audio-path> "Transcribe the speech"
+npm run agentic -- ask "Explain this stack trace"
+npm run agentic -- review
+npm run agentic -- debug "Investigate the startup failure" --path server.ts
+npm run agentic -- resource list
 npm run agentic -- work list
 ```
 
