@@ -28,17 +28,6 @@ export function inferModelCapabilities(modelId: string, reported: ModelCapabilit
 }
 
 
-/**
- * Gemini's model-list endpoint reports generateContent support but omits input
- * modalities. Recognize standard Gemini multimodal generations by model family,
- * while excluding non-chat endpoints such as embeddings and classifiers.
- */
-export function isGeminiVideoInputModel(model: Pick<ModelRecord, 'provider' | 'modelId' | 'capabilities'>): boolean {
-  if (model.provider !== 'google-gemini' || classifyModelTaskType(model.modelId) !== 'chat') return false;
-  const modelId = model.modelId.toLowerCase();
-  return model.capabilities.includes('vision') || /^gemini-(?:1\.[5-9]|[2-9]\.)/.test(modelId);
-}
-
 export function isModelEligibleForRole(model: Pick<ModelRecord, 'modelId' | 'capabilities' | 'capabilitiesSource'>, _role: AgentRole): boolean {
   if (classifyModelTaskType(model.modelId) !== 'chat') return false;
   // Model-family classification is authoritative for known non-chat endpoints. Metadata gaps
