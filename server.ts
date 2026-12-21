@@ -1533,6 +1533,133 @@ async function startServer(): Promise<void> {
     }
   });
 
+  // Single-turn assistant requests for ask, review and debug workflows
+  app.post('/api/assistant/ask', async (req, res) => {
+    const parsed = z.object({
+      prompt: z.string().trim().min(1).max(30_000),
+      systemPrompt: z.string().trim().max(8_000).optional().default('You are Agentic Systems, a precise software engineering assistant. Base conclusions on supplied context and identify uncertainty.'),
+      modelId: z.string().trim().min(1).max(200).optional(),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ ok: false, error: parsed.error.issues[0]?.message || 'Invalid assistant request.' });
+      return;
+    }
+    try {
+      const state = store.getState();
+      const candidates = state.models
+        .filter((item) => item.enabled && (!parsed.data.modelId || item.id === parsed.data.modelId || item.modelId === parsed.data.modelId))
+        .filter((item) => state.credentials.some((credential) => credential.id === item.credentialId && credential.enabled))
+        .sort((a, b) => a.priority - b.priority || a.displayName.localeCompare(b.displayName));
+      const model = candidates[0];
+      if (!model) {
+        res.status(400).json({ ok: false, error: 'No enabled model with an enabled credential is available.' });
+        return;
+      }
+      const credential = state.credentials.find((item) => item.id === model.credentialId);
+      const apiKey = credential ? getSecret(credential.id) : null;
+      if (!credential || !apiKey) {
+        res.status(400).json({ ok: false, error: 'The selected model credential has no readable secret in the local vault.' });
+        return;
+      }
+      const result = await runAgentCompletionCall({
+        provider: model.provider,
+        apiKey,
+        baseUrl: credential.baseUrl,
+        modelId: model.modelId,
+        messages: [
+          { role: 'system', content: parsed.data.systemPrompt },
+          { role: 'user', content: parsed.data.prompt },
+        ],
+        allowLoopback: state.settings.security.allowCustomLoopbackEndpoints,
+        timeoutMs: state.settings.runtime.requestTimeoutSeconds * 1000,
+      });
+      credential.requestCount += 1;
+      const { costUsd } = calculateUsageCost({
+        provider: credential.provider,
+        modelId: model.modelId,
+        inputTokens: result.inputTokens,
+        outputTokens: result.outputTokens,
+        cachedTokens: result.cachedTokens,
+      }, state.pricing);
+      if (result.ok) {
+        credential.lastSuccessAt = new Date().toISOString();
+        credential.status = 'connected';
+        credential.lastError = null;
+      } else if (result.rateLimited) {
+        credential.rateLimitHits += 1;
+        credential.status = 'rate-limited';
+        credential.lastError = result.error;
+      } else {
+        credential.failedRequests += 1;
+        credential.status = 'error';
+        credential.lastError = result.error;
+      }
+      store.recordUsage({
+        provider: credential.provider,
+        credentialId: credential.id,
+        modelId: model.modelId,
+        agentId: null,
+        taskId: null,
+        inputTokens: result.inputTokens,
+        outputTokens: result.outputTokens,
+        cachedTokens: result.cachedTokens,
+        totalTokens: result.inputTokens + result.outputTokens,
+        costUsd,
+        costSource: costUsd === null ? 'unpriced' : result.usageSource,
+        usageSource: result.usageSource,
+        latencyMs: result.latencyMs,
+        status: result.ok ? 'ok' : result.rateLimited ? 'rate-limited' : 'error',
+        errorMessage: result.error,
+      });
+      if (!result.ok) {
+        store.recordActivity({
+          type: result.rateLimited ? 'provider.rate-limit' : 'provider.error',
+          severity: result.rateLimited ? 'warning' : 'error',
+          summary: 'Assistant request failed',
+          detail: result.error ?? 'Provider request failed.',
+          provider: credential.provider,
+          modelId: model.modelId,
+          credentialId: credential.id,
+        });
+      }
+      store.commit();
+      res.json({
+        ok: result.ok,
+        answer: result.text,
+        error: result.error,
+        model: { id: model.id, provider: model.provider, modelId: model.modelId, displayName: model.displayName },
+        usage: { inputTokens: result.inputTokens, outputTokens: result.outputTokens, totalTokens: result.inputTokens + result.outputTokens, costUsd, latencyMs: result.latencyMs },
+      });
+    } catch (error) {
+      res.status(400).json({ ok: false, error: error instanceof Error ? error.message : 'Assistant request failed.' });
+    }
+  });
+
+  // Project resources
+  app.get('/api/resources', async (req, res) => {
+    if (!isLocalProjectRequest(req)) {
+      res.status(403).json({ error: 'Project resources are restricted to local requests.' });
+      return;
+    }
+    try {
+      const root = fs.realpathSync(path.resolve(store.getState().settings.projectRootPath));
+      const resourcesPath = path.join(root, '.agentic', 'resources');
+      if (!fs.existsSync(resourcesPath)) {
+        res.json({ resources: [] });
+        return;
+      }
+      const stat = fs.statSync(resourcesPath);
+      if (!stat.isDirectory()) {
+        res.status(400).json({ error: '.agentic/resources is not a directory.' });
+        return;
+      }
+      const resources = await listProjectFiles('.agentic/resources');
+      res.json({ resources });
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Could not list project resources.' });
+    }
+  });
+
   // Multimodal project media perception
   app.post('/api/media/inspect', async (req, res) => {
     if (!isLocalProjectRequest(req)) {
