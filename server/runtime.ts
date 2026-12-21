@@ -794,7 +794,7 @@ class AgentRuntime {
         : undefined;
       const role = t.requiredRole ?? agent?.role ?? 'developer';
       let model = agent?.assignedModelId
-        ? s.models.find((m) => m.id === agent!.assignedModelId && m.enabled && m.available && m.healthStatus !== 'unreachable')
+        ? s.models.find((m) => m.id === agent!.assignedModelId && m.enabled && m.available && m.healthStatus !== 'unreachable' && (this.modelCooldownUntil.get(m.id) ?? 0) <= Date.now() && (this.credentialCooldownUntil.get(m.credentialId) ?? 0) <= Date.now())
         : undefined;
       model = model && isModelEligibleForRole(model, role) ? model : undefined;
       model = model ?? this.modelFor(role, t.useHelperPool === true);
