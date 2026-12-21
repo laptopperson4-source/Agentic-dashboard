@@ -52,7 +52,7 @@ import {
 import { listProjectFiles, readProjectFile, runProjectCommand, writeProjectFile } from './server/project-executor.ts';
 import { searchWeb, openWeb, downloadWeb } from './server/web.ts';
 import { getRetryBudget, validatePlanDependencyIndexes, validateTaskDependencies } from './server/collaboration.ts';
-import { allocateNextModelRole, isModelEligibleForRole } from './server/model-routing.ts';
+import { isModelEligibleForRole, normalizeModelRoleAssignments } from './server/model-routing.ts';
 
 const providerKindSchema = z.enum([
   'openai-compatible',
@@ -297,7 +297,6 @@ function mergeDiscoveredModels(
         existing.capabilitiesSource = item.capabilitiesSource;
       }
       if (!isModelEligibleForRole(existing, 'developer')) existing.assignedRole = null;
-      else if (existing.assignedRole === null) existing.assignedRole = allocateNextModelRole(state.models, existing);
       existing.healthStatus = 'healthy';
       existing.lastCheckedAt = now;
       existing.lastError = null;
@@ -317,6 +316,7 @@ function mergeDiscoveredModels(
         contextWindow: item.contextWindow,
         preferredRoles: [],
         assignedRole: null,
+        roleAssignmentSource: 'automatic',
         priority: 10,
         fallbackModelId: null,
         healthStatus: 'healthy',
@@ -326,17 +326,12 @@ function mergeDiscoveredModels(
         updatedAt: now,
       };
       record.assignedRole = null;
+      record.roleAssignmentSource = 'automatic';
       state.models.push(record);
       added += 1;
     }
   }
-  // Allocate after the complete provider response is processed so specialist models
-  // are matched against all currently vacant roles, not just discovery order.
-  for (const model of state.models) {
-    if (model.assignedRole === null && isModelEligibleForRole(model, 'developer')) {
-      model.assignedRole = allocateNextModelRole(state.models.filter((candidate) => candidate.id !== model.id), model);
-    }
-  }
+  normalizeModelRoleAssignments(state.models);
   return added;
 }
 
@@ -875,6 +870,7 @@ async function startServer(): Promise<void> {
       contextWindow: parsed.data.contextWindow,
       preferredRoles: parsed.data.preferredRoles,
       assignedRole: null,
+      roleAssignmentSource: 'automatic',
       priority: parsed.data.priority,
       fallbackModelId: parsed.data.fallbackModelId,
       healthStatus: 'unknown',
@@ -883,7 +879,7 @@ async function startServer(): Promise<void> {
       createdAt: now,
       updatedAt: now,
     };
-    record.assignedRole = allocateNextModelRole(state.models, record);
+    normalizeModelRoleAssignments([...state.models, record]);
     state.models.push(record);
     store.recordActivity({
       type: 'model.updated',
@@ -913,6 +909,7 @@ async function startServer(): Promise<void> {
       model.capabilities = parsed.data.capabilities;
       model.capabilitiesSource = parsed.data.capabilities.length > 0 ? 'user-configured' : 'unknown';
     }
+    if (parsed.data.assignedRole !== undefined) model.roleAssignmentSource = 'manual';
     if (parsed.data.assignedRole !== undefined && parsed.data.assignedRole !== model.assignedRole) {
       const nextRole = parsed.data.assignedRole;
       if (nextRole !== null && !isModelEligibleForRole(model, 'developer')) {
