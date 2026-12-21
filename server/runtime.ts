@@ -240,10 +240,10 @@ class AgentRuntime {
 
   private buildCollaborationContext(task: TaskRecord): string {
     const state = store.getState();
-    const relatedMessages = visibleAgentMessages(state.agentMessages, task.objectiveId, task.assignedAgentId ?? '', 30);
+    const relatedMessages = visibleAgentMessages(state.agentMessages, task.objectiveId, task.assignedAgentId ?? '', 15);
     const dependencyText = dependencyResultContext(state.tasks, task);
     const messageText = relatedMessages.length
-      ? relatedMessages.map((message) => '- ' + message.kind + ' from ' + message.fromAgentId + ': ' + message.content.slice(0, 3000)).join('\n')
+      ? relatedMessages.map((message) => '- ' + message.kind + ' from ' + message.fromAgentId + ': ' + message.content.slice(0, 1000)).join('\n').slice(0, 8000)
       : 'None';
     return '\n\nSHARED COLLABORATION CONTEXT\nDependency results:\n' + dependencyText + '\n\nShared agent messages:\n' + messageText;
   }
