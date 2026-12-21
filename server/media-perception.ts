@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { readProjectMedia } from './project-executor.ts';
+import { ensureVideoToolchain } from './video-toolchain.ts';
 
 export type PerceptionPart =
   | { kind: 'text'; text: string }
@@ -19,9 +20,10 @@ const AUDIO_TYPES: Record<string, string> = {
   '.aac': 'audio/aac', '.ogg': 'audio/ogg', '.flac': 'audio/flac',
 };
 
-function runFfmpeg(args: string[], timeoutMs = 90_000): Promise<void> {
+async function runFfmpeg(args: string[], timeoutMs = 90_000): Promise<void> {
+  const tools = await ensureVideoToolchain();
   return new Promise((resolve, reject) => {
-    const child = spawn('ffmpeg', args, { shell: false, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    const child = spawn(tools.ffmpeg, args, { shell: false, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
     let stderr = '';
     child.stderr?.on('data', chunk => { stderr = (stderr + String(chunk)).slice(-4000); });
     const timer = setTimeout(() => { child.kill(); reject(new Error('Video frame extraction timed out.')); }, timeoutMs);
@@ -36,8 +38,9 @@ function runFfmpeg(args: string[], timeoutMs = 90_000): Promise<void> {
 
 /** Run FFprobe and return the input's media duration in seconds. */
 async function probeVideoDuration(inputPath: string): Promise<number> {
+  const tools = await ensureVideoToolchain();
   return new Promise((resolve, reject) => {
-    const child = spawn('ffprobe', [
+    const child = spawn(tools.ffprobe, [
       '-v', 'error',
       '-show_entries', 'format=duration',
       '-of', 'default=noprint_wrappers=1:nokey=1',
