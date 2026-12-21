@@ -1236,6 +1236,22 @@ async function startServer(): Promise<void> {
     res.json({ snapshot: store.getSnapshot() });
   });
 
+  app.get('/api/objectives/:id/messages', (req, res) => {
+    const objectiveId = getParamId(req);
+    const messages = store.getState().agentMessages
+      .filter((message) => message.objectiveId === objectiveId)
+      .slice(0, 500);
+    res.json({ messages });
+  });
+
+  app.get('/api/tasks/:id/messages', (req, res) => {
+    const taskId = getParamId(req);
+    const messages = store.getState().agentMessages
+      .filter((message) => message.taskId === taskId)
+      .slice(0, 200);
+    res.json({ messages });
+  });
+
   // Objectives & Tasks
   app.post('/api/objectives', async (req, res) => {
     const parsed = createObjectiveSchema.safeParse(req.body);
