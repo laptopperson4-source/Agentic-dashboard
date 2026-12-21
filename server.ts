@@ -344,9 +344,35 @@ function parseDecomposedTasks(text: string): Array<{
 }
 
 async function startServer(): Promise<void> {
+  const bindLocalhostOnly = store.getState().settings.security.bindLocalhostOnly;
+  const host = process.env.HOST?.trim() || (bindLocalhostOnly ? '127.0.0.1' : '0.0.0.0');
+  const isLoopbackHost = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+  const remoteApiToken = process.env.AGENTIC_API_TOKEN?.trim();
+
+  if (bindLocalhostOnly && !isLoopbackHost) {
+    throw new Error('HOST cannot expose Agentic beyond localhost while bindLocalhostOnly is enabled.');
+  }
+  if (!isLoopbackHost && !remoteApiToken) {
+    throw new Error('Remote binding requires AGENTIC_API_TOKEN. Set a strong random token before exposing the API.');
+  }
+
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '1mb' }));
+  app.use('/api', (req, res, next) => {
+    if (isLoopbackHost || req.path === '/health') {
+      next();
+      return;
+    }
+    const supplied = (req.get('authorization') ?? '').replace(/^Bearer\\s+/i, '') || req.get('x-agentic-token') || '';
+    const suppliedBuffer = Buffer.from(supplied);
+    const expectedBuffer = Buffer.from(remoteApiToken ?? '');
+    if (suppliedBuffer.length !== expectedBuffer.length || !crypto.timingSafeEqual(suppliedBuffer, expectedBuffer)) {
+      res.status(401).json({ error: 'A valid Agentic API token is required.' });
+      return;
+    }
+    next();
+  });
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, serverTime: new Date().toISOString(), runtime: 'agent-runtime-enabled' });
@@ -1718,7 +1744,6 @@ async function startServer(): Promise<void> {
   });
 
   const port = Number(process.env.PORT) || store.getState().settings.defaultLocalPort;
-  const host = process.env.HOST || (store.getState().settings.security.bindLocalhostOnly ? '127.0.0.1' : '0.0.0.0');
   store.setServerBinding(host, port);
   agentRuntime.start();
 
