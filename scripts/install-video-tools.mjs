@@ -70,14 +70,14 @@ const FFMPEG_ASSETS = {
   },
   'linux-x64': {
     archive: 'ffmpeg.tar.xz',
-    url: 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-linux64-lgpl-9.1.tar.xz',
-    sha256: 'fc1f19b312feaa465d3169edab0c43aa782545a8dd053e6d903888101ee07f44',
+    url: 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-20-12-53/ffmpeg-n9.1-55-g7b14643730-linux64-lgpl-9.1.tar.xz',
+    sha256: '55cfe5680ac9c1319e11d7f1023e88fd5e7c8d3dfbcb8e50ea419a7785fe0a31',
     version: 'n9.1',
   },
   'linux-arm64': {
     archive: 'ffmpeg.tar.xz',
-    url: 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-linuxarm64-lgpl-9.1.tar.xz',
-    sha256: 'c6207c2e0c27b161f017fe3a89f7f0346a86bc5705800d46d4a75632f568b46d',
+    url: 'https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-20-12-53/ffmpeg-n9.1-55-g7b14643730-linuxarm64-lgpl-9.1.tar.xz',
+    sha256: 'e74c562b706e12e00b62430942608bd8023e19e631c0b6674ee85e8547d0ffd2',
     version: 'n9.1',
   },
 };
