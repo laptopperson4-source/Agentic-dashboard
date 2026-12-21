@@ -115,7 +115,7 @@ async function prepareVideoAtPath(inputPath: string, label: string): Promise<{ p
       if (audio.length > 0) {
         parts.push({ kind: 'audio', mimeType: 'audio/mpeg', data: audio.toString('base64') });
         includesAudio = true;
-        audioLimited = durationSeconds > 600;
+        audioLimited = durationSeconds > 1200;
       }
     } catch (error) {
       if (error instanceof Error && /exceeds the 8 MB/.test(error.message)) throw error;
