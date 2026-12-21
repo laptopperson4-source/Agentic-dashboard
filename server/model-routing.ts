@@ -36,7 +36,7 @@ export function inferModelCapabilities(modelId: string, reported: ModelCapabilit
 export function isGeminiVideoInputModel(model: Pick<ModelRecord, 'provider' | 'modelId' | 'capabilities'>): boolean {
   if (model.provider !== 'google-gemini' || classifyModelTaskType(model.modelId) !== 'chat') return false;
   const modelId = model.modelId.toLowerCase();
-  return model.capabilities.includes('vision') || /^gemini-(?:1\\.[5-9]|[2-9]\\.)/.test(modelId);
+  return model.capabilities.includes('vision') || /^gemini-(?:1\.[5-9]|[2-9]\.)/.test(modelId);
 }
 
 export function isModelEligibleForRole(model: Pick<ModelRecord, 'modelId' | 'capabilities' | 'capabilitiesSource'>, _role: AgentRole): boolean {
