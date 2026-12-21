@@ -122,6 +122,38 @@ export function validatePlanDependencyIndexes(
   return null;
 }
 
+
+export interface CoordinatorPlanEntry {
+  index: number;
+  title: string;
+  description: string;
+  requiredRole: string | null;
+  dependsOnIndexes: number[];
+}
+
+export interface NormalizedCoordinatorPlanEntry extends CoordinatorPlanEntry {
+  requiredRole: 'architect' | 'researcher' | 'developer' | 'reviewer' | 'tester' | 'debugger';
+}
+
+/** Remove orchestration-only steps and remap dependencies onto specialist work items. */
+export function normalizeCoordinatorPlan(items: CoordinatorPlanEntry[]): NormalizedCoordinatorPlanEntry[] {
+  const specialistRoles = new Set(['architect', 'researcher', 'developer', 'reviewer', 'tester', 'debugger']);
+  const retained = items.filter((item) => item.requiredRole !== 'coordinator' && item.requiredRole !== 'helper');
+  const indexMap = new Map<number, number>();
+  retained.forEach((item, index) => indexMap.set(item.index, index));
+  return retained.map((item, index) => ({
+    index,
+    title: item.title.trim().slice(0, 160),
+    description: item.description.trim().slice(0, 2000),
+    requiredRole: specialistRoles.has(item.requiredRole ?? '')
+      ? item.requiredRole as NormalizedCoordinatorPlanEntry['requiredRole']
+      : 'researcher',
+    dependsOnIndexes: item.dependsOnIndexes
+      .map((dependency) => indexMap.get(dependency))
+      .filter((dependency): dependency is number => dependency !== undefined && dependency < index),
+  }));
+}
+
 export function validateCoordinatorDelegation(tasks: TaskRecord[], coordinatorTaskId: string): string | null {
   const delegated = tasks.filter((task) => task.parentTaskId === coordinatorTaskId && !task.title.startsWith('Synthesize objective results:'));
   if (delegated.length === 0) return 'Coordinator must delegate at least one specialist task before finalizing.';
