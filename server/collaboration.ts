@@ -143,7 +143,8 @@ export function isHelperCrossCheckTitle(title: string): boolean {
 /** Identify final synthesis/reporting work so fallback never delegates it as a specialist. */
 export function isCoordinatorSynthesisTitle(title: string): boolean {
   return /^\s*synthesize objective results\s*:/i.test(title) ||
-    /\b(synthesis|synthesize|synthesise|synthesizing|synthesising|final report|integrated report)\b/i.test(title);
+    /\b(?:final|integrated|risk)\s+(?:synthesis|report)\b/i.test(title) ||
+    /\b(?:synthesis|synthesize|synthesise|synthesizing|synthesising)\b(?=.*\b(?:report(?:ing)?|results?|findings?|objective|deliverable)\b)/i.test(title);
 }
 
 export function normalizeCoordinatorPlan(items: CoordinatorPlanEntry[]): NormalizedCoordinatorPlanEntry[] {
