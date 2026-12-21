@@ -73,7 +73,8 @@ async function safeFetch(raw: string, accept: string): Promise<{ response: Respo
 function decodeHtml(value: string): string {
   return value.replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-    .replace(/&#(\d+);/g, (_m, n: string) => String.fromCodePoint(Number(n)));
+    .replace(/&#(\d+);/g, (_m, n: string) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([\da-f]+);/gi, (_m, n: string) => String.fromCodePoint(Number.parseInt(n, 16)));
 }
 
 function htmlToText(html: string): string {
@@ -113,21 +114,40 @@ export async function searchWeb(query: string, limit = 8) {
   const { response } = await safeFetch(url.toString(), 'text/html');
   if (!response.ok) throw new Error(`Search provider returned HTTP ${response.status}.`);
   const html = (await readBounded(response, MAX_PAGE_BYTES)).toString('utf8');
+export function parseDuckDuckGoResults(html: string, limit = 8): Array<{ title: string; url: string; snippet: string }> {
+  const anchors: Array<{ href: string; title: string; end: number }> = [];
+  const anchorPattern = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  for (const match of html.matchAll(anchorPattern)) {
+    const attrs = match[1];
+    const className = /\bclass\s*=\s*["']([^"']*)["']/i.exec(attrs)?.[1] ?? '';
+    if (!className.split(/\s+/).includes('result__a')) continue;
+    const href = /\bhref\s*=\s*["']([^"']+)["']/i.exec(attrs)?.[1];
+    if (!href) continue;
+    anchors.push({ href: decodeHtml(href), title: htmlToText(match[2]).slice(0, 240), end: (match.index ?? 0) + match[0].length });
+  }
   const results: Array<{ title: string; url: string; snippet: string }> = [];
-  const pattern = /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?(?:<a[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/a>|<td[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/td>)/gi;
-  for (const match of html.matchAll(pattern)) {
-    const rawHref = decodeHtml(match[1]);
-    let resultUrl = rawHref;
+  const max = Math.max(1, Math.min(20, limit));
+  for (let i = 0; i < anchors.length && results.length < max; i += 1) {
+    const region = html.slice(anchors[i].end, anchors[i + 1]?.end ?? Math.min(html.length, anchors[i].end + 5000));
+    const snippetPattern = /<([a-z][\w:-]*)\b([^>]*\bclass\s*=\s*["'][^"']*\bresult__snippet\b[^"']*["'][^>]*)>([\s\S]*?)<\/\1>/i;
+    const snippet = snippetPattern.exec(region)?.[3] ?? '';
+    results.push({ title: anchors[i].title, url: anchors[i].href, snippet: htmlToText(snippet).slice(0, 600) });
+  }
+  return results;
+}
+
+  const extracted = parseDuckDuckGoResults(html, limit);
+  if (extracted.length === 0 && /anomaly-modal|captcha|challenge|unfortunately, bots/i.test(html)) {
+    throw new Error('DuckDuckGo returned an anti-bot challenge instead of search results. Try again later.');
+  }
+  const results: Array<{ title: string; url: string; snippet: string }> = [];
+  for (const item of extracted) {
     try {
-      const parsed = new URL(rawHref, 'https://duckduckgo.com');
+      const parsed = new URL(item.url, 'https://duckduckgo.com');
       const redirect = parsed.searchParams.get('uddg');
-      resultUrl = redirect ? decodeURIComponent(redirect) : parsed.toString();
+      const resultUrl = redirect ? decodeURIComponent(redirect) : parsed.toString();
       const checked = await validatePublicUrl(resultUrl);
-      results.push({
-        title: htmlToText(match[2]).slice(0, 240),
-        url: checked.toString(),
-        snippet: htmlToText(match[3] || match[4] || '').slice(0, 600),
-      });
+      results.push({ title: item.title, url: checked.toString(), snippet: item.snippet });
     } catch { /* discard malformed, non-HTTPS, or private destinations */ }
     if (results.length >= Math.max(1, Math.min(20, limit))) break;
   }
