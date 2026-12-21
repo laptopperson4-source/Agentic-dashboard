@@ -39,6 +39,14 @@ import { store } from './server/store.ts';
 import { deleteSecret, getSecret, setSecret } from './server/vault.ts';
 import { runObjectiveDecompositionCall, verifyAndDiscoverProvider } from './server/providers.ts';
 import { agentRuntime } from './server/runtime.ts';
+import {
+  installAgentSkillDependencies,
+  installSkillFromGitHub,
+  listAgentSkills,
+  readAgentSkill,
+  readAgentSkillResource,
+  runAgentSkillScript,
+} from './server/skills.ts';
 import { listProjectFiles, readProjectFile, runProjectCommand, writeProjectFile } from './server/project-executor.ts';
 
 const providerKindSchema = z.enum([
@@ -1453,6 +1461,76 @@ async function startServer(): Promise<void> {
     const address = req.socket.remoteAddress ?? '';
     return address === '127.0.0.1' || address === '::1' || address.startsWith('::ffff:127.');
   };
+
+  // Agent Skills
+  app.get('/api/skills', async (_req, res) => {
+    try {
+      res.json({ skills: await listAgentSkills() });
+    } catch (error) {
+      res.status(403).json({ error: error instanceof Error ? error.message : 'Could not list Agent Skills.' });
+    }
+  });
+
+  app.get('/api/skills/:name', async (req, res) => {
+    try {
+      res.json(await readAgentSkill(req.params.name));
+    } catch (error) {
+      res.status(404).json({ error: error instanceof Error ? error.message : 'Could not read Agent Skill.' });
+    }
+  });
+
+  app.get('/api/skills/:name/resources', async (req, res) => {
+    const resourcePath = typeof req.query.path === 'string' ? req.query.path : '';
+    if (!resourcePath) {
+      res.status(400).json({ error: 'A relative skill resource path is required.' });
+      return;
+    }
+    try {
+      res.json(await readAgentSkillResource(req.params.name, resourcePath));
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Could not read skill resource.' });
+    }
+  });
+
+  app.post('/api/skills/install', async (req, res) => {
+    const parsed = z.object({
+      url: z.string().trim().url().max(2048),
+      path: z.string().trim().max(500).optional().default(''),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid skill repository request.' });
+      return;
+    }
+    try {
+      res.status(201).json(await installSkillFromGitHub(parsed.data.url, parsed.data.path));
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Skill installation failed.' });
+    }
+  });
+
+  app.post('/api/skills/:name/dependencies', async (req, res) => {
+    try {
+      res.json(await installAgentSkillDependencies(req.params.name));
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Skill dependency installation failed.' });
+    }
+  });
+
+  app.post('/api/skills/:name/scripts', async (req, res) => {
+    const parsed = z.object({
+      path: z.string().trim().min(1).max(500),
+      args: z.array(z.string().max(1000)).max(30).optional().default([]),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid skill script request.' });
+      return;
+    }
+    try {
+      res.json(await runAgentSkillScript(req.params.name, parsed.data.path, parsed.data.args));
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Skill script execution failed.' });
+    }
+  });
 
   // Scoped project workspace tools
   app.get('/api/project/files', async (req, res) => {

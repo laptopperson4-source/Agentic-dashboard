@@ -95,6 +95,14 @@ export async function installSkillFromGitHub(repositoryUrl: string, skillPath = 
   if (!settings.projectPermissions.allowDependencyInstall) throw new Error('Skill installation is disabled: enable dependency installation in Settings.');
   const match = repositoryUrl.match(/^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/);
   if (!match) throw new Error('Only public GitHub repository URLs are currently supported for skill imports.');
+  const repository = `${match[1]}/${match[2]}`.toLowerCase();
+  const trustedRepositories = (process.env.AGENTIC_TRUSTED_SKILL_REPOS ?? '')
+    .split(',')
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+  if (!trustedRepositories.includes(repository) && process.env.AGENTIC_ALLOW_UNTRUSTED_SKILLS !== 'true') {
+    throw new Error(`Skill repository "${repository}" is not allowlisted. Add it to AGENTIC_TRUSTED_SKILL_REPOS or explicitly set AGENTIC_ALLOW_UNTRUSTED_SKILLS=true.`);
+  }
   const root = await projectRoot();
   const destination = path.join(root, '.agentic', 'skills');
   await fs.mkdir(destination, { recursive: true });
@@ -201,7 +209,7 @@ export async function installAgentSkillDependencies(name: string): Promise<{ ski
   const root = await fs.realpath(skill.directory);
   const exists = async (file: string) => fs.access(path.join(root, file)).then(() => true).catch(() => false);
   const commands: Array<{ command: string; args: string[]; label: string }> = [];
-  if (await exists('package.json')) commands.push({ command: 'npm', args: ['install', '--no-audit', '--no-fund'], label: 'install skill Node dependencies' });
+  if (await exists('package.json')) commands.push({ command: 'npm', args: ['install', '--ignore-scripts', '--no-audit', '--no-fund'], label: 'install skill Node dependencies without lifecycle scripts' });
   if (await exists('pyproject.toml') && await new Promise<boolean>(resolve => {
     const child = spawn('uv', ['--version'], { shell: false, windowsHide: true, stdio: 'ignore' });
     child.on('error', () => resolve(false)); child.on('close', code => resolve(code === 0));
