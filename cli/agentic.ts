@@ -245,6 +245,16 @@ Commands:
   project files write <path> --content <text>
                                        Create or update a permitted project file
   project command <command-id>         Run an approved project command (build, lint, git status, etc.)
+  skills list [--source <source>]       List installed Agent Skills
+  skills search "<query>"               Search installed skills by name or description
+  skills read <skill-name>              Read skill instructions and file inventory
+  skills resource <skill-name> <path>   Read a skill reference/resource file
+  skills install <github-url> [--path <subdirectory>]
+                                       Install from an allowlisted GitHub repository
+  skills dependencies <skill-name> --install
+                                       Install the skill's declared dependencies
+  skills run <skill-name> <script-path> [--arg <value> ...]
+                                       Execute a permitted skill script
   run "<instruction>" [--model <id>] [--task "<title>" ...] [--background] [--timeout <seconds>]
                                        Create and optionally follow an autonomous objective
   work list [--status <status>]        List objectives and their tasks
@@ -462,6 +472,101 @@ async function main(): Promise<void> {
       return;
     }
     throw new Error('Usage: agentic project <info|files|command>');
+  }
+
+  // Agent Skills
+  if (cmd === 'skills' || cmd === 'skill') {
+    if (!sub || sub === 'list') {
+      const result = await apiRequest<{ skills: Array<{ name: string; description: string; directory: string; source: string }> }>('/api/skills');
+      const source = flagString(flags, 'source');
+      const skills = source ? result.skills.filter((skill) => skill.source === source) : result.skills;
+      out(skills, () => {
+        if (!skills.length) process.stdout.write('No installed Agent Skills matched.\n');
+        for (const skill of skills) process.stdout.write(`${skill.name}  [${skill.source}]  ${skill.description}\n`);
+      });
+      return;
+    }
+    if (sub === 'search') {
+      const query = positionals.slice(2).join(' ').trim().toLowerCase();
+      if (!query) throw new Error('Usage: agentic skills search "<query>"');
+      const result = await apiRequest<{ skills: Array<{ name: string; description: string; directory: string; source: string }> }>('/api/skills');
+      const matches = result.skills.filter((skill) => `${skill.name} ${skill.description}`.toLowerCase().includes(query));
+      out(matches, () => {
+        if (!matches.length) process.stdout.write('No matching installed skills found.\n');
+        for (const skill of matches) process.stdout.write(`${skill.name}  ${skill.description}\n`);
+      });
+      return;
+    }
+    const name = positionals[2];
+    if (!name) throw new Error(`Skill name required for "skills ${sub}".`);
+    if (sub === 'read') {
+      const result = await apiRequest<{ skill: { name: string; description: string; source: string }; instructions: string; files: string[] }>(`/api/skills/${encodeURIComponent(name)}`);
+      out(result, () => {
+        process.stdout.write(`# ${result.skill.name}\n${result.skill.description}\n\n`);
+        process.stdout.write(result.instructions);
+        if (!result.instructions.endsWith('\n')) process.stdout.write('\n');
+        process.stdout.write(`\nFiles (${result.files.length}):\n`);
+        for (const file of result.files) process.stdout.write(`  ${file}\n`);
+      });
+      return;
+    }
+    if (sub === 'resource') {
+      const relativePath = positionals[3];
+      if (!relativePath) throw new Error('Usage: agentic skills resource <skill-name> <relative-path>');
+      const params = new URLSearchParams({ path: relativePath });
+      const result = await apiRequest<{ path: string; content: string }>(`/api/skills/${encodeURIComponent(name)}/resources?${params.toString()}`);
+      out(result, () => process.stdout.write(result.content.endsWith('\n') ? result.content : `${result.content}\n`));
+      return;
+    }
+    if (sub === 'install') {
+      const url = name;
+      if (!/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?\/?$/.test(url)) {
+        throw new Error('Usage: agentic skills install https://github.com/<owner>/<repository> [--path <subdirectory>]');
+      }
+      const result = await apiRequest<{ installed: string[]; destination: string }>('/api/skills/install', {
+        method: 'POST',
+        body: JSON.stringify({ url, path: flagString(flags, 'path') ?? '' }),
+      });
+      out(result, () => process.stdout.write(`Installed ${result.installed.join(', ')} into ${result.destination}.\n`));
+      return;
+    }
+    if (sub === 'dependencies') {
+      if (!flagBool(flags, 'install')) {
+        const result = await apiRequest<{ skill: { name: string }; files: string[] }>(`/api/skills/${encodeURIComponent(name)}`);
+        out(result, () => {
+          process.stdout.write(`Skill: ${result.skill.name}\nFiles:\n`);
+          for (const file of result.files.filter((item) => /(^|\/)(package\.json|requirements\.txt|pyproject\.toml)$/.test(item))) process.stdout.write(`  ${file}\n`);
+          process.stdout.write('Use --install to install declared dependencies.\n');
+        });
+        return;
+      }
+      const result = await apiRequest<{ skill: string; steps: Array<{ label: string; exitCode: number; stdout: string; stderr: string }> }>(`/api/skills/${encodeURIComponent(name)}/dependencies`, { method: 'POST' });
+      out(result, () => {
+        for (const step of result.steps) {
+          process.stdout.write(`${step.label}: exit ${step.exitCode}\n`);
+          if (step.stdout) process.stdout.write(step.stdout);
+          if (step.stderr) process.stderr.write(step.stderr);
+        }
+      });
+      if (result.steps.some((step) => step.exitCode !== 0)) process.exitCode = 1;
+      return;
+    }
+    if (sub === 'run') {
+      const scriptPath = positionals[3];
+      if (!scriptPath) throw new Error('Usage: agentic skills run <skill-name> <scripts/path> [--arg <value> ...]');
+      const result = await apiRequest<{ script: string; exitCode: number; stdout: string; stderr: string; durationMs: number }>(`/api/skills/${encodeURIComponent(name)}/scripts`, {
+        method: 'POST',
+        body: JSON.stringify({ path: scriptPath, args: flagList(flags, 'arg') }),
+      });
+      out(result, () => {
+        process.stdout.write(`Script ${result.script} exited ${result.exitCode} (${result.durationMs}ms).\n`);
+        if (result.stdout) process.stdout.write(result.stdout);
+        if (result.stderr) process.stderr.write(result.stderr);
+      });
+      if (result.exitCode !== 0) process.exitCode = 1;
+      return;
+    }
+    throw new Error('Usage: agentic skills <list|search|read|resource|install|dependencies|run>');
   }
 
   // Autonomous objective execution and resumable task work
