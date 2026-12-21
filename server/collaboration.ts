@@ -54,16 +54,22 @@ export function visibleAgentMessages(
     .slice(0, Math.max(0, Math.min(200, limit)));
 }
 
-export function dependencyResultContext(tasks: TaskRecord[], task: TaskRecord): string {
+export function dependencyResultContext(tasks: TaskRecord[], task: TaskRecord, maxChars = 10000): string {
   const dependencies = task.dependsOnTaskIds
     .map((id) => tasks.find((item) => item.id === id))
     .filter((item): item is TaskRecord => Boolean(item));
   if (!dependencies.length) return 'None';
-  return dependencies.map((item) =>
-    '- ' + item.title + ' [' + item.status + ']: ' + (item.result ?? item.lastError ?? 'No result recorded.').slice(0, 6000),
-  ).join('\n');
+  const entries: string[] = [];
+  let remaining = Math.max(0, maxChars);
+  for (const item of dependencies) {
+    if (remaining <= 0) break;
+    const line = '- ' + item.title + ' [' + item.status + ']: ' +
+      (item.result ?? item.lastError ?? 'No result recorded.').slice(0, Math.min(2000, remaining));
+    entries.push(line);
+    remaining -= line.length + 1;
+  }
+  return entries.join('\n') + (dependencies.length > entries.length ? '\n[Additional dependency results omitted to fit the context budget.]' : '');
 }
-
 
 export function canAcquireWorkspaceLock(
   locks: WorkspaceFileLock[],
