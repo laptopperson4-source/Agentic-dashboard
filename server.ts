@@ -51,6 +51,7 @@ import {
 } from './server/skills.ts';
 import { listProjectFiles, readProjectFile, runProjectCommand, writeProjectFile } from './server/project-executor.ts';
 import { searchWeb, openWeb, downloadWeb } from './server/web.ts';
+import { validateTaskDependencies } from './server/collaboration.ts';
 
 const providerKindSchema = z.enum([
   'openai-compatible',
@@ -1355,6 +1356,11 @@ async function startServer(): Promise<void> {
       return;
     }
     const state = store.getState();
+    const dependencyValidation = validateTaskDependencies(state.tasks, parsed.data.objectiveId, null, parsed.data.dependsOnTaskIds);
+    if (!dependencyValidation.valid) {
+      res.status(400).json({ error: dependencyValidation.error });
+      return;
+    }
     const now = new Date().toISOString();
     const task: TaskRecord = {
       id: `tsk_${crypto.randomUUID().slice(0, 10)}`,
@@ -1417,6 +1423,13 @@ async function startServer(): Promise<void> {
     if (!task) {
       res.status(404).json({ error: 'Task not found.' });
       return;
+    }
+    if (parsed.data.dependsOnTaskIds !== undefined) {
+      const dependencyValidation = validateTaskDependencies(state.tasks, task.objectiveId, task.id, parsed.data.dependsOnTaskIds);
+      if (!dependencyValidation.valid) {
+        res.status(400).json({ error: dependencyValidation.error });
+        return;
+      }
     }
     const now = new Date().toISOString();
     const prevStatus: TaskStatus = task.status;
