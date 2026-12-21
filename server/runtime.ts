@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { canAcquireWorkspaceMutationLease, canWriteWithWorkspaceLease, dependencyResultContext, getRetryBudget, normalizeWorkspaceLockPath, recoverInterruptedWork, validateTaskDependencies, visibleAgentMessages } from './collaboration.ts';
+import { canAcquireWorkspaceMutationLease, canWriteWithWorkspaceLease, dependencyResultContext, evaluateTaskDependencies, getRetryBudget, normalizeWorkspaceLockPath, recoverInterruptedWork, validateTaskDependencies, visibleAgentMessages } from './collaboration.ts';
 import { store } from './store.ts';
 import { getSecret } from './vault.ts';
 import { runAgentCompletionCall, type ProviderMessagePart } from './providers.ts';
@@ -449,10 +449,11 @@ class AgentRuntime {
               id: 'tsk_' + crypto.randomUUID().slice(0, 10),
               objectiveId: params.task.objectiveId,
               title: 'Synthesize objective results: ' + (state.objectives.find((item) => item.id === params.task.objectiveId)?.title ?? 'Objective'),
-              description: 'Review all completed delegated task results using get_task_results and list_messages. Resolve contradictions, identify incomplete work and produce the final integrated deliverable. Do not delegate further tasks.',
+              description: 'Review all delegated task results using get_task_results and list_messages. Resolve contradictions, identify failed or blocked work, explain its impact and produce the best possible integrated deliverable. Clearly mark incomplete work; never claim full completion when any required task failed. Do not delegate further tasks.',
               status: 'queued', assignedAgentId: null, dependsOnTaskIds: dependencies, requiredRole: 'coordinator',
               inputTokens: 0, outputTokens: 0, lastError: null, createdAt: now, updatedAt: now, completedAt: null,
               result: null, attemptCount: 0, maxAttempts: getRetryBudget(state.settings.runtime.retryMaxAttempts),
+              runAfterFailures: true,
               parentTaskId: params.task.id, delegatedByAgentId: params.agent.id, useHelperPool: false,
             };
             state.tasks.unshift(synthesis);
@@ -734,10 +735,31 @@ class AgentRuntime {
       .filter((x) => x.status === 'queued')
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
       if (this.active.size >= s.settings.runtime.maxConcurrentAgents) break;
-      if (
-        this.active.has(t.id) ||
-        t.dependsOnTaskIds.some((id) => s.tasks.find((x) => x.id === id)?.status !== 'completed')
-      ) {
+      if (this.active.has(t.id)) continue;
+      const dependencyGate = evaluateTaskDependencies(t, s.tasks);
+      if (!dependencyGate.ready) {
+        if (dependencyGate.blockedBy) {
+          const now = new Date().toISOString();
+          t.status = 'blocked';
+          t.lastError = 'Blocked by failed or missing dependency: ' + dependencyGate.blockedBy;
+          t.updatedAt = now;
+          t.completedAt = now;
+          store.recordActivity({
+            type: 'task.updated',
+            severity: 'warning',
+            summary: 'Blocked ' + t.title + ' because a dependency did not complete',
+            detail: t.lastError,
+            taskId: t.id,
+          });
+          if (t.objectiveId) {
+            const objective = s.objectives.find((item) => item.id === t.objectiveId);
+            if (objective) {
+              objective.status = 'failed';
+              objective.updatedAt = now;
+            }
+          }
+          store.commit();
+        }
         continue;
       }
       let agent = t.assignedAgentId
