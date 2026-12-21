@@ -451,10 +451,18 @@ class AgentRuntime {
         } else if (request.name === 'delegate_task') {
           if (!canCoordinate) throw new Error('Only the Coordinator may delegate new tasks.');
           const state = store.getState();
-          const objectiveTasks = state.tasks.filter((item) => item.objectiveId === params.task.objectiveId);
-          if (objectiveTasks.length >= 100) throw new Error('Objective task limit reached (100).');
           if (!request.title?.trim()) throw new Error('Delegated task title is required.');
-          const dependencies = request.dependsOnTaskIds ?? [];
+          const duplicate = state.tasks.find((item) =>
+            item.objectiveId === params.task.objectiveId &&
+            item.parentTaskId === params.task.id &&
+            item.title.toLowerCase() === request.title!.toLowerCase()
+          );
+          if (duplicate) {
+            toolResult = { task: duplicate, alreadyDelegated: true };
+          } else {
+            const objectiveTasks = state.tasks.filter((item) => item.objectiveId === params.task.objectiveId);
+            if (objectiveTasks.length >= 100) throw new Error('Objective task limit reached (100).');
+            const dependencies = request.dependsOnTaskIds ?? [];
           const dependencyValidation = validateTaskDependencies(state.tasks, params.task.objectiveId, null, dependencies);
           if (!dependencyValidation.valid) throw new Error(dependencyValidation.error ?? 'Invalid task dependencies.');
           const now = new Date().toISOString();
@@ -490,8 +498,9 @@ class AgentRuntime {
             content: `Delegated "${delegated.title}" to ${delegated.requiredRole ?? 'developer'}${delegated.useHelperPool ? ' using the Helper pool' : ''}.`,
           });
           store.recordActivity({ type: 'task.created', summary: `Coordinator delegated "${delegated.title}"`, detail: delegated.description, taskId: delegated.id, agentId: params.agent.id });
-          store.commit();
-          toolResult = { task: delegated, queued: true };
+            store.commit();
+            toolResult = { task: delegated, queued: true };
+          }
         } else if (request.name === 'send_message') {
           const state = store.getState();
           if (request.toAgentId && !state.agents.some((item) => item.id === request.toAgentId)) throw new Error('Recipient agent was not found.');
