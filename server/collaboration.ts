@@ -137,7 +137,7 @@ export interface NormalizedCoordinatorPlanEntry extends CoordinatorPlanEntry {
 
 /** Remove orchestration-only steps and remap dependencies onto specialist work items. */
 export function isHelperCrossCheckTitle(title: string): boolean {
-  return /\\bhelper\\b.*\\b(cross[\\s-]?check|cross[\\s-]?review)\\b|\\b(cross[\\s-]?check|cross[\\s-]?review)\\b.*\\bhelper\\b/i.test(title);
+  return /\bhelper\b.*\b(cross[\s-]?check|cross[\s-]?review)\b|\b(cross[\s-]?check|cross[\s-]?review)\b.*\bhelper\b/i.test(title);
 }
 
 export function normalizeCoordinatorPlan(items: CoordinatorPlanEntry[]): NormalizedCoordinatorPlanEntry[] {

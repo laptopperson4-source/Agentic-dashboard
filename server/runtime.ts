@@ -399,7 +399,8 @@ class AgentRuntime {
           throw new Error('This agent role is not authorized to use project editing, installation or command tools.');
         }
 
-        const internalCollaborationTool = ['delegate_task', 'send_message', 'get_task_results', 'list_messages', 'finalize_objective'].includes(request.name);        const permissions = store.getState().settings.projectPermissions;
+        const internalCollaborationTool = ['delegate_task', 'send_message', 'get_task_results', 'list_messages', 'finalize_objective'].includes(request.name);
+        const permissions = store.getState().settings.projectPermissions;
         const safety = internalCollaborationTool
           ? { permitted: true, requiresApproval: false, actionType: 'read_file' as const, summary: 'Internal collaboration operation', target: 'Agentic shared state', destructive: false, reason: 'Internal orchestration operation.', blockedReason: null }
           : classifyAgentActionSafety(request, permissions);
@@ -1226,7 +1227,8 @@ class AgentRuntime {
         totalTokens: result.inputTokens + result.outputTokens,
         costUsd: cost,
         costSource: cost === null ? 'unpriced' : result.usageSource,
-        usageSource: result.usageSource,        latencyMs: result.latencyMs,
+        usageSource: result.usageSource,
+        latencyMs: result.latencyMs,
         status: result.ok ? 'ok' : result.rateLimited ? 'rate-limited' : 'error',
         errorMessage: result.error,
       });
