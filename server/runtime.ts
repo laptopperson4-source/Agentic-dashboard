@@ -483,7 +483,7 @@ class AgentRuntime {
             completedAt: null,
             result: null,
             attemptCount: 0,
-            maxAttempts: Math.max(1, state.settings.runtime.retryMaxAttempts + 1),
+            maxAttempts: getRetryBudget(state.settings.runtime.retryMaxAttempts),
             parentTaskId: params.task.id,
             delegatedByAgentId: params.agent.id,
             useHelperPool: request.useHelperPool === true,
