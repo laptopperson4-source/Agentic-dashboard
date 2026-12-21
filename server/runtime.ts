@@ -599,7 +599,11 @@ class AgentRuntime {
       ...(initial.fallbackModelId ? s.models.filter((m) => m.id === initial.fallbackModelId) : []),
       ...s.models
         .filter((m) => m.id !== initial.id && m.enabled && m.available)
-        .sort((a, b) => a.priority - b.priority),
+        .sort((a, b) => {
+          const fallbackRank = (model: ModelRecord) =>
+            model.assignedRole === 'helper' ? 0 : model.assignedRole === null ? 1 : 2;
+          return fallbackRank(a) - fallbackRank(b) || a.priority - b.priority;
+        }),
     ].filter((m, i, arr) => arr.findIndex((x) => x.id === m.id) === i);
 
     let error = 'No usable provider credential or model endpoint.';
