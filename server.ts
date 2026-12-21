@@ -52,6 +52,7 @@ import {
 import { listProjectFiles, readProjectFile, runProjectCommand, writeProjectFile } from './server/project-executor.ts';
 import { searchWeb, openWeb, downloadWeb } from './server/web.ts';
 import { getRetryBudget, validatePlanDependencyIndexes, validateTaskDependencies } from './server/collaboration.ts';
+import { isModelEligibleForRole } from './server/model-routing.ts';
 
 const providerKindSchema = z.enum([
   'openai-compatible',
@@ -380,7 +381,7 @@ async function decomposeObjectiveWithFallback(
 ): Promise<{ items: ObjectivePlanItem[]; modelId: string | null; error: string | null }> {
   const state = store.getState();
   const candidates = state.models
-    .filter((model) => model.enabled && model.available && model.healthStatus !== 'unreachable')
+    .filter((model) => model.enabled && model.available && model.healthStatus !== 'unreachable' && isModelEligibleForRole(model, 'coordinator'))
     .sort((a, b) => {
       if (a.id === preferredModelId) return -1;
       if (b.id === preferredModelId) return 1;
