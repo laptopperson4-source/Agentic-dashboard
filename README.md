@@ -54,7 +54,7 @@ Set `AGENTIC_URL` to use a different server URL. `AGENTIC_API_TOKEN` is automati
 - `HOST` cannot override localhost-only binding. To permit a non-loopback bind, explicitly disable `bindLocalhostOnly` in application settings.
 - A non-loopback bind requires `AGENTIC_API_TOKEN` with at least 32 characters. Remote API requests must send it as `Authorization: Bearer <token>` or `x-agentic-token`. The health endpoint is exempt. The browser dashboard does not yet include a token-entry flow, so remote browser dashboard use is not supported; authenticated remote access is currently intended for API clients such as the CLI.
 - `AGENTIC_VAULT_KEY`, when supplied, must be exactly 64 hexadecimal characters (32 bytes). Keep it outside the repository and back it up securely. If it is not supplied, Agentic uses the local key file under the ignored `data/` directory.
-- Skill imports require `AGENTIC_TRUSTED_SKILL_REPOS` containing comma-separated `owner/repository` entries. `AGENTIC_ALLOW_UNTRUSTED_SKILLS=true` explicitly disables that allowlist check; do not enable it on an exposed server.
+- Skill imports require `AGENTIC_TRUSTED_SKILL_REPOS` containing comma-separated `owner/repository` entries. `AGENTIC_ALLOW_UNTRUSTED_SKILLS=true` explicitly disables that allowlist check; do not enable it on an exposed server. Node dependency installation for skills disables npm lifecycle scripts by default.
 - Never commit `.env`, vault files, API keys, or provider credentials.
 
 ## Validation
