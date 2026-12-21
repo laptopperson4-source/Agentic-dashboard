@@ -72,14 +72,14 @@ test('automatic role assignments match model capabilities and exclude non-chat e
     makeRecord('generic-chat', ['general-text'], 'reviewer'),
     makeRecord('coding-model', ['coding', 'general-text'], 'architect'),
     makeRecord('tool-aware-model', ['tool-calling', 'general-text'], 'developer'),
-    makeRecord('manually-selected-model', ['general-text'], 'coordinator', 'manual'),
+    makeRecord('manually-selected-model', ['general-text'], 'reviewer', 'manual'),
   ];
   normalizeModelRoleAssignments(models);
   assert.equal(models[0].assignedRole, null);
   assert.equal(models[1].assignedRole, null);
   assert.equal(models[3].assignedRole, 'developer');
   assert.equal(models[4].assignedRole, 'coordinator');
-  assert.equal(models[5].assignedRole, 'coordinator');
+  assert.equal(models[5].assignedRole, 'reviewer');
   assert.equal(models[5].roleAssignmentSource, 'manual');
-  assert.equal(models[2].assignedRole, 'architect');
+  assert.equal(models[2].assignedRole, 'researcher');
 });
