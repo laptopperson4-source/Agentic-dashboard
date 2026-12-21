@@ -453,10 +453,12 @@ class AgentRuntime {
       model.enabled &&
       model.available &&
       s.credentials.some((credential) => credential.id === model.credentialId && credential.enabled && getSecret(credential.id));
-    const hasCapacity = (model: ModelRecord) =>
-      (this.activeByModel.get(model.id) ?? 0) < s.settings.runtime.maxInstancesPerModel &&
-      s.agents.filter((agent) => agent.status !== 'offline' && agent.status !== 'retiring' && agent.assignedModelId === model.id).length <
-        s.settings.runtime.maxInstancesPerModel;
+    const hasCapacity = (model: ModelRecord) => {
+      const live = s.agents.filter((agent) => agent.status !== 'offline' && agent.status !== 'retiring' && agent.assignedModelId === model.id);
+      const reusableIdle = live.some((agent) => agent.status === 'idle' && !agent.paused);
+      return (this.activeByModel.get(model.id) ?? 0) < s.settings.runtime.maxInstancesPerModel &&
+        (live.length < s.settings.runtime.maxInstancesPerModel || reusableIdle);
+    };
     const candidates = s.models.filter((model) => hasUsableCredential(model) && hasCapacity(model));
     const rank = (model: ModelRecord) =>
       model.assignedRole === role ? 0 :
