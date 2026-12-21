@@ -51,7 +51,7 @@ import {
 } from './server/skills.ts';
 import { listProjectFiles, readProjectFile, runProjectCommand, writeProjectFile } from './server/project-executor.ts';
 import { searchWeb, openWeb, downloadWeb } from './server/web.ts';
-import { validateTaskDependencies } from './server/collaboration.ts';
+import { getRetryBudget, validatePlanDependencyIndexes, validateTaskDependencies } from './server/collaboration.ts';
 
 const providerKindSchema = z.enum([
   'openai-compatible',
@@ -354,12 +354,13 @@ function parseDecomposedTasks(text: string): Array<{
     const title = typeof value.title === 'string' ? value.title.trim().slice(0, 160) : '';
     if (!title) throw new Error('Task ' + (index + 1) + ' is missing a title.');
     const dependsOnIndexes = Array.isArray(value.dependsOnIndexes) ? value.dependsOnIndexes.map((dependency) => {
-      if (typeof dependency !== 'number' || !Number.isInteger(dependency) || dependency < 0 || dependency >= parsed.length || dependency === index || dependency > index) {
-        throw new Error('Task ' + (index + 1) + ' contains an invalid dependency index.');
+      if (typeof dependency !== 'number' || !Number.isInteger(dependency)) {
+        throw new Error('Task ' + (index + 1) + ' contains a non-integer dependency index.');
       }
       return dependency;
     }) : [];
-    if (new Set(dependsOnIndexes).size !== dependsOnIndexes.length) throw new Error('Task ' + (index + 1) + ' contains duplicate dependencies.');
+    const dependencyError = validatePlanDependencyIndexes(parsed.length, index, dependsOnIndexes);
+    if (dependencyError) throw new Error('Task ' + (index + 1) + ': ' + dependencyError);
     return {
       title,
       description: typeof value.description === 'string' ? value.description.trim().slice(0, 1500) : '',
@@ -1284,7 +1285,7 @@ async function startServer(): Promise<void> {
             dependsOnTaskIds: item.dependsOnIndexes.map((dependency) => ids[dependency]),
             requiredRole: item.requiredRole, inputTokens: 0, outputTokens: 0, lastError: null,
             createdAt: now, updatedAt: now, completedAt: null, result: null, attemptCount: 0,
-            maxAttempts: Math.max(1, state.settings.runtime.retryMaxAttempts + 1),
+            maxAttempts: getRetryBudget(state.settings.runtime.retryMaxAttempts),
           });
         });
       } else {
