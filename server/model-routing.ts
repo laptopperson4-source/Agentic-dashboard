@@ -43,7 +43,9 @@ export function allocateNextModelRole(
     .filter((model) => isModelEligibleForRole(model, 'developer'))
     .map((model) => model.assignedRole)
     .filter((role): role is AgentRole => Boolean(role) && role !== 'helper'));
-  return ALL_AGENT_ROLES.find((role) => !occupied.has(role.id))?.id ?? 'helper';
+  const available = ALL_AGENT_ROLES.filter((role) => !occupied.has(role.id));
+  available.sort((a, b) => roleCapabilityScore(candidate, a.id) - roleCapabilityScore(candidate, b.id));
+  return available[0]?.id ?? 'helper';
 }
 
 export function normalizeModelRoleAssignments(models: ModelRecord[]): void {
