@@ -1314,7 +1314,7 @@ async function startServer(): Promise<void> {
       dependsOnIndexes: item.dependsOnIndexes.filter((dependency) => dependency < 12),
     }));
     const planDescription = coordinatorPlan.length > 0
-      ? JSON.stringify(coordinatorPlan) + (plannedItems.length > coordinatorPlan.length ? '\\nAdditional plan items were omitted from this compact brief; derive any missing work from the objective and acceptance criteria.' : '')
+      ? JSON.stringify(coordinatorPlan) + (plannedItems.length > coordinatorPlan.length ? '\nAdditional plan items were omitted from this compact brief; derive any missing work from the objective and acceptance criteria.' : '')
       : 'No valid initial plan was produced. Create a complete plan from the objective brief, then delegate it to specialist agents.';
     const coordinatorTask: TaskRecord = {
       id: 'tsk_' + crypto.randomUUID().slice(0, 10),
