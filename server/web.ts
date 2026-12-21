@@ -206,12 +206,15 @@ export function rankSearchResults(
   query: string,
   candidates: Array<{ title: string; url: string; snippet: string }>,
   limit = 8,
+  options: { minimumCoverage?: number; minimumScore?: number } = {},
 ): Array<{ title: string; url: string; snippet: string }> {
   const terms = [...new Set(searchTokens(query))];
   if (!terms.length) return [];
-  const minimumCoverage = terms.length === 1
+  const defaultMinimumCoverage = terms.length === 1
     ? 1
     : Math.min(terms.length, Math.max(2, Math.ceil(terms.length * 0.4)));
+  const minimumCoverage = Math.max(1, Math.min(terms.length, options.minimumCoverage ?? defaultMinimumCoverage));
+  const minimumScore = Math.max(1, options.minimumScore ?? 4);
   const ranked: Array<{
     item: { title: string; url: string; snippet: string };
     score: number;
@@ -243,7 +246,7 @@ export function rankSearchResults(
     const phraseBonus = phrase.length > 0 && titleAndSnippet.includes(phrase) ? 3 : 0;
     const totalScore = score + phraseBonus;
 
-    if (coverage < minimumCoverage || totalScore < 4) return;
+    if (coverage < minimumCoverage || totalScore < minimumScore) return;
     ranked.push({ item, score: totalScore, index, canonicalUrl });
   });
 
@@ -311,12 +314,19 @@ async function searchBingRss(clean: string, limit: number) {
   const candidateLimit = searchCandidateLimit(limit);
   const extracted = parseBingRssResults(xml, candidateLimit);
   const validated = await validateSearchResults(extracted, 'https://www.bing.com', candidateLimit);
-  const results = rankSearchResults(clean, validated, limit);
+  const strictResults = rankSearchResults(clean, validated, limit);
+  // RSS snippets are often sparse or paraphrased. If strict ranking finds nothing,
+  // retain only candidates with at least one lexical match rather than returning
+  // an empty result set or allowing wholly unrelated pages through.
+  const relaxedResults = strictResults.length
+    ? []
+    : rankSearchResults(clean, validated, limit, { minimumCoverage: 1, minimumScore: 1 });
+  const results = strictResults.length ? strictResults : relaxedResults;
   if (!results.length) {
-    const feedType = /<rss\\b/i.test(xml) ? 'RSS' : /<feed\\b/i.test(xml) ? 'Atom' : 'unrecognized';
+    const feedType = /<rss\b/i.test(xml) ? 'RSS' : /<feed\b/i.test(xml) ? 'Atom' : 'unrecognized';
     throw new Error(`Bing RSS returned no relevant, usable search results (feed: ${feedType}, parsed: ${extracted.length}, public URLs: ${validated.length}, relevant: ${results.length}).`);
   }
-  return { provider: 'Bing RSS', results };
+  return { provider: strictResults.length ? 'Bing RSS' : 'Bing RSS (relaxed relevance)', results };
 }
 
 export async function searchWeb(query: string, limit = 8) {

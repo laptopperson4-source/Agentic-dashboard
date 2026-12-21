@@ -109,6 +109,29 @@ test('search ranking removes duplicate URLs after choosing the strongest match',
   assert.equal(results[1].url, 'https://example.org/framework');
 });
 
+test('relaxed Bing ranking retains candidates with at least one query-term match', () => {
+  const candidates = [
+    {
+      title: 'Autonomous agent orchestration guide',
+      url: 'https://example.com/agents',
+      snippet: 'A practical overview of agent workflows.',
+    },
+    {
+      title: 'Cooking recipes and meal planning',
+      url: 'https://example.org/food',
+      snippet: 'Recipes for everyday meals.',
+    },
+  ];
+  assert.deepEqual(rankSearchResults('multi-agent software development orchestration frameworks', candidates), []);
+  assert.deepEqual(
+    rankSearchResults('multi-agent software development orchestration frameworks', candidates, 8, {
+      minimumCoverage: 1,
+      minimumScore: 1,
+    }),
+    [candidates[0]],
+  );
+});
+
 test('search ranking returns no results when candidates do not meet query coverage', () => {
   const results = rankSearchResults('TypeScript autonomous AI agents', [
     {
