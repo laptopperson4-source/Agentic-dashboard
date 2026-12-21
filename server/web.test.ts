@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { openWeb, searchWeb, downloadWeb, parseDuckDuckGoResults } from './web.ts';
+import { openWeb, searchWeb, downloadWeb, parseDuckDuckGoResults, parseBingRssResults } from './web.ts';
 
 test('web search rejects empty and oversized queries before network access', async () => {
   await assert.rejects(() => searchWeb('   '), /1–500 characters/);
@@ -42,4 +42,23 @@ test('DuckDuckGo parser decodes hexadecimal entities and reports empty pages', (
   assert.deepEqual(parseDuckDuckGoResults(
     '<a class="result__a" href="https://example.com">&#x41; result</a><span class="result__snippet">Value &#x26; details</span>',
   ), [{ title: 'A result', url: 'https://example.com', snippet: 'Value & details' }]);
+});
+
+
+test('Bing RSS parser handles CDATA, XML entities, and bounded result counts', () => {
+  const xml = [
+    '<?xml version="1.0"?><rss version="2.0"><channel>',
+    '<item><title><![CDATA[TypeScript & AI agents]]></title>',
+    '<link>https://example.com/agents?x=1&amp;y=2</link>',
+    '<description><![CDATA[An overview of <b>autonomous</b> agents &amp; tools.]]></description></item>',
+    '<item><title>Second result</title><link>https://example.org/second</link>',
+    '<description>Second summary</description></item>',
+    '</channel></rss>',
+  ].join('');
+  assert.deepEqual(parseBingRssResults(xml, 1), [{
+    title: 'TypeScript & AI agents',
+    url: 'https://example.com/agents?x=1&y=2',
+    snippet: 'An overview of autonomous agents & tools.',
+  }]);
+  assert.deepEqual(parseBingRssResults('<html>not an RSS feed</html>'), []);
 });
