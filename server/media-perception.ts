@@ -27,7 +27,7 @@ async function runFfmpeg(args: string[], timeoutMs = 90_000): Promise<void> {
     let stderr = '';
     child.stderr?.on('data', chunk => { stderr = (stderr + String(chunk)).slice(-4000); });
     const timer = setTimeout(() => { child.kill(); reject(new Error('Video frame extraction timed out.')); }, timeoutMs);
-    child.on('error', error => { clearTimeout(timer); reject(new Error('FFmpeg is required for video perception but could not be started: ' + error.message)); });
+    child.on('error', error => { clearTimeout(timer); reject(new Error('Agentic could not start its managed FFmpeg binary: ' + error.message + '. Re-run npm install to repair the video tools.')); });
     child.on('close', code => {
       clearTimeout(timer);
       if (code === 0) resolve();
@@ -53,7 +53,7 @@ async function probeVideoDuration(inputPath: string): Promise<number> {
     child.stderr?.on('data', chunk => { stderr = (stderr + String(chunk)).slice(-2000); });
     child.on('error', error => {
       clearTimeout(timer);
-      reject(new Error('FFprobe is required for video perception but could not be started: ' + error.message));
+      reject(new Error('Agentic could not start its managed FFprobe binary: ' + error.message + '. Re-run npm install to repair the video tools.'));
     });
     child.on('close', code => {
       clearTimeout(timer);
