@@ -447,19 +447,16 @@ async function main(): Promise<void> {
       return;
     }
     if (sub === 'restart') {
-      const result = await apiRequest<{ restarted: boolean; running: boolean }>('/api/runtime/restart', { method: 'POST' });
-      out(result, () => process.stdout.write('Agent scheduler restarted. No active executions were interrupted.\n'));
-      return;
-    }
-    throw new Error('Usage: agentic runtime <info|health|restart>');
-  }
-
-  if (cmd === 'web') {
-    if (sub === 'search') {
-      const query = positionals.slice(2).join(' ').trim();
-      if (!query) throw new Error('Usage: agentic web search <query> [--limit N]');
-      const result = await apiRequest<{ query: string; provider: string; results: Array<{ title: string; url: string; snippet: string }> }>('/api/web/search', { method: 'POST', body: JSON.stringify({ query, limit: Number(flagString(flags, 'limit') ?? 8) }) });
-      out(result, () => { process.stdout.write('Search: ' + result.query + ' (' + result.provider + ')\n'); for (const item of result.results) process.stdout.write('\n' + item.title + '\n' + item.url + '\n' + item.snippet + '\n'); });
+      await apiRequest<{ restarting: boolean }>('/api/runtime/restart', { method: 'POST' });
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      const startedAt = Date.now();
+      let healthy = false;
+      while (Date.now() - startedAt < 30_000) {
+        try { await apiRequest('/api/health'); healthy = true; break; }
+        catch { await new Promise((resolve) => setTimeout(resolve, 500)); }
+      }
+      if (!healthy) throw new Error('The server did not become healthy within 30 seconds after restart.');
+      out({ restarted: true, healthy: true }, () => process.stdout.write('Agentic server restarted and health check passed.\n'));
       return;
     }
     if (sub === 'open') {
