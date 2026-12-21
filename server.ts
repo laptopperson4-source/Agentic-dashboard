@@ -1689,7 +1689,8 @@ async function startServer(): Promise<void> {
   });
 
   // Backup export contains application state only; provider secret values and vault key material are never exported.
-  app.get('/api/backup/export', (_req, res) => {
+  app.get('/api/backup/export', (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Backup export is restricted to local requests.' }); return; }
     res.json({ format: 'agentic-backup', version: 1, createdAt: new Date().toISOString(), snapshot: store.getSnapshot() });
   });
 
