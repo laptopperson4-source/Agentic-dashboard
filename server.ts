@@ -49,6 +49,8 @@ import {
   runAgentSkillScript,
 } from './server/skills.ts';
 import { listProjectFiles, readProjectFile, runProjectCommand, writeProjectFile } from './server/project-executor.ts';
+import { searchWeb, openWeb, downloadWeb } from './server/web.ts';
+import { hasSecret } from './server/vault.ts';
 
 const providerKindSchema = z.enum([
   'openai-compatible',
@@ -1645,6 +1647,92 @@ async function startServer(): Promise<void> {
     } catch (error) {
       res.status(400).json({ ok: false, error: error instanceof Error ? error.message : 'Assistant request failed.' });
     }
+  });
+
+  // Web research and controlled resource downloads
+  app.post('/api/web/search', async (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Web tools are restricted to local requests.' }); return; }
+    const parsed = z.object({ query: z.string().trim().min(1).max(500), limit: z.number().int().min(1).max(20).optional().default(8) }).safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid search request.' }); return; }
+    try { res.json(await searchWeb(parsed.data.query, parsed.data.limit)); }
+    catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Web search failed.' }); }
+  });
+
+  app.post('/api/web/open', async (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Web tools are restricted to local requests.' }); return; }
+    const parsed = z.object({ url: z.string().trim().min(1).max(2048) }).safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: 'A valid URL is required.' }); return; }
+    try { res.json(await openWeb(parsed.data.url)); }
+    catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Could not open URL.' }); }
+  });
+
+  app.post('/api/web/download', async (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Web downloads are restricted to local requests.' }); return; }
+    const parsed = z.object({ url: z.string().trim().min(1).max(2048) }).safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: 'A valid URL is required.' }); return; }
+    try {
+      const result = await downloadWeb(parsed.data.url);
+      store.recordActivity({ type: 'config.updated', summary: 'Downloaded web resource', detail: result.path + ' (' + result.bytes + ' bytes)' });
+      store.commit();
+      res.json(result);
+    } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Web download failed.' }); }
+  });
+
+  // Backup export contains application state only; provider secret values and vault key material are never exported.
+  app.get('/api/backup/export', (_req, res) => {
+    res.json({ format: 'agentic-backup', version: 1, createdAt: new Date().toISOString(), snapshot: store.getSnapshot() });
+  });
+
+  app.post('/api/backup/restore', (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Backup restore is restricted to local requests.' }); return; }
+    const parsed = z.object({
+      snapshot: z.record(z.string(), z.unknown()),
+      dryRun: z.boolean().optional().default(true),
+      includeSettings: z.boolean().optional().default(true),
+      includeHistory: z.boolean().optional().default(true),
+    }).safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: 'Invalid backup restore request.' }); return; }
+    const backup = parsed.data.snapshot;
+    const requiredArrays = ['credentials', 'models', 'agents', 'objectives', 'tasks', 'usage', 'pricing', 'activity', 'agentLogs', 'pendingApprovals'];
+    if (backup.schemaVersion !== 1 || requiredArrays.some((key) => !Array.isArray(backup[key]))) {
+      res.status(400).json({ error: 'Backup schema is unsupported or incomplete.' }); return;
+    }
+    const state = store.getState();
+    const backupCredentials = backup.credentials as ProviderCredential[];
+    const restorableCredentials = backupCredentials.filter((item) => hasSecret(item.id));
+    const credentialIds = new Set(restorableCredentials.map((item) => item.id));
+    const preview = {
+      credentials: restorableCredentials.length,
+      credentialsSkippedWithoutLocalVaultSecret: backupCredentials.length - restorableCredentials.length,
+      models: (backup.models as ModelRecord[]).filter((item) => credentialIds.has(item.credentialId)).length,
+      agents: (backup.agents as unknown[]).length,
+      objectives: (backup.objectives as unknown[]).length,
+      tasks: (backup.tasks as unknown[]).length,
+      history: parsed.data.includeHistory,
+      settings: parsed.data.includeSettings,
+      dryRun: parsed.data.dryRun,
+    };
+    if (parsed.data.dryRun) { res.json({ preview, applied: false }); return; }
+    state.credentials = restorableCredentials;
+    state.models = (backup.models as ModelRecord[]).filter((item) => credentialIds.has(item.credentialId));
+    state.agents = backup.agents as AgentInstance[];
+    state.objectives = backup.objectives as ObjectiveRecord[];
+    state.tasks = backup.tasks as TaskRecord[];
+    state.pricing = backup.pricing as PricingVersion[];
+    if (parsed.data.includeHistory) {
+      state.usage = backup.usage as typeof state.usage;
+      state.activity = backup.activity as typeof state.activity;
+      state.agentLogs = backup.agentLogs as typeof state.agentLogs;
+      state.pendingApprovals = backup.pendingApprovals as typeof state.pendingApprovals;
+    }
+    if (parsed.data.includeSettings && backup.settings && typeof backup.settings === 'object') {
+      state.settings = { ...state.settings, ...(backup.settings as typeof state.settings) };
+    }
+    state.onboardingCompleted = Boolean(backup.onboardingCompleted);
+    state.onboardingCompletedAt = typeof backup.onboardingCompletedAt === 'string' ? backup.onboardingCompletedAt : null;
+    store.recordActivity({ type: 'config.updated', summary: 'Restored Agentic backup', detail: 'Restored application state; credential secrets were retained only when matching local vault entries existed.' });
+    store.commit();
+    res.json({ preview, applied: true });
   });
 
   // Project resources
