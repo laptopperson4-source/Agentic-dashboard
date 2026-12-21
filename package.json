@@ -12,7 +12,7 @@
     "lint": "tsc --noEmit",
     "agentic": "tsx cli/agentic.ts",
     "postinstall": "node scripts/install-video-tools.mjs",
-    "test": "tsx --test src/shared/logic.test.ts server/project-executor.test.ts server/vault.test.ts server/web.test.ts server/media-perception.test.ts server/video-source.test.ts server/providers.test.ts server/collaboration.test.ts server/model-routing.test.ts"
+    "test": "node --check scripts/install-video-tools.mjs && tsx --test src/shared/logic.test.ts server/project-executor.test.ts server/vault.test.ts server/web.test.ts server/media-perception.test.ts server/video-source.test.ts server/video-toolchain.test.ts server/providers.test.ts server/collaboration.test.ts server/model-routing.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
