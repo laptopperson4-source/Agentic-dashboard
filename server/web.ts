@@ -323,7 +323,7 @@ async function searchBingRss(clean: string, limit: number) {
     : rankSearchResults(clean, validated, limit, { minimumCoverage: 1, minimumScore: 1 });
   const results = strictResults.length ? strictResults : relaxedResults;
   if (!results.length) {
-    const feedType = /<rss\\b/i.test(xml) ? 'RSS' : /<feed\\b/i.test(xml) ? 'Atom' : 'unrecognized';
+    const feedType = /<rss\b/i.test(xml) ? 'RSS' : /<feed\b/i.test(xml) ? 'Atom' : 'unrecognized';
     throw new Error(`Bing RSS returned no relevant, usable search results (feed: ${feedType}, parsed: ${extracted.length}, public URLs: ${validated.length}, relevant: ${results.length}).`);
   }
   return { provider: strictResults.length ? 'Bing RSS' : 'Bing RSS (relaxed relevance)', results };
