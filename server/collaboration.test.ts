@@ -9,6 +9,7 @@ import {
   getRetryBudget,
   getDispatchWaitReason,
   normalizeWorkspaceLockPath,
+  normalizeCoordinatorPlan,
   validateCoordinatorDelegation,
   recoverInterruptedWork,
   validatePlanDependencyIndexes,
@@ -144,4 +145,24 @@ test('scheduler wait diagnostics explain dependencies, model eligibility, creden
   assert.match(getDispatchWaitReason({ ...base, coolingModelCount: 1 }) ?? '', /cooling down/);
   assert.match(getDispatchWaitReason({ ...base, capacityAvailable: false }) ?? '', /concurrent-instance/);
   assert.match(getDispatchWaitReason({ ...base, agentAvailable: false, autoSpawn: false }) ?? '', /spawning/);
+});
+
+test('Coordinator plan normalization removes orchestration tasks and remaps specialist dependencies', () => {
+  const normalized = normalizeCoordinatorPlan([
+    { index: 0, title: 'Coordinate review assignments', description: 'Coordinator-only step', requiredRole: 'coordinator', dependsOnIndexes: [] },
+    { index: 1, title: 'Backend architecture audit', description: 'Review backend', requiredRole: 'architect', dependsOnIndexes: [0] },
+    { index: 2, title: 'Frontend architecture audit', description: 'Review frontend', requiredRole: 'architect', dependsOnIndexes: [0] },
+    { index: 3, title: 'Independent security review', description: 'Review security', requiredRole: 'researcher', dependsOnIndexes: [1, 2] },
+  ]);
+  assert.equal(normalized.length, 3);
+  assert.deepEqual(normalized.map((item) => item.requiredRole), ['architect', 'architect', 'researcher']);
+  assert.deepEqual(normalized.map((item) => item.dependsOnIndexes), [[], [], [0, 1]]);
+  assert.equal(normalized[0].index, 0);
+});
+
+test('Coordinator plan normalization assigns a safe specialist role to unspecified roles', () => {
+  const normalized = normalizeCoordinatorPlan([
+    { index: 0, title: 'Investigate objective', description: 'Work', requiredRole: null, dependsOnIndexes: [] },
+  ]);
+  assert.equal(normalized[0].requiredRole, 'researcher');
 });
