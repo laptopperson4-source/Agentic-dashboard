@@ -7,7 +7,7 @@ export interface DiscoveredModel {
   displayName: string;
   contextWindow: number | null;
   capabilities: ModelCapability[];
-  capabilitiesSource: 'provider-reported' | 'unknown';
+  capabilitiesSource: 'provider-reported' | 'inferred' | 'unknown';
 }
 
 export interface ProviderVerifyResult {
