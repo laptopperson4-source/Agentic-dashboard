@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { openWeb, searchWeb, downloadWeb, parseDuckDuckGoResults, parseBingRssResults, rankSearchResults } from './web.ts';
+import { openWeb, searchWeb, downloadWeb, parseDuckDuckGoResults, parseBingRssResults, parseTavilySearchResults, rankSearchResults } from './web.ts';
 
 test('web search rejects empty and oversized queries before network access', async () => {
   await assert.rejects(() => searchWeb('   '), /1–500 characters/);
@@ -109,7 +109,7 @@ test('search ranking removes duplicate URLs after choosing the strongest match',
   assert.equal(results[1].url, 'https://example.org/framework');
 });
 
-test('relaxed Bing ranking retains candidates with at least one query-term match', () => {
+test('search ranking rejects single-token matches for multi-concept queries', () => {
   const candidates = [
     {
       title: 'Autonomous agent orchestration guide',
@@ -117,19 +117,69 @@ test('relaxed Bing ranking retains candidates with at least one query-term match
       snippet: 'A practical overview of agent workflows.',
     },
     {
-      title: 'Cooking recipes and meal planning',
-      url: 'https://example.org/food',
-      snippet: 'Recipes for everyday meals.',
+      title: 'Displaying YouTube LiveChat Comments on Stream',
+      url: 'https://obsproject.com/forum/threads/example',
+      snippet: 'A simple task with a few available tools.',
     },
   ];
   assert.deepEqual(rankSearchResults('multi-agent software development orchestration frameworks', candidates), []);
-  assert.deepEqual(
-    rankSearchResults('multi-agent software development orchestration frameworks', candidates, 8, {
-      minimumCoverage: 1,
-      minimumScore: 1,
-    }),
-    [candidates[0]],
-  );
+  assert.deepEqual(rankSearchResults('TypeScript autonomous AI agents', [
+    {
+      title: 'TypeScript tutorial',
+      url: 'https://www.w3schools.com/typescript/index.php',
+      snippet: 'Examples in each chapter.',
+    },
+  ]), []);
+});
+
+
+test('Tavily parser preserves semantic ranking, filters weak entries, and deduplicates URLs', () => {
+  const payload = {
+    results: [
+      {
+        title: 'Multi-agent software engineering systems',
+        url: 'https://example.com/agents?utm_source=search',
+        content: 'A relevant overview of autonomous software agents and orchestration.',
+        score: 0.91,
+      },
+      {
+        title: 'Duplicate result',
+        url: 'https://www.example.com/agents',
+        content: 'Duplicate canonical destination.',
+        score: 0.88,
+      },
+      {
+        title: 'Weak match',
+        url: 'https://example.org/weak',
+        content: 'Barely related content.',
+        score: 0.08,
+      },
+      {
+        title: 'Malformed score',
+        url: 'https://example.net/bad',
+        content: 'Missing score.',
+      },
+    ],
+  };
+  assert.deepEqual(parseTavilySearchResults(payload), [{
+    title: 'Multi-agent software engineering systems',
+    url: 'https://example.com/agents?utm_source=search',
+    snippet: 'A relevant overview of autonomous software agents and orchestration.',
+  }]);
+});
+
+test('Tavily parser handles malformed payloads and respects result limits', () => {
+  assert.deepEqual(parseTavilySearchResults(null), []);
+  assert.deepEqual(parseTavilySearchResults({ results: 'invalid' }), []);
+  const payload = {
+    results: Array.from({ length: 5 }, (_, index) => ({
+      title: 'Search result ' + index,
+      url: 'https://example.com/' + index,
+      content: 'Search result content.',
+      score: 0.8,
+    })),
+  };
+  assert.equal(parseTavilySearchResults(payload, 2).length, 2);
 });
 
 test('search ranking returns no results when candidates do not meet query coverage', () => {
