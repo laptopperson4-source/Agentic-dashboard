@@ -21,15 +21,16 @@ test('web download rejects loopback IP destinations', async () => {
 
 
 test('DuckDuckGo parser handles reordered attributes and varied snippet elements', () => {
-  const html = \`
-    <div class="result">
-      <a rel="nofollow" href="https://example.com/one" class="result__a">First &amp; useful</a>
-      <div class="result__snippet">A useful <b>summary</b>.</div>
-    </div>
-    <div class="result">
-      <a class="result__a" href="https://example.org/two">Second result</a>
-      <a href="https://example.org/two" class="result__snippet">Second summary</a>
-    </div>\`;
+  const html = [
+    '<div class="result">',
+    '<a rel="nofollow" href="https://example.com/one" class="result__a">First &amp; useful</a>',
+    '<div class="result__snippet">A useful <b>summary</b>.</div>',
+    '</div>',
+    '<div class="result">',
+    '<a class="result__a" href="https://example.org/two">Second result</a>',
+    '<a href="https://example.org/two" class="result__snippet">Second summary</a>',
+    '</div>',
+  ].join('');
   assert.deepEqual(parseDuckDuckGoResults(html), [
     { title: 'First & useful', url: 'https://example.com/one', snippet: 'A useful summary.' },
     { title: 'Second result', url: 'https://example.org/two', snippet: 'Second summary' },
