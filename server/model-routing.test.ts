@@ -48,9 +48,15 @@ test('role allocation skips non-chat models and fills core roles only with eligi
     { ...model('canopylabs/orpheus-v1-english'), assignedRole: 'architect' as const },
   ];
   assert.equal(allocateNextModelRole(models, model('openai/gpt-oss-20b')), 'architect');
+  assert.equal(allocateNextModelRole([], model('coding-model', ['coding'])), 'developer');
+  assert.equal(allocateNextModelRole([], model('tool-aware-model', ['tool-calling'])), 'coordinator');
   assert.equal(allocateNextModelRole(models, model('whisper-large-v3')), null);
-  const normalized = models.map((item) => ({ ...item, id: item.modelId, displayName: item.modelId, provider: 'groq' as const, credentialId: 'cred', enabled: true, isCustom: false, available: true, contextWindow: null, preferredRoles: [], priority: 1, fallbackModelId: null, healthStatus: 'healthy' as const, lastCheckedAt: null, lastError: null, createdAt: '', updatedAt: '' }));
+  const normalized = [
+    ...models,
+    { ...model('openai/gpt-oss-20b'), assignedRole: null },
+  ].map((item) => ({ ...item, id: item.modelId, displayName: item.modelId, provider: 'groq' as const, credentialId: 'cred', enabled: true, isCustom: false, available: true, contextWindow: null, preferredRoles: [], priority: 1, fallbackModelId: null, healthStatus: 'healthy' as const, lastCheckedAt: null, lastError: null, createdAt: '', updatedAt: '' }));
   normalizeModelRoleAssignments(normalized);
   assert.equal(normalized[0].assignedRole, null);
   assert.equal(normalized[1].assignedRole, null);
+  assert.equal(normalized[2].assignedRole, 'architect');
 });
