@@ -20,9 +20,18 @@ const VIDEO_PLATFORM_DOMAINS = [
   'bilibili.com', 'b23.tv',
 ];
 
-function isSupportedVideoHost(hostname: string): boolean {
-  const host = hostname.toLowerCase();
-  return VIDEO_PLATFORM_DOMAINS.some(domain => host === domain || host.endsWith('.' + domain));
+export function normalizeSupportedVideoSourceUrl(raw: string): string {
+  let url: URL;
+  try { url = new URL(raw.trim()); }
+  catch { throw new Error('A valid absolute video URL is required.'); }
+  if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')) {
+    throw new Error('Video sources must use public HTTPS without embedded credentials or custom ports.');
+  }
+  const host = url.hostname.toLowerCase();
+  const supported = VIDEO_PLATFORM_DOMAINS.some(domain => host === domain || host.endsWith('.' + domain));
+  if (!supported) throw new Error('This video platform is not enabled yet. Supported sources include YouTube, Vimeo, Dailymotion, Twitch, TikTok, Instagram, Facebook, X, Reddit, Streamable and Bilibili.');
+  url.hash = '';
+  return url.toString();
 }
 
 function runYtDlp(args: string[], timeoutMs: number, maxStdoutBytes = 1_000_000): Promise<{ stdout: string; stderr: string }> {
@@ -84,11 +93,8 @@ export interface DownloadedVideo {
  * No cookies, login credentials, DRM workarounds, playlists, or config plugins are used.
  */
 export async function downloadPublicVideo(rawUrl: string): Promise<DownloadedVideo> {
-  const checked = await validatePublicWebUrl(rawUrl);
-  if (!isSupportedVideoHost(checked.hostname)) {
-    throw new Error('This video platform is not enabled yet. Supported sources include YouTube, Vimeo, Dailymotion, Twitch, TikTok, Instagram, Facebook, X, Reddit, Streamable and Bilibili.');
-  }
-
+  const normalizedUrl = normalizeSupportedVideoSourceUrl(rawUrl);
+  const checked = await validatePublicWebUrl(normalizedUrl);
   const url = checked.toString();
   const commonArgs = [
     '--ignore-config',
@@ -139,7 +145,7 @@ export async function downloadPublicVideo(rawUrl: string): Promise<DownloadedVid
     ], 5 * 60_000, 64_000);
 
     const entries = await fs.readdir(tempDir, { withFileTypes: true });
-    const files = entries.filter(entry => entry.isFile() && /^source\\.(mp4|mkv|webm|mov|m4v)$/i.test(entry.name));
+    const files = entries.filter(entry => entry.isFile() && /^source\.(mp4|mkv|webm|mov|m4v)$/i.test(entry.name));
     if (files.length !== 1) {
       throw new Error('yt-dlp did not produce one supported video file. The source may require login, DRM, or an unsupported extractor.');
     }
