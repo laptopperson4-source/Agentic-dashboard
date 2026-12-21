@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { validatePublicWebUrl } from './web.ts';
+import { ensureVideoToolchain } from './video-toolchain.ts';
 
 const MAX_VIDEO_DURATION_SECONDS = 20 * 60;
 const MAX_VIDEO_BYTES = 150 * 1024 * 1024;
@@ -34,9 +35,10 @@ export function normalizeSupportedVideoSourceUrl(raw: string): string {
   return url.toString();
 }
 
-function runYtDlp(args: string[], timeoutMs: number, maxStdoutBytes = 1_000_000): Promise<{ stdout: string; stderr: string }> {
+async function runYtDlp(args: string[], timeoutMs: number, maxStdoutBytes = 1_000_000): Promise<{ stdout: string; stderr: string }> {
+  const tools = await ensureVideoToolchain();
   return new Promise((resolve, reject) => {
-    const child = spawn('yt-dlp', args, {
+    const child = spawn(tools.ytDlp, args, {
       shell: false,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
