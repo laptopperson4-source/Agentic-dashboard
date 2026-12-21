@@ -1,0 +1,61 @@
+# Agentic Systems
+
+Agentic Systems is a local-first multi-agent development workspace with a browser dashboard, task runtime, provider/model configuration, guarded project tools, and a command-line interface.
+
+## Requirements
+
+- Node.js 22 or later
+- npm
+- Git (required for Git-backed skill imports and Git project commands)
+
+## Development
+
+Install dependencies and start the local development server:
+
+```bash
+npm install
+npm run dev
+```
+
+The dashboard and local API are served at `http://127.0.0.1:7331` by default.
+
+## Production
+
+Build the dashboard and start the TypeScript server:
+
+```bash
+npm install
+npm run build
+npm start
+```
+
+## CLI
+
+The CLI uses the same local API as the dashboard:
+
+```bash
+npm run agentic -- --help
+npm run agentic -- status
+npm run agentic -- runtime info
+npm run agentic -- project files list
+```
+
+Set `AGENTIC_URL` to use a different server URL. `AGENTIC_API_TOKEN` is automatically sent by the CLI when configured.
+
+## Security configuration
+
+- The server binds to `127.0.0.1` by default.
+- `HOST` cannot override localhost-only binding. To permit a non-loopback bind, explicitly disable `bindLocalhostOnly` in application settings.
+- A non-loopback bind requires `AGENTIC_API_TOKEN` with at least 32 characters. Remote API requests must send it as `Authorization: Bearer <token>` or `x-agentic-token`. The health endpoint is exempt.
+- `AGENTIC_VAULT_KEY`, when supplied, must be exactly 64 hexadecimal characters (32 bytes). Keep it outside the repository and back it up securely. If it is not supplied, Agentic uses the local key file under the ignored `data/` directory.
+- Never commit `.env`, vault files, API keys, or provider credentials.
+
+## Validation
+
+```bash
+npm run lint
+npm test
+npm run build
+```
+
+The test command currently runs the shared logic suite. Server route, vault, and project-executor integration coverage remains an outstanding engineering task.
