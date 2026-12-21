@@ -37,7 +37,8 @@ import {
 } from './src/shared/logic.ts';
 import { store } from './server/store.ts';
 import { deleteSecret, getSecret, setSecret } from './server/vault.ts';
-import { runObjectiveDecompositionCall, verifyAndDiscoverProvider } from './server/providers.ts';
+import { runAgentCompletionCall, runObjectiveDecompositionCall, verifyAndDiscoverProvider, type ProviderMessagePart } from './server/providers.ts';
+import { prepareProjectMedia } from './server/media-perception.ts';
 import { agentRuntime } from './server/runtime.ts';
 import {
   installAgentSkillDependencies,
@@ -1529,6 +1530,119 @@ async function startServer(): Promise<void> {
       res.json(await runAgentSkillScript(req.params.name, parsed.data.path, parsed.data.args));
     } catch (error) {
       res.status(400).json({ error: error instanceof Error ? error.message : 'Skill script execution failed.' });
+    }
+  });
+
+  // Multimodal project media perception
+  app.post('/api/media/inspect', async (req, res) => {
+    if (!isLocalProjectRequest(req)) {
+      res.status(403).json({ ok: false, error: 'Media inspection is restricted to local requests.' });
+      return;
+    }
+    const parsed = z.object({
+      path: z.string().trim().min(1).max(500),
+      prompt: z.string().trim().max(4000).optional().default('Analyze this media and report observable details, important content, and uncertainty.'),
+      modelId: z.string().trim().min(1).max(200).optional(),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ ok: false, error: parsed.error.issues[0]?.message || 'Invalid media inspection request.' });
+      return;
+    }
+    try {
+      const state = store.getState();
+      const media = await prepareProjectMedia(parsed.data.path);
+      const candidates = state.models
+        .filter((item) => item.enabled && (!parsed.data.modelId || item.id === parsed.data.modelId || item.modelId === parsed.data.modelId))
+        .filter((item) => state.credentials.some((credential) => credential.id === item.credentialId && credential.enabled))
+        .sort((a, b) => a.priority - b.priority || a.displayName.localeCompare(b.displayName));
+      const model = candidates[0];
+      if (!model) {
+        res.status(400).json({ ok: false, error: 'No enabled model with an enabled credential is available for media perception.' });
+        return;
+      }
+      const credential = state.credentials.find((item) => item.id === model.credentialId);
+      const apiKey = credential ? getSecret(credential.id) : null;
+      if (!credential || !apiKey) {
+        res.status(400).json({ ok: false, error: 'The selected model credential has no readable secret in the local vault.' });
+        return;
+      }
+      const content: ProviderMessagePart[] = [
+        { kind: 'text', text: parsed.data.prompt },
+        ...media.parts,
+      ];
+      const result = await runAgentCompletionCall({
+        provider: model.provider,
+        apiKey,
+        baseUrl: credential.baseUrl,
+        modelId: model.modelId,
+        messages: [
+          { role: 'system', content: 'You are Agentic Systems multimodal perception. Analyze only the supplied media. Distinguish direct observations from inference, include video timestamps when available, and state limitations rather than inventing details.' },
+          { role: 'user', content },
+        ],
+        allowLoopback: state.settings.security.allowCustomLoopbackEndpoints,
+        timeoutMs: state.settings.runtime.requestTimeoutSeconds * 1000,
+      });
+      credential.requestCount += 1;
+      const { costUsd } = calculateUsageCost({
+        provider: credential.provider,
+        modelId: model.modelId,
+        inputTokens: result.inputTokens,
+        outputTokens: result.outputTokens,
+        cachedTokens: result.cachedTokens,
+      }, state.pricing);
+      if (result.ok) {
+        credential.lastSuccessAt = new Date().toISOString();
+        credential.status = 'connected';
+        credential.lastError = null;
+      } else {
+        if (result.rateLimited) {
+          credential.rateLimitHits += 1;
+          credential.status = 'rate-limited';
+        } else {
+          credential.failedRequests += 1;
+          credential.status = 'error';
+        }
+        credential.lastError = result.error;
+      }
+      store.recordUsage({
+        provider: credential.provider,
+        credentialId: credential.id,
+        modelId: model.modelId,
+        agentId: null,
+        taskId: null,
+        inputTokens: result.inputTokens,
+        outputTokens: result.outputTokens,
+        cachedTokens: result.cachedTokens,
+        totalTokens: result.inputTokens + result.outputTokens,
+        costUsd,
+        costSource: costUsd === null ? 'unpriced' : result.usageSource,
+        usageSource: result.usageSource,
+        latencyMs: result.latencyMs,
+        status: result.ok ? 'ok' : result.rateLimited ? 'rate-limited' : 'error',
+        errorMessage: result.error,
+      });
+      store.recordActivity({
+        type: result.ok ? 'provider.request' : result.rateLimited ? 'provider.rate-limit' : 'provider.error',
+        severity: result.ok ? 'info' : result.rateLimited ? 'warning' : 'error',
+        summary: result.ok ? `Media perception completed for ${media.path}` : `Media perception failed for ${media.path}`,
+        detail: result.error ?? media.note,
+        provider: credential.provider,
+        modelId: model.modelId,
+        credentialId: credential.id,
+      });
+      store.commit();
+      res.json({
+        ok: result.ok,
+        path: media.path,
+        mediaType: media.mediaType,
+        note: media.note,
+        model: { id: model.id, provider: model.provider, modelId: model.modelId, displayName: model.displayName },
+        analysis: result.text,
+        error: result.error,
+        usage: { inputTokens: result.inputTokens, outputTokens: result.outputTokens, totalTokens: result.inputTokens + result.outputTokens, costUsd, latencyMs: result.latencyMs },
+      });
+    } catch (error) {
+      res.status(400).json({ ok: false, error: error instanceof Error ? error.message : 'Media inspection failed.' });
     }
   });
 
