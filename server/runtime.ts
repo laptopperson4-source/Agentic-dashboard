@@ -174,7 +174,7 @@ class AgentRuntime {
   private activeControllers = new Map<string, AbortController>();
 
   queueTerminalInstruction(agentId: string, message: string): { queued: boolean; agentName?: string; message?: string } {
-    const agent = store.getState().agents.find((item) => item.id === agentId);
+    const agent = store.getState().agents.find((item) => item.id === agentId || item.name.toLowerCase() === agentId.toLowerCase() || item.role === agentId.toLowerCase());
     if (!agent) return { queued: false, message: 'Agent not found.' };
     if (!agent.currentTaskId || !['thinking', 'working', 'researching', 'testing', 'waiting'].includes(agent.status)) {
       return { queued: false, message: 'The selected agent is not currently executing a task. Start or assign work before sending a live directive.' };
@@ -476,6 +476,7 @@ class AgentRuntime {
 
     let coordinationNudgeSent = false;
     for (let step = 0; step < 40; step++) {
+      if (params.signal?.aborted) return { ...last, ok: false, text: null, error: 'Cancelled by user.', inputTokens, outputTokens, cachedTokens };
       const request = parseToolRequest(last.text);
       if (!request) {
         const initialCoordinator = canCoordinate && params.task.title.startsWith('Coordinate objective:');
