@@ -219,12 +219,34 @@ async function showDashboardSetupIfNeeded(): Promise<void> {
 }
 
 let slashBuffer: string | null = null;
+let chatBuffer: string | null = null;
 let commandBusy = false;
 function printLine(value = ''): void { terminal.writeln(value); }
 function printCommandError(error: unknown): void {
   printLine('\x1b[38;2;255;92;103m[Agentic] ' + (error instanceof Error ? error.message : String(error)) + '\x1b[0m');
 }
 function currentSnapshot(): AgentActivitySnapshot { return lastAgentSnapshot ?? {}; }
+async function runTerminalChat(raw: string): Promise<void> {
+  const match = /^@([^\s]+)\s+([\s\S]+)$/.exec(raw.trim());
+  if (!match) { printLine('Usage: @team <message> or @<agent-id|role> <message>'); return; }
+  const [, target, message] = match;
+  try {
+    const result = await bridge?.request('/api/terminal/chat', 'POST', { target, message }) as {
+      ok?: boolean; error?: string;
+      replies?: Array<{ agentName: string; role: string; modelId: string; answer: string; latencyMs: number }>;
+      failures?: Array<{ agentName: string; error: string }>;
+    };
+    if (!result?.ok) printLine('\x1b[38;2;255;92;103m[Agentic] ' + (result?.error || 'No agent returned a response.') + '\x1b[0m');
+    for (const reply of result?.replies ?? []) {
+      printLine('');
+      printLine('\x1b[1;38;2;245;166;35m[' + reply.agentName + ' · ' + reply.role + ']\x1b[0m');
+      printLine('\x1b[38;2;137;148;163mModel: ' + reply.modelId + ' · ' + reply.latencyMs + ' ms\x1b[0m');
+      for (const line of reply.answer.split(/\r?\n/)) printLine(line);
+    }
+    for (const failure of result?.failures ?? []) printLine('\x1b[38;2;255;92;103m[' + failure.agentName + '] ' + failure.error + '\x1b[0m');
+    printLine('');
+  } catch (error) { printCommandError(error); }
+}
 async function runSlashCommand(raw: string): Promise<void> {
   const [command, ...parts] = raw.trim().split(/\s+/);
   const args = parts.join(' ').trim();
@@ -235,22 +257,24 @@ async function runSlashCommand(raw: string): Promise<void> {
     switch ((command || '').toLowerCase()) {
       case '/help':
         printLine('\x1b[38;2;245;166;35mAgentic terminal commands\x1b[0m');
-        printLine('  /agents              List agents, roles and live states');
-        printLine('  /status              Show task and agent status');
-        printLine('  /logs [count]        Show recent agent activity');
-        printLine('  /approvals           List pending safety approvals');
-        printLine('  /approve <id>        Approve a pending action');
-        printLine('  /deny <id>           Deny a pending action');
-        printLine('  /pause               Pause dispatch of queued tasks');
-        printLine('  /resume              Resume queued-task dispatch');
-        printLine('  /stop                Explain current interruption limits');
-        printLine('  /inject <message>    Not available until live-turn injection is implemented');
+        printLine('  @team <message>       Ask all configured agents');
+        printLine('  @<agent-id> <message> Talk directly to one agent');
+        printLine('  @<role> <message>     Address an agent by role');
+        printLine('  /agents               List agents, roles, models and states');
+        printLine('  /status               Show task and agent status');
+        printLine('  /logs [count]         Show recent execution trace');
+        printLine('  /approvals            List pending safety approvals');
+        printLine('  /approve <id>         Approve a pending action');
+        printLine('  /deny <id>            Deny a pending action');
+        printLine('  /pause                Pause dispatch of queued tasks');
+        printLine('  /resume               Resume queued-task dispatch');
+        printLine('  /inject <agent-id> <message> Queue a directive for an active agent');
         printLine('  Other input is sent to the real system shell.');
         break;
       case '/agents':
         if (!agents.length) { printLine('No agents are currently registered.'); break; }
         printLine('\x1b[38;2;245;166;35mAGENTS\x1b[0m');
-        for (const agent of agents) printLine('  ' + agent.name + ' [' + (agent.role || 'unassigned') + ']  ' + agent.status + (agent.assignedModelId ? ' · model ' + agent.assignedModelId : '') + (agent.lastAction ? ' · ' + agent.lastAction : ''));
+        for (const agent of agents) printLine('  ' + agent.name + ' [' + (agent.role || 'unassigned') + ']  ' + agent.status + (agent.assignedModelId ? ' · model ' + agent.assignedModelId : ' · no model') + ' · ' + (agent.executionDurationMs || 0) + ' ms' + (agent.lastAction ? ' · ' + agent.lastAction : ''));
         break;
       case '/status': {
         const activeAgents = agents.filter((agent) => !['idle','offline','retiring'].includes(agent.status)).length;
@@ -265,9 +289,14 @@ async function runSlashCommand(raw: string): Promise<void> {
       }
       case '/logs': {
         const count = Math.max(1, Math.min(40, Number(args) || 12));
-        const logs = Array.isArray(snapshot.agentLogs) ? snapshot.agentLogs.slice(-count) : [];
+        const logs = Array.isArray(snapshot.agentLogs) ? snapshot.agentLogs.slice(0, count).reverse() : [];
         if (!logs.length) { printLine('No agent logs are available yet.'); break; }
-        for (const log of logs) printLine('  [' + log.kind + '] ' + log.summary);
+        for (const log of logs) {
+          const agent = agents.find((item) => item.id === log.agentId);
+          printLine('  [' + (agent?.name || log.agentId) + '] [' + log.kind + '] ' + log.summary);
+          if (log.content && ['tool','output','error'].includes(log.kind)) printLine('    ' + log.content.replace(/\s+/g, ' ').slice(0, 700));
+          if (log.metadata) printLine('    ' + Object.entries(log.metadata).map(([key,value]) => key + '=' + String(value)).join(' · '));
+        }
         break;
       }
       case '/approvals': {
@@ -292,15 +321,21 @@ async function runSlashCommand(raw: string): Promise<void> {
       case '/pause':
       case '/resume': {
         const result = await bridge?.request('/api/runtime/' + (command === '/pause' ? 'pause' : 'resume'), 'POST');
-        const paused = Boolean(result && typeof result === 'object' && (result as { dispatchPaused?: boolean }).dispatchPaused);
-        printLine(paused ? 'Queued-task dispatch paused. Already-running provider calls will finish.' : 'Queued-task dispatch resumed.');
+        if (!result || typeof result !== 'object' || !('dispatchPaused' in result)) throw new Error('Runtime did not confirm the requested control state.');
+        const paused = Boolean((result as { dispatchPaused: boolean }).dispatchPaused);
+        if (paused !== (command === '/pause')) throw new Error('Runtime returned an unexpected dispatch state.');
+        printLine(paused ? 'Queued-task dispatch paused. Running provider calls continue.' : 'Queued-task dispatch resumed.');
+        break;
+      }
+      case '/inject': {
+        const match = /^([^\s]+)\s+([\s\S]+)$/.exec(args);
+        if (!match) { printLine('Usage: /inject <agent-id> <message>'); break; }
+        const result = await bridge?.request('/api/terminal/comms', 'POST', { agentId: match[1], message: match[2] }) as { queued?: boolean; message?: string; agentName?: string };
+        printLine(result?.queued ? 'Directive queued for ' + (result.agentName || match[1]) + ' at its next model-turn boundary.' : 'Directive not queued: ' + (result?.message || 'Runtime declined the directive.'));
         break;
       }
       case '/stop':
-        printLine('Agentic cannot safely interrupt an in-flight provider request yet. Use /pause to prevent new queued tasks from starting.');
-        break;
-      case '/inject':
-        printLine('Live instruction injection is not implemented yet; no message was sent.');
+        printLine('Per-agent cancellation is not yet available; no running work was interrupted. Use /pause to stop new queued tasks.');
         break;
       default:
         printLine('Unknown Agentic command: ' + command + '. Type /help. Shell commands do not begin with /.');
@@ -309,29 +344,38 @@ async function runSlashCommand(raw: string): Promise<void> {
 }
 function handleTerminalInput(data: string): void {
   for (const char of data) {
-    if (slashBuffer !== null) {
+    const buffer = slashBuffer !== null ? slashBuffer : chatBuffer;
+    if (buffer !== null) {
       if (char === '\r' || char === '\n') {
-        const command = slashBuffer;
-        slashBuffer = null;
+        const value = buffer;
+        const isSlash = slashBuffer !== null;
+        slashBuffer = null; chatBuffer = null;
         terminal.write('\r\n');
         bridge?.write('main', '\r');
         if (!commandBusy) {
           commandBusy = true;
-          void runSlashCommand(command).finally(() => { commandBusy = false; terminal.focus(); });
-        } else printLine('[Agentic] Wait for the current Agentic command to finish.');
+          const action = isSlash ? runSlashCommand(value) : runTerminalChat(value);
+          void action.finally(() => { commandBusy = false; terminal.focus(); });
+        } else printLine('[Agentic] Wait for the current Agentic request to finish.');
       } else if (char === '\x03') {
-        slashBuffer = null;
+        slashBuffer = null; chatBuffer = null;
         terminal.write('^C\r\n');
         bridge?.write('main', '\r');
       } else if (char === '\x7f' || char === '\b') {
-        if (slashBuffer.length > 1) { slashBuffer = slashBuffer.slice(0, -1); terminal.write('\b \b'); }
+        if (buffer.length > 1) {
+          if (slashBuffer !== null) slashBuffer = slashBuffer.slice(0, -1);
+          else chatBuffer = chatBuffer!.slice(0, -1);
+          terminal.write('\b \b');
+        }
       } else if (char >= ' ' && char <= '~') {
-        slashBuffer += char;
+        if (slashBuffer !== null) slashBuffer += char;
+        else chatBuffer += char;
         terminal.write(char);
       }
       continue;
     }
     if (char === '/') { slashBuffer = '/'; terminal.write('/'); continue; }
+    if (char === '@') { chatBuffer = '@'; terminal.write('@'); continue; }
     bridge?.write('main', char);
   }
 }
