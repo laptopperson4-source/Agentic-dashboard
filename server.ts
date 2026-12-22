@@ -1701,13 +1701,13 @@ async function startServer(): Promise<void> {
     if (!targets.length) { res.status(404).json({ ok: false, error: requested === 'team' ? 'No available agents have assigned models.' : 'No matching agent was found.' }); return; }
 
     const answers: Array<{ agentId: string; agentName: string; role: string; model: string; answer: string; ok: boolean; error?: string }> = [];
-    for (const agent of targets) {
+    await Promise.all(targets.map(async (agent) => {
       const model = state.models.find((item) => item.id === agent.assignedModelId && item.enabled && item.available);
       const credential = model ? state.credentials.find((item) => item.id === model.credentialId && item.enabled) : undefined;
       const apiKey = credential ? getSecret(credential.id) : null;
       if (!model || !credential || !apiKey) {
         answers.push({ agentId: agent.id, agentName: agent.name, role: agent.role, model: model?.displayName ?? 'unassigned', answer: '', ok: false, error: 'This agent does not have a usable explicitly assigned model and credential.' });
-        continue;
+        return;
       }
 
       const task = agent.currentTaskId ? state.tasks.find((item) => item.id === agent.currentTaskId) : undefined;
@@ -1794,7 +1794,7 @@ async function startServer(): Promise<void> {
         agentId: agent.id, agentName: agent.name, role: agent.role, model: model.displayName,
         answer, ok: Boolean(answer), ...(!answer ? { error: result.error ?? 'The assigned model returned no answer.' } : {}),
       });
-    }
+    }));
     store.commit();
     res.json({ ok: answers.some((item) => item.ok), answers });
   });
