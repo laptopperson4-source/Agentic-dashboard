@@ -41,41 +41,38 @@ export function validateTaskDependencies(
 }
 
 export function visibleAgentMessages(
-  messages: AgentMessageRecord[],
-  objectiveId: string | null,
-  recipientAgentId: string,
-  limit = 30,
+  messages: AgentMessageRecord[], objectiveId: string | null, recipientAgentId: string, limit = 30, recipientTaskId?: string | null,
 ): AgentMessageRecord[] {
-  return messages
-    .filter((message) =>
-      message.objectiveId === objectiveId &&
-      (!message.toAgentId || message.toAgentId === recipientAgentId || message.fromAgentId === recipientAgentId),
-    )
-    .slice(0, Math.max(0, Math.min(200, limit)));
+  return messages.filter((message) => message.objectiveId === objectiveId && (
+    (!message.toAgentId && !message.toTaskId) || message.toAgentId === recipientAgentId ||
+    message.fromAgentId === recipientAgentId || Boolean(recipientTaskId && message.toTaskId === recipientTaskId)
+  )).slice(0, Math.max(0, Math.min(200, limit)));
 }
 
-/** Mark direct messages delivered only when their intended recipient receives them. */
-export function markAgentMessagesDelivered(messages: AgentMessageRecord[], recipientAgentId: string, deliveredAt: string): string[] {
+/** Record each receipt; unacknowledged direct messages are deliberately redelivered. */
+export function markAgentMessagesDelivered(messages: AgentMessageRecord[], recipientAgentId: string, deliveredAt: string, recipientTaskId?: string | null): string[] {
   if (!recipientAgentId) return [];
   const delivered: string[] = [];
   for (const message of messages) {
-    if (message.toAgentId !== recipientAgentId || (message.deliveryStatus ?? 'pending') !== 'pending') continue;
+    const addressed = message.toAgentId === recipientAgentId || Boolean(recipientTaskId && message.toTaskId === recipientTaskId);
+    if (!addressed || message.deliveryStatus === 'acknowledged') continue;
     message.deliveryStatus = 'delivered';
-    message.deliveredAt = deliveredAt;
+    message.deliveredAt ??= deliveredAt;
+    message.lastDeliveredAt = deliveredAt;
+    message.deliveryAttempts = (message.deliveryAttempts ?? 0) + 1;
     delivered.push(message.id);
   }
   return delivered;
 }
 
-/** Only the addressed recipient may acknowledge a direct message. */
-export function acknowledgeAgentMessage(messages: AgentMessageRecord[], messageId: string, recipientAgentId: string, acknowledgedAt: string): boolean {
+/** Acknowledgement requires a delivery receipt and a concrete recipient-supplied usage note. */
+export function acknowledgeAgentMessage(messages: AgentMessageRecord[], messageId: string, recipientAgentId: string, acknowledgedAt: string, usageNote: string): boolean {
   const message = messages.find((item) => item.id === messageId);
-  if (!message || !recipientAgentId || message.toAgentId !== recipientAgentId) return false;
-  if (message.deliveryStatus !== 'acknowledged') {
-    message.deliveryStatus = 'acknowledged';
-    message.deliveredAt ??= acknowledgedAt;
-    message.acknowledgedAt = acknowledgedAt;
-  }
+  const note = usageNote.trim();
+  if (!message || !recipientAgentId || message.toAgentId !== recipientAgentId || message.deliveryStatus !== 'delivered' || note.length < 12) return false;
+  message.deliveryStatus = 'acknowledged';
+  message.acknowledgedAt = acknowledgedAt;
+  message.acknowledgementNote = note.slice(0, 1000);
   return true;
 }
 

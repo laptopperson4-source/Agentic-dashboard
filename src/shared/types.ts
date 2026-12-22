@@ -344,13 +344,18 @@ export interface AgentMessageRecord {
   taskId: string | null;
   fromAgentId: string;
   toAgentId: string | null;
-  kind: 'finding' | 'delegation' | 'question' | 'answer' | 'result' | 'status' | 'system';
+  kind: 'finding' | 'delegation' | 'handoff' | 'question' | 'answer' | 'result' | 'status' | 'system';
   content: string;
   createdAt: string;
+  /** Optional target task for a task-to-task handoff. */
+  toTaskId?: string | null;
   /** Direct-message delivery state; legacy persisted records default to pending. */
   deliveryStatus?: 'pending' | 'delivered' | 'acknowledged';
   deliveredAt?: string | null;
+  lastDeliveredAt?: string | null;
+  deliveryAttempts?: number;
   acknowledgedAt?: string | null;
+  acknowledgementNote?: string | null;
 }
 
 export interface WorkspaceFileLock {
