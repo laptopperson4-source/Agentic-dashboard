@@ -55,8 +55,28 @@ function createWindow(): void {
       contextIsolation: true, nodeIntegration: false, sandbox: true,
     },
   });
-  if (process.env.ELECTRON_RENDERER_URL) void windowRef.loadURL(process.env.ELECTRON_RENDERER_URL);
-  else void windowRef.loadFile(path.join(__dirname, '../renderer/index.html'));
+
+  windowRef.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
+    console.error('[Agentic Terminal] Renderer failed to load:', {
+      errorCode, errorDescription, validatedURL,
+    });
+  });
+  windowRef.webContents.on('render-process-gone', (_event, details) => {
+    console.error('[Agentic Terminal] Renderer process exited:', details);
+  });
+  windowRef.webContents.on('console-message', (_event, details) => {
+    if (details.level >= 2) {
+      console.error('[Agentic Terminal] Renderer console error:', details.message);
+    }
+  });
+
+  const load = process.env.ELECTRON_RENDERER_URL
+    ? windowRef.loadURL(process.env.ELECTRON_RENDERER_URL)
+    : windowRef.loadFile(path.join(__dirname, '../renderer/index.html'));
+  void load.catch((error: unknown) => {
+    console.error('[Agentic Terminal] Could not load renderer document:', error);
+  });
+
   windowRef.on('closed', () => { stopTerminal(); windowRef = null; });
 }
 
