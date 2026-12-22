@@ -9,6 +9,66 @@ import type { IPty } from '@seydx/node-pty';
 type ShellDefinition = { id: string; label: string; executable: string; args: string[] };
 let windowRef: BrowserWindow | null = null;
 let terminalProcess: IPty | null = null;
+let latestAgentSnapshot: unknown = null;
+let agentEventsAbort: AbortController | null = null;
+
+function getAgentEventsUrl(): string {
+  const configured = (process.env.AGENTIC_URL || '').trim();
+  const base = configured || ('http://127.0.0.1:' + (process.env.PORT || '7331'));
+  return new URL('/api/events', base).toString();
+}
+
+async function streamAgentEvents(signal: AbortSignal): Promise<void> {
+  const headers: Record<string, string> = { Accept: 'text/event-stream' };
+  const token = process.env.AGENTIC_API_TOKEN?.trim();
+  if (token) headers.Authorization = 'Bearer ' + token;
+  const response = await fetch(getAgentEventsUrl(), { headers, signal });
+  if (!response.ok || !response.body) throw new Error('Agent activity stream returned HTTP ' + response.status);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    while (!signal.aborted) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const frames = buffer.split(/\r?\n\r?\n/);
+      buffer = frames.pop() ?? '';
+      for (const frame of frames) {
+        let eventName = '';
+        const dataLines: string[] = [];
+        for (const line of frame.split(/\r?\n/)) {
+          if (line.startsWith('event:')) eventName = line.slice(6).trim();
+          else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+        }
+        if ((eventName !== 'init' && eventName !== 'state:updated') || dataLines.length === 0) continue;
+        try {
+          latestAgentSnapshot = JSON.parse(dataLines.join('\n')) as unknown;
+          windowRef?.webContents.send('agentic:activity', latestAgentSnapshot);
+        } catch (error) {
+          console.warn('[Agentic Terminal] Ignored malformed activity snapshot:', error);
+        }
+      }
+    }
+  } finally { reader.releaseLock(); }
+}
+
+async function runAgentEventStream(): Promise<void> {
+  if (agentEventsAbort) return;
+  const controller = new AbortController();
+  agentEventsAbort = controller;
+  while (!controller.signal.aborted) {
+    try { await streamAgentEvents(controller.signal); }
+    catch (error) {
+      if (!controller.signal.aborted) console.info('[Agentic Terminal] Agent activity stream unavailable; retrying:', error instanceof Error ? error.message : String(error));
+    }
+    if (!controller.signal.aborted) await new Promise((resolve) => setTimeout(resolve, 2500));
+  }
+  if (agentEventsAbort === controller) agentEventsAbort = null;
+}
+
+function stopAgentEventStream(): void { agentEventsAbort?.abort(); agentEventsAbort = null; }
+
 
 function isAvailable(executable: string): boolean {
   const lookup = spawnSync(process.platform === 'win32' ? 'where.exe' : 'which', [executable], {
@@ -86,6 +146,7 @@ function createWindow(): void {
 }
 
 ipcMain.handle('terminal:shells', () => getShells());
+ipcMain.handle('agentic:activity:get', () => latestAgentSnapshot);
 ipcMain.handle('terminal:start', (_event, shellId: string, cols: number, rows: number) => {
   const shell = getShells().find((item) => item.id === shellId);
   if (!shell) throw new Error('The selected shell is not available on this device.');
@@ -117,7 +178,8 @@ ipcMain.on('terminal:kill', () => stopTerminal());
 
 app.whenReady().then(() => {
   createWindow();
+  void runAgentEventStream();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
-app.on('before-quit', stopTerminal);
+app.on('before-quit', () => { stopAgentEventStream(); stopTerminal(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
