@@ -20,14 +20,14 @@ test('project executor enforces scoped reads, writes, and symlink safety', async
     settings.projectPermissions.allowFileWrites = true;
     await fs.mkdir(path.join(root, 'src'));
 
+    const written = await writeProjectFile('src/example.ts', 'export const value = 42;');
+
     const agenticRoot = path.join(root, '.agentic');
     for (const child of ['artifacts', 'scratch', 'handoffs']) {
       assert.equal((await fs.stat(path.join(agenticRoot, child))).isDirectory(), true);
     }
     const ignore = await fs.readFile(path.join(root, '.gitignore'), 'utf8');
     assert.equal(ignore.split(/\r?\n/).filter((line) => line.trim().replace(/^\*\*\//, '').replace(/^\//, '').replace(/\/$/, '') === '.agentic').length, 1);
-
-    const written = await writeProjectFile('src/example.ts', 'export const value = 42;');
     assert.equal(written.path, 'src/example.ts');
     assert.equal(written.bytes, Buffer.byteLength('export const value = 42;', 'utf8'));
     assert.equal((await readProjectFile('src/example.ts')).content, 'export const value = 42;');
