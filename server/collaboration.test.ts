@@ -213,7 +213,9 @@ test('direct messages move from pending to delivered only for their intended rec
   assert.equal(messages[0].deliveryStatus, 'delivered');
   assert.equal(messages[0].deliveredAt, '2026-01-01T00:00:03Z');
   assert.equal(messages[1].deliveryStatus, undefined);
-  assert.deepEqual(markAgentMessagesDelivered(messages, 'agent-b', '2026-01-01T00:00:04Z'), []);
+  assert.deepEqual(markAgentMessagesDelivered(messages, 'agent-b', '2026-01-01T00:00:04Z'), ['direct-1'], 'unacknowledged messages are redelivered');
+  assert.equal(messages[0].deliveryAttempts, 2);
+  assert.equal(messages[0].lastDeliveredAt, '2026-01-01T00:00:04Z');
 });
 
 test('only the addressed agent can acknowledge a direct message and acknowledgement is idempotent', () => {
@@ -227,7 +229,7 @@ test('only the addressed agent can acknowledge a direct message and acknowledgem
   assert.equal(acknowledgeAgentMessage(messages, 'direct-1', 'agent-b', '2026-01-01T00:00:02Z', 'too short'), false);
   assert.equal(acknowledgeAgentMessage(messages, 'direct-1', 'agent-b', '2026-01-01T00:00:02Z', 'Applied the API contract in my implementation.'), true);
   assert.equal(messages[0].deliveryStatus, 'acknowledged');
-  assert.equal(messages[0].deliveredAt, '2026-01-01T00:00:02Z');
+  assert.equal(messages[0].deliveredAt, '2026-01-01T00:00:01Z', 'first delivery timestamp is preserved');
   assert.equal(messages[0].acknowledgedAt, '2026-01-01T00:00:02Z');
   assert.equal(messages[0].acknowledgementNote, 'Applied the API contract in my implementation.');
   assert.equal(acknowledgeAgentMessage(messages, 'direct-1', 'agent-b', '2026-01-01T00:00:03Z', 'Another later usage note.'), false);
