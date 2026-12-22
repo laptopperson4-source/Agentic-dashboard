@@ -59,7 +59,7 @@ type AgentActivitySnapshot = {
   models?: Array<{ id: string; displayName: string; modelId: string; provider: string }>;
   tasks?: Array<{ id: string; title: string; status: string; dispatchReason?: string | null; attemptCount?: number; maxAttempts?: number; lastError?: string | null }>;
   agentLogs?: Array<{ id: string; agentId: string; taskId?: string | null; kind: string; summary: string; content?: string | null; metadata?: Record<string, string | number | boolean | null> | null }>;
-  agentMessages?: Array<{ id: string; fromAgentId: string; kind: string; content: string }>;
+  agentMessages?: Array<{ id: string; objectiveId?: string | null; fromAgentId: string; kind: string; content: string }>;
   activity?: Array<{ id: string; type: string; summary: string; detail?: string | null }>;
 };
 let activityInitialized = false;
@@ -167,7 +167,7 @@ function consumeAgentActivity(value: unknown): void {
     terminal.writeln('  Review with /approvals, then use /approve <id> or /deny <id>.');
   }
   for (const message of freshMessages) {
-    if (message.fromAgentId === 'terminal:user') continue;
+    if (message.fromAgentId === 'terminal:user' || message.objectiveId?.startsWith('terminal:')) continue;
     if (['result', 'answer', 'finding', 'question', 'delegation', 'status'].includes(message.kind)) {
       terminal.writeln('\x1b[38;2;245;166;35m[' + (byId.get(message.fromAgentId) ?? 'AGENT').toUpperCase() + ' · ' + message.kind.toUpperCase() + '] ' + cleanDialogue(message.content) + '\x1b[0m');
     }
