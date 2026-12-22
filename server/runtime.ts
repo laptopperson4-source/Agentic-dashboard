@@ -402,8 +402,7 @@ class AgentRuntime {
     ];
 
     this.applyPendingTerminalInstructions(params.agent.id, messages);
-    let this.applyPendingTerminalInstructions(params.agent.id, messages);
- last = await runAgentCompletionCall({
+    let last = await runAgentCompletionCall({
       provider: params.provider,
       apiKey: params.apiKey,
       baseUrl: params.baseUrl,
