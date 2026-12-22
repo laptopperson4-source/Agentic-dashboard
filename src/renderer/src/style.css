@@ -46,10 +46,10 @@ body{background:#11151C}
 .mascot-pixels{position:relative}
 .mascot-eyes{position:absolute;inset:0;pointer-events:none}
 .mascot-eye{position:absolute;left:42px;top:35px;width:14px;height:14px;background:#FFF0C2;image-rendering:pixelated;transform:translate(0,0);will-change:transform}
-.mascot-eye+.mascot-eye{left:77px}
+.mascot-eye+.mascot-eye{left:70px}
 @media(max-width:700px){
   .mascot-eye{left:30px;top:25px;width:10px;height:10px}
-  .mascot-eye+.mascot-eye{left:55px}
+  .mascot-eye+.mascot-eye{left:50px}
 }
 
 /* Pip's gestures are local to his sprite; the top-right anchor never moves. */
