@@ -30,11 +30,11 @@ async function listen(server: Server): Promise<number> {
   return address.port;
 }
 
-async function waitForHealth(baseUrl: string, child: ChildProcess, timeoutMs = 25_000): Promise<void> {
+async function waitForHealth(baseUrl: string, child: ChildProcess, getServerOutput: () => string, timeoutMs = 25_000): Promise<void> {
   const started = Date.now();
   let lastError = 'Server has not responded yet.';
   while (Date.now() - started < timeoutMs) {
-    if (child.exitCode !== null) throw new Error('Agentic test server exited early with code ' + child.exitCode + '.');
+    if (child.exitCode !== null) throw new Error('Agentic test server exited early with code ' + child.exitCode + '.\\nServer output:\\n' + (getServerOutput() || '(no stdout/stderr captured)'));
     try {
       const response = await fetch(baseUrl + '/api/health', { signal: AbortSignal.timeout(1000) });
       if (response.ok) return;
@@ -44,7 +44,7 @@ async function waitForHealth(baseUrl: string, child: ChildProcess, timeoutMs = 2
     }
     await new Promise((resolve) => setTimeout(resolve, 150));
   }
-  throw new Error('Agentic test server did not become healthy: ' + lastError);
+  throw new Error('Agentic test server did not become healthy: ' + lastError + '\\nServer output:\\n' + (getServerOutput() || '(no stdout/stderr captured)'));
 }
 
 test('local HTTP runtime, provider execution, tool writes and terminal controls work end to end', { timeout: 60_000 }, async () => {
@@ -111,7 +111,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     windowsHide: true,
   });
   child.stdout?.on('data', (chunk) => { serverOutput = (serverOutput + String(chunk)).slice(-8000); });
-  child.stderr?.on('data', (chunk) => { serverOutput = (serverOutput + String(chunk)).slice(-8000); });
+  child.stderr?.on('data', (chunk) => { serverOutput = (serverOutput + String(chunk)).slice(-8000); });\n  child.on('error', (error) => { serverOutput = (serverOutput + '\\n[spawn error] ' + error.message).slice(-8000); });
 
   const request = async (route: string, method = 'GET', body?: unknown) => {
     const response = await fetch(baseUrl + route, {
@@ -125,7 +125,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
   };
 
   try {
-    await waitForHealth(baseUrl, child);
+    await waitForHealth(baseUrl, child, () => serverOutput);
     const health = await request('/api/health');
     assert.equal(health.response.status, 200);
     assert.equal(health.payload?.ok, true);
