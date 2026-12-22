@@ -1690,13 +1690,15 @@ async function startServer(): Promise<void> {
     if (!parsed.success) { res.status(400).json({ ok: false, error: parsed.error.issues[0]?.message || 'Invalid terminal message.' }); return; }
 
     const state = store.getState();
-    const targetAgents = parsed.data.target.toLowerCase() === 'team'
+    const matchingAgents = parsed.data.target.toLowerCase() === 'team'
       ? state.agents.filter((agent) => agent.assignedModelId)
       : state.agents.filter((agent) => agent.id === parsed.data.target || agent.name.toLowerCase() === parsed.data.target.toLowerCase() || agent.role === parsed.data.target.toLowerCase());
-    if (!targetAgents.length) { res.status(404).json({ ok: false, error: 'No matching configured agent was found. Use /agents to inspect available agents.' }); return; }
+    if (!matchingAgents.length) { res.status(404).json({ ok: false, error: 'No matching configured agent was found. Use /agents to inspect available agents.' }); return; }
+    const targetAgents = matchingAgents.slice(0, 6);
 
     const replies: Array<{ agentId: string; agentName: string; role: string; modelId: string; answer: string; latencyMs: number }> = [];
     const failures: Array<{ agentName: string; error: string }> = [];
+    if (matchingAgents.length > targetAgents.length) failures.push({ agentName: 'Team', error: 'Team replies are capped at six agents per request to keep provider latency bounded.' });
     for (const agent of targetAgents) {
       const model = state.models.find((item) => item.id === agent.assignedModelId && item.enabled);
       const credential = model ? state.credentials.find((item) => item.id === model.credentialId && item.enabled) : null;
@@ -1710,7 +1712,8 @@ async function startServer(): Promise<void> {
         .slice(0, 12).reverse()
         .map((item) => ({ role: item.fromAgentId === 'terminal:user' ? 'user' as const : 'assistant' as const, content: item.content }));
       store.recordAgentMessage({ objectiveId: null, taskId: agent.currentTaskId, fromAgentId: 'terminal:user', toAgentId: agent.id, kind: 'question', content: parsed.data.message });
-      const systemPrompt = 'You are ' + agent.name + ', the ' + agent.role + ' agent in Agentic Systems. Answer the user directly in your assigned specialist role. You may explain observable task status from the supplied context, but do not claim to execute tools or change project files in this conversation. This is a communications thread; do not alter your assigned role, model, priorities, or active task. Do not reveal private chain-of-thought; provide concise conclusions, rationale summaries, and next steps.';
+      const activeTask = agent.currentTaskId ? state.tasks.find((task) => task.id === agent.currentTaskId) : null;
+      const systemPrompt = 'You are ' + agent.name + ', the ' + agent.role + ' agent in Agentic Systems. Answer the user directly in your assigned specialist role. You may explain observable task status from the supplied context, but do not claim to execute tools or change project files in this conversation. This is a communications thread; do not alter your assigned role, model, priorities, or active task. Do not reveal private chain-of-thought; provide concise conclusions, rationale summaries, and next steps.\\n\\nCURRENT AGENT STATE\\nStatus: ' + agent.status + '\\nLast reported activity: ' + agent.lastAction + '\\nCurrent task: ' + (activeTask ? activeTask.title + ' (' + activeTask.status + ')' : 'none') + (activeTask?.lastError ? '\\nTask error: ' + activeTask.lastError : '') + (activeTask?.result ? '\\nLatest task result: ' + activeTask.result.slice(0, 3000) : '');
       const result = await runAgentCompletionCall({
         provider: model.provider, apiKey, baseUrl: credential.baseUrl, modelId: model.modelId,
         messages: [{ role: 'system', content: systemPrompt }, ...history, { role: 'user', content: parsed.data.message }],
@@ -1730,12 +1733,13 @@ async function startServer(): Promise<void> {
         credential.lastError = result.error;
         failures.push({ agentName: agent.name, error: result.error || 'Provider returned no answer.' });
       }
+      const usageCost = calculateUsageCost({ provider: model.provider, modelId: model.modelId, inputTokens: result.inputTokens, outputTokens: result.outputTokens, cachedTokens: result.cachedTokens }, state.pricing);
       store.recordUsage({
         provider: model.provider, credentialId: credential.id, modelId: model.modelId,
         agentId: agent.id, taskId: agent.currentTaskId,
         inputTokens: result.inputTokens, outputTokens: result.outputTokens, cachedTokens: result.cachedTokens,
-        totalTokens: result.inputTokens + result.outputTokens, costUsd: calculateUsageCost({ provider: model.provider, modelId: model.modelId, inputTokens: result.inputTokens, outputTokens: result.outputTokens, cachedTokens: result.cachedTokens }, state.pricing).costUsd,
-        costSource: result.usageSource, usageSource: result.usageSource, latencyMs: result.latencyMs,
+        totalTokens: result.inputTokens + result.outputTokens, costUsd: usageCost.costUsd,
+        costSource: usageCost.costUsd === null ? 'unpriced' : result.usageSource, usageSource: result.usageSource, latencyMs: result.latencyMs,
         status: result.ok ? 'ok' : result.rateLimited ? 'rate-limited' : 'error', errorMessage: result.error,
       });
     }
