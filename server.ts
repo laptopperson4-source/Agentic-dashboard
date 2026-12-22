@@ -1787,6 +1787,33 @@ async function startServer(): Promise<void> {
     res.json({ ok: answers.some((item) => item.ok), answers });
   });
 
+  app.post('/api/terminal/control', (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ ok: false, message: 'Terminal controls are restricted to local requests.' }); return; }
+    const parsed = z.object({
+      action: z.enum(['pause-agent', 'resume-agent', 'cancel-task', 'inject']),
+      agentId: z.string().trim().min(1).max(160).optional(),
+      taskId: z.string().trim().min(1).max(160).optional(),
+      message: z.string().trim().min(1).max(12000).optional(),
+    }).safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ ok: false, message: parsed.error.issues[0]?.message || 'Invalid terminal control request.' }); return; }
+    const value = parsed.data;
+    if (value.action === 'pause-agent' || value.action === 'resume-agent') {
+      if (!value.agentId) { res.status(400).json({ ok: false, message: 'An agent ID, name or role is required.' }); return; }
+      const result = agentRuntime.setAgentPaused(value.agentId, value.action === 'pause-agent');
+      res.status(result.updated ? 200 : 404).json({ ok: result.updated, ...result });
+      return;
+    }
+    if (value.action === 'cancel-task') {
+      if (!value.taskId) { res.status(400).json({ ok: false, message: 'A task ID is required.' }); return; }
+      const result = agentRuntime.cancelTask(value.taskId);
+      res.status(result.requested ? 200 : 409).json({ ok: result.requested, ...result });
+      return;
+    }
+    if (!value.agentId || !value.message) { res.status(400).json({ ok: false, message: 'An agent and directive message are required.' }); return; }
+    const result = agentRuntime.queueTerminalInstruction(value.agentId, value.message);
+    res.status(result.queued ? 200 : 409).json({ ok: result.queued, ...result });
+  });
+
   // Single-turn assistant requests for ask, review and debug workflows
   app.post('/api/assistant/ask', async (req, res) => {
     const parsed = z.object({

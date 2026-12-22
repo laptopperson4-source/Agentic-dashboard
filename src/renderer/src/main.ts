@@ -295,10 +295,13 @@ async function runSlashCommand(raw: string): Promise<void> {
         printLine('  /deny <id>           Deny a pending action');
         printLine('  /pause               Pause dispatch of queued tasks');
         printLine('  /resume              Resume queued-task dispatch');
-        printLine('  /stop                Explain current interruption limits');
+        printLine('  /stop <task-id>      Alias for safe task cancellation');
         printLine('  /chat <agent|role|team> <message>  Message a specific agent or the team');
         printLine('  /team <message>      Ask one available agent per core role');
-        printLine('  /inject <message>    Queue a directive for an agent on its next turn');
+        printLine('  /inject <agent> <message>  Queue a directive for the agent next turn');
+        printLine('  /pause-agent <agent>      Pause future task dispatch to an agent');
+        printLine('  /resume-agent <agent>     Resume future task dispatch to an agent');
+        printLine('  /cancel <task-id>         Request safe task cancellation');
         printLine('  Other input is sent to the real system shell.');
         break;
       case '/agents':
@@ -368,8 +371,29 @@ async function runSlashCommand(raw: string): Promise<void> {
         }
         break;
       }
+      case '/inject':
+      case '/pause-agent':
+      case '/resume-agent': {
+        const separator = args.indexOf(' ');
+        const agentId = separator < 0 ? args : args.slice(0, separator);
+        const message = separator < 0 ? '' : args.slice(separator + 1).trim();
+        if (!agentId || (command === '/inject' && !message)) { printLine('Usage: /inject <agent-id|name> <message>  or  /pause-agent <agent-id|name>  or  /resume-agent <agent-id|name>'); break; }
+        const action = command === '/inject' ? 'inject' : command === '/pause-agent' ? 'pause-agent' : 'resume-agent';
+        const result = await bridge?.request('/api/terminal/control', 'POST', { action, agentId, ...(message ? { message } : {}) });
+        const payload = result && typeof result === 'object' ? result as { ok?: boolean; queued?: boolean; updated?: boolean; message?: string; agentName?: string } : {};
+        printLine(payload.ok ? (payload.message || (action === 'inject' ? 'Directive queued for the next model-turn boundary.' : 'Agent dispatch setting updated.')) : (payload.message || 'Control request was not accepted.'));
+        break;
+      }
+      case '/cancel':
+      case '/stop': {
+        if (!args) { printLine('Usage: ' + command + ' <task-id>'); break; }
+        const result = await bridge?.request('/api/terminal/control', 'POST', { action: 'cancel-task', taskId: args });
+        const payload = result && typeof result === 'object' ? result as { ok?: boolean; requested?: boolean; completed?: boolean; message?: string } : {};
+        printLine(payload.ok ? (payload.message || 'Cancellation request accepted.') : (payload.message || 'Task cancellation was not accepted.'));
+        break;
+      }
       case '/stop':
-        printLine('Agentic cannot safely interrupt an in-flight provider request yet. Use /pause to prevent new queued tasks from starting.');
+        printLine('Use /cancel <task-id> to request cancellation of a running task. A currently executing local tool may finish before the next turn is stopped.');
         break;
       case '/inject':
         printLine('Live instruction injection is not implemented yet; no message was sent.');
