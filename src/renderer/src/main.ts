@@ -2,6 +2,7 @@ import './style.css';
 import '@xterm/xterm/css/xterm.css';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
+import { WebLinksAddon } from '@xterm/addon-web-links';
 
 const root = document.querySelector<HTMLDivElement>('#app');
 if (!root) throw new Error('Terminal root element is missing.');
@@ -77,6 +78,7 @@ const drawerTerminal = new Terminal({cursorBlink:true,convertEol:true,fontFamily
 const drawerFit = new FitAddon(); drawerTerminal.loadAddon(drawerFit); drawerTerminal.open(drawerElement);
 
 const bridge = window.agenticTerminal;
+if (bridge) terminal.loadAddon(new WebLinksAddon((_event, uri) => { void bridge.openExternal(uri); }));
 type AgentActivitySnapshot = {
   pendingApprovals?: Array<{ id: string; summary: string; target?: string; reason?: string; agentName?: string; status: string }>;
   agents?: Array<{ id: string; name: string; role?: string; status: string; assignedModelId?: string | null; inputTokens?: number; outputTokens?: number; executionDurationMs?: number; lastAction?: string; currentTaskId?: string | null }>;
@@ -382,6 +384,10 @@ if (!bridge) {
       ?? shells.find((shell) => shell.id === 'cmd')
       ?? shells[0];
     selectedShellId = preferred.id;
+    const dashboardUrl = await bridge.getDashboardUrl();
+    terminal.writeln('  \x1b[38;2;245;166;35mSetup your dashboard\x1b[0m  \x1b[38;2;137;148;163m(Ctrl+click to open)\x1b[0m');
+    terminal.writeln('  ' + dashboardUrl);
+    terminal.writeln('');
     await startShell(preferred.id);
   }).catch((error) => {
     terminal.write('\x1b[38;2;255;92;103m[Agentic] Shell discovery failed: ' + String(error) + '\x1b[0m\r\n');
