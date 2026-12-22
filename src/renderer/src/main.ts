@@ -608,12 +608,17 @@ window.addEventListener('keydown', (event) => {
   if (event.ctrlKey && !event.shiftKey && event.key.toLowerCase() === 'b') {
     event.preventDefault(); event.stopPropagation(); toggleComms(); return;
   }
+  if (event.ctrlKey && event.key.toLowerCase() === 'w' && commsOpen) {
+    event.preventDefault(); event.stopPropagation();
+    if (commsDrawer.contains(document.activeElement)) terminal.focus(); else commsInput.focus();
+    return;
+  }
   if (event.key === 'Escape' && commsOpen && !commsInput.value) {
     event.preventDefault(); setCommsOpen(false); return;
   }
-  if (event.key === 'Tab' && commsOpen && (document.activeElement === commsInput || document.activeElement === commsTarget)) {
+  if (event.key === 'Tab' && commsOpen) {
     event.preventDefault();
-    if (document.activeElement === commsInput) commsTarget.focus(); else commsInput.focus();
+    if (commsDrawer.contains(document.activeElement)) terminal.focus(); else commsInput.focus();
   }
 });
 disposeAgentActivity = bridge?.onAgentActivity((snapshot) => {
