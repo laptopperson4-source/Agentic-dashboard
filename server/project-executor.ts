@@ -22,8 +22,13 @@ function assertRelativePath(input: string): string {
   return segments.join(path.sep);
 }
 
+const pendingWorkspaceInitializations = new Map<string, Promise<void>>();
+
 export async function ensureAgenticWorkspace(rootPath: string): Promise<void> {
   const root = await fs.realpath(path.resolve(rootPath));
+  const pending = pendingWorkspaceInitializations.get(root);
+  if (pending) return pending;
+  const initialization = (async () => {
   const ensureDirectory = async (directory: string) => {
     try {
       const stat = await fs.lstat(directory);
@@ -32,7 +37,12 @@ export async function ensureAgenticWorkspace(rootPath: string): Promise<void> {
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      await fs.mkdir(directory);
+      try { await fs.mkdir(directory); }
+      catch (createError) {
+        if ((createError as NodeJS.ErrnoException).code !== 'EEXIST') throw createError;
+        const raced = await fs.lstat(directory);
+        if (raced.isSymbolicLink() || !raced.isDirectory()) throw new Error('Agentic workspace directory must be a real directory inside the project: ' + path.relative(root, directory));
+      }
     }
   };
 
@@ -57,6 +67,10 @@ export async function ensureAgenticWorkspace(rootPath: string): Promise<void> {
     const separator = current.length === 0 || current.endsWith('\n') ? '' : '\n';
     await fs.appendFile(gitignorePath, separator + '.agentic/\n', 'utf8');
   }
+  })();
+  pendingWorkspaceInitializations.set(root, initialization);
+  try { await initialization; }
+  finally { if (pendingWorkspaceInitializations.get(root) === initialization) pendingWorkspaceInitializations.delete(root); }
 }
 
 async function getRoot(): Promise<string> {
