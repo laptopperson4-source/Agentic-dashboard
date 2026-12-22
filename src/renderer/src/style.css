@@ -21,7 +21,6 @@ body{background:#11151C}
 .agentic-mascot.is-reading .mascot-pixels{transform:translateY(-2px) scale(1.025);filter:drop-shadow(0 0 8px rgba(245,166,35,.42))}
 .agentic-mascot.is-thinking .mascot-pixels{animation:mascot-think 1.15s ease-in-out infinite}
 .agentic-mascot.is-speaking .mascot-pixels{animation:mascot-speak .22s ease-in-out 4}
-.agentic-mascot.mascot-blink .mascot-pixels{filter:brightness(1.14) drop-shadow(0 3px 5px rgba(245,166,35,.18))}
 .mascot-bubble{position:absolute;top:calc(100% + 10px);left:50%;transform:translateX(-50%);max-width:250px;min-width:42px;padding:8px 11px;border:1px solid #46515D;border-radius:11px;background:#1D2530;color:#E5E9F0;font:600 11px/1.35 "Cascadia Code",Consolas,monospace;white-space:normal;overflow-wrap:anywhere;text-align:center;box-shadow:0 5px 18px rgba(0,0,0,.28)}
 .mascot-bubble::after{content:"";position:absolute;left:calc(50% - 6px);bottom:100%;border:6px solid transparent;border-bottom-color:#46515D}
 .agentic-mascot.is-thinking .mascot-bubble,.agentic-mascot.is-waiting .mascot-bubble{min-width:68px;white-space:nowrap}
@@ -62,7 +61,6 @@ body{background:#11151C}
 
 /* Pip has no arms or hands; the eye shapes remain the only facial overlays. */
 .agentic-mascot::before,.agentic-mascot::after{content:none!important;display:none!important}
-.agentic-mascot.mascot-idle-wave,.agentic-mascot.mascot-idle-jump{animation:none!important}
 
 /* On-demand artifact preview; it overlays the terminal without replacing either PTY. */
 .artifact-panel{position:absolute;z-index:12;top:0;right:0;bottom:0;width:min(58vw,760px);display:none;flex-direction:column;background:#151B24;border-left:1px solid #34404D;box-shadow:-18px 0 48px rgba(0,0,0,.34)}
