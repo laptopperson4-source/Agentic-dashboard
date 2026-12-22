@@ -234,6 +234,11 @@ function consumeAgentActivity(value: unknown): void {
       terminal.writeln('\x1b[38;2;245;166;35m[APPROVAL REQUIRED] ' + approval.id + ' · ' + cleanDialogue(approval.summary) + '\x1b[0m');
       terminal.writeln('  Review with /approvals, then use /approve <id> or /deny <id>.');
     }
+    for (const message of freshMessages) {
+      if (message.kind === 'result' || message.kind === 'answer') {
+        appendCommsMessage('assistant', cleanDialogue(message.content), (byId.get(message.fromAgentId) ?? 'AGENT').toUpperCase());
+      }
+    }
     const spokenLog = freshLogs.find((log) => log.kind === 'message' || log.kind === 'output');
     const spokenMessage = freshMessages.find((message) => message.kind === 'answer' || message.kind === 'result' || message.kind === 'finding');
     if (spokenLog) showAgentDialogue(byId.get(spokenLog.agentId) ?? 'Agent', spokenLog.content || spokenLog.summary);
@@ -557,7 +562,7 @@ async function sendCommsMessage(): Promise<void> {
       } else if (!targetAgent.currentTaskId) {
         const history = agentCommsHistory.get(targetAgent.id) ?? [];
         const snapshot = lastAgentSnapshot ?? {};
-        const stateContext = JSON.stringify({ agents: snapshot.agents ?? [], tasks: snapshot.tasks ?? [], recentLogs: (snapshot.agentLogs ?? []).slice(0, 12), recentMessages: (snapshot.agentMessages ?? []).slice(0, 12) }).slice(0, 18000);
+        const stateContext = JSON.stringify({ agents: snapshot.agents ?? [], tasks: snapshot.tasks ?? [], recentLogs: (snapshot.agentLogs ?? []).slice(0, 12), recentMessages: (snapshot.agentMessages ?? []).slice(0, 12) }).slice(0, 6500);
         const result = await bridge?.request('/api/assistant/ask', 'POST', {
           messages: [...history, { role: 'user' as const, content }],
           modelId: targetAgent.assignedModelId || undefined,
@@ -579,7 +584,7 @@ async function sendCommsMessage(): Promise<void> {
         recentLogs: (snapshot.agentLogs ?? []).slice(0, 18),
         recentMessages: (snapshot.agentMessages ?? []).slice(0, 18),
         pendingApprovals: snapshot.pendingApprovals ?? [],
-      }).slice(0, 26000);
+      }).slice(0, 6500);
       const messages = [...commsHistory, { role: 'user' as const, content }];
       const result = await bridge?.request('/api/assistant/ask', 'POST', {
         messages,
