@@ -97,7 +97,7 @@ terminal.open(terminalElement);
 const bridge = window.agenticTerminal;
 type AgentActivitySnapshot = {
   pendingApprovals?: Array<{ id: string; summary: string; target?: string; reason?: string; agentName?: string; status: string }>;
-  agents?: Array<{ id: string; name: string; role?: string; status: string; lastAction?: string; currentTaskId?: string | null }>;
+  agents?: Array<{ id: string; name: string; role?: string; status: string; assignedModelId?: string | null; inputTokens?: number; outputTokens?: number; executionDurationMs?: number; lastAction?: string; currentTaskId?: string | null }>;
   tasks?: Array<{ id: string; title: string; status: string }>;
   agentLogs?: Array<{ id: string; agentId: string; kind: string; summary: string; content?: string | null }>;
   agentMessages?: Array<{ id: string; fromAgentId: string; kind: string; content: string }>;
@@ -305,7 +305,7 @@ async function runSlashCommand(raw: string): Promise<void> {
       case '/agents':
         if (!agents.length) { printLine('No agents are currently registered.'); break; }
         printLine('\x1b[38;2;245;166;35mAGENTS\x1b[0m');
-        for (const agent of agents) printLine('  ' + agent.name + ' [' + agent.role + ']  ' + agent.status + (agent.lastAction ? ' · ' + agent.lastAction : ''));
+        for (const agent of agents) printLine('  ' + agent.name + ' [' + (agent.role || 'unassigned') + ']  ' + agent.status + (agent.assignedModelId ? ' · model ' + agent.assignedModelId : '') + (agent.lastAction ? ' · ' + agent.lastAction : ''));
         break;
       case '/status': {
         const activeAgents = agents.filter((agent) => !['idle','offline','retiring'].includes(agent.status)).length;
