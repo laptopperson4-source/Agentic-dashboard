@@ -914,6 +914,16 @@ class AgentRuntime {
           }
           store.commit();
           toolResult = await writeProjectFile(rawPath, request.content ?? '');
+          if (rawPath.replace(/\\/g, '/').startsWith('.agentic/artifacts/')) {
+            store.recordActivity({
+              type: 'agent.logged',
+              summary: 'Artifact written: ' + rawPath.replace(/\\/g, '/'),
+              detail: params.agent.name + ' · ' + params.task.title,
+              agentId: params.agent.id,
+              taskId: params.task.id,
+            });
+            store.commit();
+          }
         } else if (request.name === 'run_command') {
           if (['project-build', 'project-lint', 'project-test', 'install-dependencies'].includes(request.command ?? '')) {
             this.acquireWorkspaceMutationLease(params.task, params.agent);
