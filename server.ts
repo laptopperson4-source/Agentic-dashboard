@@ -1750,7 +1750,7 @@ async function startServer(): Promise<void> {
         provider: credential.provider, modelId: model.modelId,
         inputTokens: result.inputTokens, outputTokens: result.outputTokens, cachedTokens: result.cachedTokens,
       }, state.pricing);
-      if (result.ok) {
+      if (result.ok && result.text?.trim()) {
         credential.status = 'connected'; credential.lastSuccessAt = new Date().toISOString(); credential.lastError = null;
       } else {
         credential.failedRequests += 1; credential.status = result.rateLimited ? 'rate-limited' : 'error'; credential.lastError = result.error;
@@ -1764,7 +1764,7 @@ async function startServer(): Promise<void> {
         latencyMs: result.latencyMs, status: result.ok ? 'ok' : result.rateLimited ? 'rate-limited' : 'error',
         errorMessage: result.error,
       });
-      const answer = result.ok ? (result.text ?? '').slice(0, 20000) : '';
+      const answer = result.ok && result.text?.trim() ? result.text.slice(0, 20000) : '';
       if (answer) store.recordAgentMessage({
         objectiveId: terminalThreadId, taskId: null,
         fromAgentId: agent.id, toAgentId: 'terminal:user', kind: 'answer', content: answer,
@@ -1781,7 +1781,7 @@ async function startServer(): Promise<void> {
       });
       answers.push({
         agentId: agent.id, agentName: agent.name, role: agent.role, model: model.displayName,
-        answer, ok: result.ok, ...(result.error ? { error: result.error } : {}),
+        answer, ok: Boolean(answer), ...(!answer ? { error: result.error ?? 'The assigned model returned no answer.' } : {}),
       });
     }
     store.commit();
