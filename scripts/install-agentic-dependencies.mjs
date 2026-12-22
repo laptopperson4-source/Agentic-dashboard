@@ -30,7 +30,7 @@ function launchTerminalAfterInstall() {
     cwd: root,
     detached: true,
     stdio: 'ignore',
-    windowsHide: false,
+    windowsHide: true,
     env: { ...process.env, AGENTIC_INSTALL_COMPLETE: '1' },
   });
   child.once('error', (error) => log('Could not open Agentic Terminal after installation: ' + error.message));
