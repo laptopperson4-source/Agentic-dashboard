@@ -67,6 +67,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     }
     if (req.method === 'POST' && req.url === '/v1/chat/completions') {
       if (mode === 'hang') {
+        req.resume();
         resolveHangingRequest?.();
         res.on('close', () => { if (!res.writableEnded) observedAbort = true; });
         return;
@@ -236,10 +237,10 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     assert.equal(resumedRuntime.response.status, 200);
     assert.equal(resumedRuntime.payload?.dispatchPaused, false);
   } finally {
-    child.kill();
+    if (child.exitCode === null) child.kill();
     provider.closeAllConnections();
     await Promise.all([
-      new Promise<void>((resolve) => child.once('exit', () => resolve())),
+      child.exitCode !== null ? Promise.resolve() : Promise.race([new Promise<void>((resolve) => child.once('exit', () => resolve())), new Promise<void>((resolve) => setTimeout(resolve, 3000))]),
       new Promise<void>((resolve) => provider.close(() => resolve())),
     ]);
     fs.rmSync(root, { recursive: true, force: true });
