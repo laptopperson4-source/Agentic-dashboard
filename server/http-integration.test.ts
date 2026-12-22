@@ -131,6 +131,12 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     const health = await request('/api/health');
     assert.equal(health.response.status, 200);
     assert.equal(health.payload?.ok, true);
+    const artifactInit = await request('/api/terminal/artifacts?path=.agentic%2Fartifacts');
+    assert.equal(artifactInit.response.status, 200);
+    assert.equal(fs.statSync(artifactDirectory).isDirectory(), true);
+    for (const child of ['scratch', 'handoffs']) assert.equal(fs.statSync(path.join(root, '.agentic', child)).isDirectory(), true);
+    assert.match(fs.readFileSync(path.join(root, '.gitignore'), 'utf8'), /^\\.agentic\\/$/m);
+    fs.writeFileSync(path.join(artifactDirectory, 'integration-note.md'), '# Artifact preview\\nCreated by the HTTP integration test.\\n', 'utf8');
     const artifactList = await request('/api/terminal/artifacts?path=.agentic%2Fartifacts');
     assert.equal(artifactList.response.status, 200);
     assert.ok(artifactList.payload?.entries?.some((item: { path: string }) => item.path.endsWith('integration-note.md')));
