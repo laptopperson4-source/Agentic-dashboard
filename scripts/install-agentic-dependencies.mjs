@@ -2,12 +2,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import fsSync from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const manifest = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'));
 const isCi = /^(1|true)$/i.test(process.env.CI ?? '');
-import fsSync from 'node:fs';
 
 function log(message) {
   console.log('[Agentic setup] ' + message);
@@ -39,15 +39,7 @@ function launchTerminalAfterInstall() {
 }
 
 function fsSyncExists(filePath) {
-  try {
-    return requireFsSync().existsSync(filePath);
-  } catch {
-    return false;
-  }
-}
-
-function requireFsSync() {
-  return fsSync;
+  return fsSync.existsSync(filePath);
 }
 
 function findCommand(command) {
