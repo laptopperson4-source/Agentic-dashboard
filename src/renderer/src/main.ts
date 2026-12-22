@@ -45,42 +45,6 @@ const terminal = new Terminal({
   },
   allowProposedApi: false,
 });
-// Pip is a static pixel octopus mascot: two pupil-free eyes and eight tentacle tips.
-const mascot = document.createElement('div');
-mascot.className = 'agentic-mascot';
-mascot.setAttribute('role', 'img');
-mascot.setAttribute('aria-label', 'Pip, the Agentic pixel octopus');
-mascot.innerHTML = '<div class="mascot-pixels"></div>';
-root.querySelector('.terminal-stage')?.append(mascot);
-const pixelCanvas = mascot.querySelector<HTMLDivElement>('.mascot-pixels')!;
-const pipSprite = [
-  '.......DDDDDDDDD.........',
-  '.....DDAAAAAAAAADD.......',
-  '....DAAAAAAAAAAAAAD......',
-  '...DAAAAAAAAAAAAAAAD.....',
-  '...DAAGWWGGGGGWWGAAAD....',
-  '...DAAAAAAAAAAAAAAAD.....',
-  '....DAAAAAAAAAAAAAD......',
-  '..DDDDDDDDDDDDDDDDDDDDD..',
-  '.DA.DA.DA.DA.DA.DA.DA.DA.',
-  'DA..DA.DA.DA.DA.DA.DA.DA.',
-  'DA..DA.DA.DA.DA.DA.DA.DA.',
-  '.DA.DA.DA.DA.DA.DA.DADA..',
-  '.DA..DA.DA.DA.DA.DA.DDA..',
-  '..DA.DA.DA.DA.DA.DA.DADA.',
-  '..DA.DA.DA.DA.DA.DA.DADA.',
-];
-const pixelColours: Record<string, string> = {
-  D: 'pixel-deep', A: 'pixel-amber', G: 'pixel-gold', W: 'pixel-light',
-};
-for (const row of pipSprite) {
-  for (const pixel of row.padEnd(25, '.').slice(0, 25)) {
-    const cell = document.createElement('i');
-    if (pixel !== '.') cell.className = pixelColours[pixel] ?? '';
-    pixelCanvas.append(cell);
-  }
-}
-
 const fit = new FitAddon();
 terminal.loadAddon(fit);
 terminal.open(terminalElement);
