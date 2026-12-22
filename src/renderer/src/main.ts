@@ -35,7 +35,7 @@ const terminal = new Terminal({
   },
   allowProposedApi: false,
 });
-// Agentic's pixel companion is free-floating and follows the live terminal caret.
+// Agentic's pixel companion is free-floating and follows the real mouse pointer.
 const mascot = document.createElement('div');
 mascot.className = 'agentic-mascot';
 mascot.setAttribute('role', 'img');
@@ -290,8 +290,9 @@ terminal.onData((data) => {
 });
 const stageElement = terminalElement.parentElement!;
 const onPointerMove = (event: PointerEvent) => positionMascot(event.clientX, event.clientY);
+const onWindowResize = () => positionMascot();
 stageElement.addEventListener('pointermove', onPointerMove);
-window.addEventListener('resize', () => positionMascot());
+window.addEventListener('resize', onWindowResize);
 disposeAgentActivity = bridge?.onAgentActivity((snapshot) => { consumeAgentActivity(snapshot); positionMascot(); });
 void bridge?.getAgentActivity().then((snapshot) => { if (snapshot) consumeAgentActivity(snapshot); positionMascot(); }).catch(() => {});
 terminal.onResize(({ cols, rows }) => { bridge?.resize(cols, rows); positionMascot(); });
@@ -301,6 +302,7 @@ resizeObserver.observe(terminalElement);
 window.addEventListener('beforeunload', () => {
   resizeObserver.disconnect();
   stageElement.removeEventListener('pointermove', onPointerMove);
+  window.removeEventListener('resize', onWindowResize);
   if (speechTimer !== undefined) window.clearTimeout(speechTimer);
   disposeAgentActivity?.();
   if (typingTimer !== undefined) window.clearTimeout(typingTimer);
