@@ -110,6 +110,7 @@ let typingTimer: number | undefined;
 let disposeAgentActivity: (() => void) | undefined;
 const seenLogIds = new Set<string>();
 const seenMessageIds = new Set<string>();
+const seenApprovalIds = new Set<string>();
 
 function setBubble(kind: 'thinking' | 'speaking' | 'waiting' | 'hidden', text = ''): void {
   mascot.classList.remove('is-thinking', 'is-speaking', 'is-waiting');
@@ -171,25 +172,33 @@ function consumeAgentActivity(value: unknown): void {
   const logs = Array.isArray(snapshot.agentLogs) ? snapshot.agentLogs : [];
   const messages = Array.isArray(snapshot.agentMessages) ? snapshot.agentMessages : [];
 
+  const approvals = Array.isArray(snapshot.pendingApprovals) ? snapshot.pendingApprovals : [];
   if (!activityInitialized) {
     for (const log of logs) seenLogIds.add(log.id);
     for (const message of messages) seenMessageIds.add(message.id);
+    for (const approval of approvals) seenApprovalIds.add(approval.id);
     activityInitialized = true;
   } else {
     const freshLogs = logs.filter((log) => !seenLogIds.has(log.id));
     const freshMessages = messages.filter((message) => !seenMessageIds.has(message.id));
+    const freshApprovals = approvals.filter((approval) => approval.status === 'pending' && !seenApprovalIds.has(approval.id));
     for (const log of logs) seenLogIds.add(log.id);
     for (const message of messages) seenMessageIds.add(message.id);
+    for (const approval of approvals) seenApprovalIds.add(approval.id);
 
-    const spokenLog = freshLogs.find((log) => log.kind === 'message' || log.kind === 'output');
-    const spokenMessage = freshMessages.find((message) =>
-      message.kind === 'answer' || message.kind === 'result' || message.kind === 'finding',
-    );
-    if (spokenLog) {
-      showAgentDialogue(byId.get(spokenLog.agentId) ?? 'Agent', spokenLog.content || spokenLog.summary);
-    } else if (spokenMessage) {
-      showAgentDialogue(byId.get(spokenMessage.fromAgentId) ?? 'Agent', spokenMessage.content);
+    for (const log of freshLogs) {
+      const actor = byId.get(log.agentId) ?? 'Agent';
+      terminal.writeln('\x1b[38;2;137;148;163m· [' + actor + '] [' + log.kind + '] ' + cleanDialogue(log.summary) + '\x1b[0m');
     }
+    for (const approval of freshApprovals) {
+      terminal.write('\x07');
+      terminal.writeln('\x1b[38;2;245;166;35m[APPROVAL REQUIRED] ' + approval.id + ' · ' + cleanDialogue(approval.summary) + '\x1b[0m');
+      terminal.writeln('  Review with /approvals, then use /approve <id> or /deny <id>.');
+    }
+    const spokenLog = freshLogs.find((log) => log.kind === 'message' || log.kind === 'output');
+    const spokenMessage = freshMessages.find((message) => message.kind === 'answer' || message.kind === 'result' || message.kind === 'finding');
+    if (spokenLog) showAgentDialogue(byId.get(spokenLog.agentId) ?? 'Agent', spokenLog.content || spokenLog.summary);
+    else if (spokenMessage) showAgentDialogue(byId.get(spokenMessage.fromAgentId) ?? 'Agent', spokenMessage.content);
   }
 
   renderAgentStatus(snapshot);
