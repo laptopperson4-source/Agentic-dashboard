@@ -189,3 +189,13 @@ test('Coordinator synthesis titles are recognized and excluded from specialist d
   const synthesis = { ...task('synthesis'), title: 'Risk Synthesis & Reporting', parentTaskId: root.id, useHelperPool: false };
   assert.equal(validateCoordinatorDelegation([root, backend, frontend, helper, synthesis], root.id), null);
 });
+
+
+test('terminal conversation messages stay isolated from objective-scoped collaboration context', () => {
+  const terminalMessages: AgentMessageRecord[] = [
+    { id: 'terminal-q', objectiveId: 'terminal:agent-a', taskId: null, fromAgentId: 'terminal:user', toAgentId: 'agent-a', kind: 'question', content: 'Private terminal question', createdAt: '2026-01-01T00:00:00Z' },
+    { id: 'terminal-a', objectiveId: 'terminal:agent-a', taskId: null, fromAgentId: 'agent-a', toAgentId: 'terminal:user', kind: 'answer', content: 'Private terminal answer', createdAt: '2026-01-01T00:00:01Z' },
+  ];
+  assert.deepEqual(visibleAgentMessages(terminalMessages, null, 'agent-a'), []);
+  assert.deepEqual(visibleAgentMessages(terminalMessages, 'objective-1', 'agent-a'), []);
+});
