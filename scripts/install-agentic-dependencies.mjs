@@ -2,11 +2,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const require = createRequire(import.meta.url);
 const manifest = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'));
 const isCi = /^(1|true)$/i.test(process.env.CI ?? '');
 
@@ -20,15 +18,19 @@ function findCommand(command) {
   return result.status === 0 ? result.stdout.trim().split(/\r?\n/)[0] : null;
 }
 
-function checkNodeDependencies() {
+async function checkNodeDependencies() {
   const dependencies = {
     ...manifest.dependencies,
     ...manifest.devDependencies,
   };
   const missing = [];
   for (const name of Object.keys(dependencies)) {
+    // Verify that npm actually placed the package in node_modules. Do not use
+    // require.resolve(): declaration-only packages (for example @types/node)
+    // often have no JavaScript entry point and are not loadable at runtime.
+    const packagePath = path.join(root, 'node_modules', ...name.split('/'));
     try {
-      require.resolve(name);
+      await fs.access(packagePath);
     } catch {
       missing.push(name);
     }
@@ -71,7 +73,7 @@ async function installManagedTools() {
 }
 
 try {
-  checkNodeDependencies();
+  await checkNodeDependencies();
   checkSystemTools();
   await installManagedTools();
   log('Dependency setup finished.');
