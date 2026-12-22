@@ -5,6 +5,13 @@ contextBridge.exposeInMainWorld('agenticTerminal', {
   clipboardRead: () => ipcRenderer.invoke('terminal:clipboard:read') as Promise<string>,
   clipboardWrite: (value: string) => ipcRenderer.invoke('terminal:clipboard:write', value),
   getAgentActivity: () => ipcRenderer.invoke('agentic:activity:get'),
+  listArtifacts: () => ipcRenderer.invoke('artifacts:list') as Promise<Array<{ name: string; relativePath: string; size: number; modifiedAt: string }>>,
+  readArtifact: (relativePath: string) => ipcRenderer.invoke('artifacts:read', relativePath) as Promise<string>,
+  onArtifactChanged: (callback: (filename: string | null) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, filename: string | null) => callback(filename);
+    ipcRenderer.on('artifacts:changed', listener);
+    return () => ipcRenderer.removeListener('artifacts:changed', listener);
+  },
   request: (path: string, method?: string, body?: unknown) => ipcRenderer.invoke('agentic:request', path, method, body),
   onAgentActivity: (callback: (snapshot: unknown) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, snapshot: unknown) => callback(snapshot);
@@ -29,6 +36,9 @@ contextBridge.exposeInMainWorld('agenticTerminal', {
 
 export type AgenticTerminalApi = {
   getAgentActivity(): Promise<unknown>;
+  listArtifacts(): Promise<Array<{ name: string; relativePath: string; size: number; modifiedAt: string }>>;
+  readArtifact(relativePath: string): Promise<string>;
+  onArtifactChanged(callback: (filename: string | null) => void): () => void;
   request(path: string, method?: string, body?: unknown): Promise<unknown>;
   onAgentActivity(callback: (snapshot: unknown) => void): () => void;
   clipboardRead(): Promise<string>;
