@@ -299,7 +299,7 @@ async function runSlashCommand(raw: string): Promise<void> {
       case '/agents':
         if (!agents.length) { printLine('No agents are currently registered.'); break; }
         printLine('\x1b[38;2;245;166;35mAGENTS\x1b[0m');
-        for (const agent of agents) printLine('  ' + agent.name + ' [' + (agent.role || 'unassigned') + ']  ' + agent.status + (agent.assignedModelId ? ' · model ' + agent.assignedModelId : ' · no model') + ' · ' + (agent.executionDurationMs || 0) + ' ms' + (agent.lastAction ? ' · ' + agent.lastAction : ''));
+        for (const agent of agents) printLine('  ' + agent.name + ' (' + agent.id + ') [' + (agent.role || 'unassigned') + ']  ' + agent.status + (agent.assignedModelId ? ' · model ' + agent.assignedModelId : ' · no model') + ' · ' + (agent.executionDurationMs || 0) + ' ms' + (agent.lastAction ? ' · ' + agent.lastAction : ''));
         break;
       case '/status': {
         const activeAgents = agents.filter((agent) => !['idle','offline','retiring'].includes(agent.status)).length;
