@@ -176,7 +176,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     assert.ok(state.payload?.agentMessages?.some((item: { fromAgentId: string; toAgentId: string }) => item.fromAgentId === 'terminal:user' && item.toAgentId === agentId));
     assert.ok(state.payload?.agentMessages?.some((item: { fromAgentId: string; toAgentId: string }) => item.fromAgentId === agentId && item.toAgentId === 'terminal:user'));
 
-    const teamChat = await request('/api/terminal/chat', 'POST', { agentId: 'team', message: 'Summarize the team's current status.' });
+    const teamChat = await request('/api/terminal/chat', 'POST', { agentId: 'team', message: "Summarize the team's current status." });
     assert.equal(teamChat.response.status, 200);
     assert.equal(teamChat.payload?.ok, true);
     assert.equal(teamChat.payload?.answers?.length, 1);
