@@ -8,8 +8,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { launchTerminalPreview } from './terminal-ui.ts';
-import { launchExternalTerminal } from './terminal-launcher.ts';
+import { launchDesktopTerminal } from './terminal-launcher.ts';
 import {
   ALL_AGENT_LOG_KINDS,
   ALL_AGENT_ROLES,
@@ -372,11 +371,7 @@ async function main(): Promise<void> {
   const sub = positionals[1];
 
   if (!cmd) {
-    if (process.env.AGENTIC_TERMINAL_CHILD === '1') {
-      await launchTerminalPreview();
-    } else {
-      await launchExternalTerminal();
-    }
+    await launchDesktopTerminal();
     return;
   }
   if (cmd === 'help' || flagBool(flags, 'help') || flagBool(flags, 'h')) {
