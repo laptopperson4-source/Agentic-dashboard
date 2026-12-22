@@ -14,7 +14,7 @@ root.innerHTML = `
       <button class="comms-close" id="drawer-close" type="button" aria-label="Close second terminal">×</button></header>
     <div id="drawer-terminal" aria-label="Second independent terminal"></div>
   </aside>
-  <section class="terminal-stage"><div id="terminal" aria-label="Primary Agentic terminal"></div></section>
+  <section class="terminal-stage"><header class="dashboard-setup-bar"><span class="dashboard-setup-label">DASHBOARD</span><a id="dashboard-setup-link" href="#" aria-label="Open Agentic dashboard setup">Setup your dashboard</a><span id="dashboard-setup-url" class="dashboard-setup-url"></span></header><div id="terminal" aria-label="Primary Agentic terminal"></div></section>
 </main>
 <div class="terminal-context-menu" id="terminal-context-menu" hidden>
   <button type="button" data-action="copy">Copy selection</button>
@@ -396,9 +396,16 @@ if (!bridge) {
       ?? shells[0];
     selectedShellId = preferred.id;
     const dashboardUrl = await bridge.getDashboardUrl();
-    terminal.writeln('  \x1b[38;2;245;166;35mSetup your dashboard\x1b[0m  \x1b[38;2;137;148;163m(Ctrl+click to open)\x1b[0m');
-    terminal.writeln('  ' + dashboardUrl);
-    terminal.writeln('');
+    const dashboardLink = document.querySelector<HTMLAnchorElement>('#dashboard-setup-link');
+    const dashboardUrlLabel = document.querySelector<HTMLSpanElement>('#dashboard-setup-url');
+    if (dashboardLink) {
+      dashboardLink.href = dashboardUrl;
+      dashboardLink.addEventListener('click', (event) => {
+        event.preventDefault();
+        void bridge.openExternal(dashboardUrl);
+      });
+    }
+    if (dashboardUrlLabel) dashboardUrlLabel.textContent = dashboardUrl;
     await startShell(preferred.id);
   }).catch((error) => {
     terminal.write('\x1b[38;2;255;92;103m[Agentic] Shell discovery failed: ' + String(error) + '\x1b[0m\r\n');
