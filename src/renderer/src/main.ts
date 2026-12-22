@@ -78,6 +78,7 @@ function consumeAgentActivity(value: unknown): void {
   lastAgentSnapshot = snapshot;
   const agents = Array.isArray(snapshot.agents) ? snapshot.agents : [];
   const byId = new Map(agents.map((agent) => [agent.id, agent.name]));
+  const byAgentId = new Map(agents.map((agent) => [agent.id, agent]));
   const logs = Array.isArray(snapshot.agentLogs) ? snapshot.agentLogs : [];
   const messages = Array.isArray(snapshot.agentMessages) ? snapshot.agentMessages : [];
   const approvals = Array.isArray(snapshot.pendingApprovals) ? snapshot.pendingApprovals : [];
@@ -95,9 +96,17 @@ function consumeAgentActivity(value: unknown): void {
   for (const message of messages) seenMessageIds.add(message.id);
   for (const approval of approvals) seenApprovalIds.add(approval.id);
   for (const log of freshLogs) {
-    const actor = byId.get(log.agentId) ?? 'Agent';
+    const agent = byAgentId.get(log.agentId);
+    const actor = agent?.name ?? 'Agent';
+    const model = agent?.assignedModelId ? ' · model ' + agent.assignedModelId : '';
+    const elapsed = agent?.executionDurationMs ? ' · ' + agent.executionDurationMs + ' ms' : '';
     if (log.summary === 'Context updated from chat') terminal.writeln('\x1b[38;2;245;166;35m↳ Context updated from chat · ' + actor + '\x1b[0m');
-    else terminal.writeln('\x1b[38;2;137;148;163m· [' + actor + '] [' + log.kind + '] ' + cleanDialogue(log.summary) + '\x1b[0m');
+    else {
+      const kind = log.kind === 'thought' ? 'progress' : log.kind;
+      terminal.writeln('\x1b[38;2;137;148;163m· [' + actor + model + elapsed + '] [' + kind + '] ' + cleanDialogue(log.summary) + '\x1b[0m');
+      if (log.content && ['tool','output','error'].includes(log.kind)) terminal.writeln('\x1b[38;2;137;148;163m  ' + cleanDialogue(log.content) + '\x1b[0m');
+      if (log.metadata) terminal.writeln('\x1b[38;2;137;148;163m  ' + Object.entries(log.metadata).map(([key,value]) => key + '=' + String(value)).join(' · ') + '\x1b[0m');
+    }
   }
   for (const approval of freshApprovals) {
     terminal.write('\x07');
