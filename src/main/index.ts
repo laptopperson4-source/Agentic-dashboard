@@ -129,9 +129,9 @@ function createWindow(): void {
   windowRef.webContents.on('render-process-gone', (_event, details) => {
     console.error('[Agentic Terminal] Renderer process exited:', details);
   });
-  windowRef.webContents.on('console-message', (_event, details) => {
-    if (details.level >= 2) {
-      console.error('[Agentic Terminal] Renderer console error:', details.message);
+  windowRef.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+    if (level >= 2) {
+      console.error('[Agentic Terminal] Renderer console error:', { message, line, sourceId });
     }
   });
 
