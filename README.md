@@ -12,28 +12,23 @@ Agentic Systems is a local-first multi-agent development workspace with a browse
 
 ## Development
 
-Install dependencies and start the local development server:
+Install Agentic and its dependencies:
 
 ```bash
 npm install
-npm run dev
 ```
 
-During `npm install`, npm installs every dependency declared in `package.json`, including the dashboard/provider libraries and the Electron terminal stack (Electron, electron-vite, xterm.js and the PTY backend). Because Electron 42+ no longer downloads its desktop binary during npm's package-install lifecycle, Agentic explicitly invokes the `install-electron` entry point bundled inside the already-installed Electron package. It downloads and verifies the matching Electron binary for the current OS/CPU architecture as part of Agentic's own post-install setup; users do not need to run `npx install-electron` themselves. The same check runs again before the desktop terminal launches if the binary is missing. Agentic then detects optional system tools and downloads and verifies the matching yt-dlp, FFmpeg and FFprobe binaries for the current operating system and CPU architecture. They are stored under `~/.agentic/tools/video` and do not require administrator privileges or system PATH changes. If package install scripts were disabled, or the download was unavailable, Agentic retries the installation automatically before the first video-processing task. The tools are SHA-256 checked before installation.
+After npm finishes installing the dashboard/provider libraries, Electron terminal stack, Electron desktop binary, and verified video tools, Agentic automatically opens its desktop terminal. The terminal starts the local dashboard service and prints a clickable `Setup your dashboard` link; Ctrl+click the link to open the dashboard in your browser. The dashboard service remains available while the terminal is running. You do not need to start a separate dashboard command or run `npm run dev` for normal use. Set `AGENTIC_NO_AUTOSTART=1` to suppress the automatic terminal launch when installing for development or automation.
+
+During `npm install`, npm installs every dependency declared in `package.json`, including the dashboard/provider libraries and the Electron terminal stack (Electron, electron-vite, xterm.js, the web-links addon and the PTY backend). Because Electron 42+ no longer downloads its desktop binary during npm's package-install lifecycle, Agentic explicitly invokes the `install-electron` entry point bundled inside the already-installed Electron package. It downloads and verifies the matching Electron binary for the current OS/CPU architecture as part of Agentic's own post-install setup; users do not need to run `npx install-electron` themselves. The same check runs again before the desktop terminal launches if the binary is missing. Agentic then detects optional system tools and downloads and verifies the matching yt-dlp, FFmpeg and FFprobe binaries for the current operating system and CPU architecture. They are stored under `~/.agentic/tools/video` and do not require administrator privileges or system PATH changes. If package install scripts were disabled, or the download was unavailable, Agentic retries the installation automatically before the first video-processing task. The tools are SHA-256 checked before installation.
 
 Git is detected but is not installed or modified by Agentic's post-install script; this avoids silently invoking OS package managers or requesting elevated privileges. Python is not a global Agentic prerequisite: Python projects and skills are expected to use their own project-local environment. The system `tar` utility is used to unpack the verified FFmpeg archive.
 
-The dashboard and local API are served at `http://127.0.0.1:7331` by default.
+The dashboard and local API are served at `http://127.0.0.1:7331` by default. Agentic starts this service automatically before opening the terminal.
 
 ## Production
 
-Build the dashboard and start the TypeScript server:
-
-```bash
-npm install
-npm run build
-npm start
-```
+Build the dashboard assets with `npm run build`. The Agentic Terminal launcher owns local dashboard startup during normal desktop use; `npm start` remains available for deployment and backend-only diagnostics.
 
 ## CLI
 

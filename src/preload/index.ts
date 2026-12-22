@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 contextBridge.exposeInMainWorld('agenticTerminal', {
+  getDashboardUrl: () => ipcRenderer.invoke('app:dashboard-url') as Promise<string>,
+  openExternal: (url: string) => ipcRenderer.invoke('app:open-external', url) as Promise<void>,
   getShells: () => ipcRenderer.invoke('terminal:shells'),
   clipboardRead: () => ipcRenderer.invoke('terminal:clipboard:read') as Promise<string>,
   clipboardWrite: (value: string) => ipcRenderer.invoke('terminal:clipboard:write', value),
@@ -28,6 +30,8 @@ contextBridge.exposeInMainWorld('agenticTerminal', {
 });
 
 export type AgenticTerminalApi = {
+  getDashboardUrl(): Promise<string>;
+  openExternal(url: string): Promise<void>;
   getAgentActivity(): Promise<unknown>;
   request(path: string, method?: string, body?: unknown): Promise<unknown>;
   onAgentActivity(callback: (snapshot: unknown) => void): () => void;
