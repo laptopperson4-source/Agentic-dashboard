@@ -97,7 +97,7 @@ terminal.open(terminalElement);
 const bridge = window.agenticTerminal;
 type AgentActivitySnapshot = {
   pendingApprovals?: Array<{ id: string; summary: string; target?: string; reason?: string; agentName?: string; status: string }>;
-  agents?: Array<{ id: string; name: string; status: string; lastAction?: string; currentTaskId?: string | null }>;
+  agents?: Array<{ id: string; name: string; role?: string; status: string; lastAction?: string; currentTaskId?: string | null }>;
   tasks?: Array<{ id: string; title: string; status: string }>;
   agentLogs?: Array<{ id: string; agentId: string; kind: string; summary: string; content?: string | null }>;
   agentMessages?: Array<{ id: string; fromAgentId: string; kind: string; content: string }>;
