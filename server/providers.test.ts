@@ -59,3 +59,40 @@ test('audio transcription classifies provider rate limits', async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test('agent completion requests honor an external abort signal', async () => {
+  const originalFetch = globalThis.fetch;
+  const controller = new AbortController();
+  let observedSignal: AbortSignal | undefined;
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    observedSignal = init?.signal ?? undefined;
+    return await new Promise<Response>((_resolve, reject) => {
+      if (init?.signal?.aborted) {
+        reject(new DOMException('The operation was aborted.', 'AbortError'));
+        return;
+      }
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')), { once: true });
+    });
+  }) as typeof fetch;
+  try {
+    const request = runAgentCompletionCall({
+      provider: 'groq',
+      apiKey: 'test-api-key',
+      baseUrl: 'https://api.groq.com/openai/v1',
+      modelId: 'test-model',
+      messages: [{ role: 'user', content: 'test cancellation' }],
+      allowLoopback: false,
+      timeoutMs: 5000,
+      signal: controller.signal,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    controller.abort();
+    const result = await request;
+    assert.equal(result.ok, false);
+    assert.ok(observedSignal?.aborted);
+    assert.match(result.error ?? '', /abort/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
