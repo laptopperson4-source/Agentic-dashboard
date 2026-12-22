@@ -270,6 +270,7 @@ async function runSlashCommand(raw: string): Promise<void> {
         printLine('  @<agent-id> <message> Talk directly to one agent');
         printLine('  @<role> <message>     Address an agent by role');
         printLine('  /agents               List agents, roles, models and states');
+        printLine('  /history <agent-id>   Show saved direct conversation history');
         printLine('  /status               Show task and agent status');
         printLine('  /logs [count]         Show recent execution trace');
         printLine('  /approvals            List pending safety approvals');
@@ -283,6 +284,18 @@ async function runSlashCommand(raw: string): Promise<void> {
         printLine('  /preview <file>        Preview an artifact file');
         printLine('  Other input is sent to the real system shell.');
         break;
+      case '/history': {
+        if (!args) { printLine('Usage: /history <agent-id>'); break; }
+        const result = await bridge?.request('/api/terminal/chat/' + encodeURIComponent(args)) as { messages?: Array<{ role: string; content: string; createdAt: string }> };
+        const messages = result?.messages ?? [];
+        if (!messages.length) { printLine('No saved terminal conversation for ' + args + '.'); break; }
+        printLine('\x1b[38;2;245;166;35mSAVED CONVERSATION · ' + args + '\x1b[0m');
+        for (const item of messages) {
+          const label = item.role === 'user' ? 'YOU' : 'AGENT';
+          printLine('[' + new Date(item.createdAt).toLocaleString() + '] ' + label + ': ' + item.content);
+        }
+        break;
+      }
       case '/agents':
         if (!agents.length) { printLine('No agents are currently registered.'); break; }
         printLine('\x1b[38;2;245;166;35mAGENTS\x1b[0m');
