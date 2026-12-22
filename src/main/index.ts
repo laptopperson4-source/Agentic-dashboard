@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import * as pty from '@seydx/node-pty';
+import { initializeAgenticWorkspace, listAgenticArtifacts, readAgenticArtifact } from './artifact-workspace.js';
 import type { IPty } from '@seydx/node-pty';
 
 type ShellDefinition = { id: string; label: string; executable: string; args: string[] };
@@ -11,6 +12,8 @@ let windowRef: BrowserWindow | null = null;
 const terminalProcesses = new Map<string, IPty>();
 let latestAgentSnapshot: unknown = null;
 let agentEventsAbort: AbortController | null = null;
+let artifactWorkspaceRoot: string | null = null;
+let artifactWatcher: fs.FSWatcher | null = null;
 
 function getAgentEventsUrl(): string {
   const configured = (process.env.AGENTIC_URL || '').trim();
@@ -68,6 +71,26 @@ async function runAgentEventStream(): Promise<void> {
 }
 
 function stopAgentEventStream(): void { agentEventsAbort?.abort(); agentEventsAbort = null; }
+
+function watchArtifactWorkspace(workspacePath: string): void {
+  const workspace = initializeAgenticWorkspace(workspacePath);
+  if (artifactWorkspaceRoot === workspace.projectRoot && artifactWatcher) return;
+  artifactWatcher?.close();
+  artifactWorkspaceRoot = workspace.projectRoot;
+  try {
+    artifactWatcher = fs.watch(workspace.artifactsDir, { recursive: true }, (_event, filename) => {
+      windowRef?.webContents.send('artifacts:changed', filename ? String(filename) : null);
+    });
+    artifactWatcher.on('error', (error) => {
+      console.warn('[Agentic Terminal] Artifact watcher stopped:', error);
+      artifactWatcher?.close();
+      artifactWatcher = null;
+    });
+  } catch (error) {
+    artifactWatcher = null;
+    console.warn('[Agentic Terminal] Artifact live watching is unavailable:', error);
+  }
+}
 
 
 function isAvailable(executable: string): boolean {
@@ -151,6 +174,16 @@ ipcMain.handle('terminal:shells', () => getShells());
 ipcMain.handle('terminal:clipboard:read', () => clipboard.readText());
 ipcMain.handle('terminal:clipboard:write', (_event, value: string) => { if (typeof value === 'string') clipboard.writeText(value); });
 ipcMain.handle('agentic:activity:get', () => latestAgentSnapshot);
+ipcMain.handle('artifacts:list', () => {
+  const root = artifactWorkspaceRoot ?? initializeAgenticWorkspace(getInitialDirectory()).projectRoot;
+  artifactWorkspaceRoot = root;
+  return listAgenticArtifacts(root);
+});
+ipcMain.handle('artifacts:read', (_event, relativePath: string) => {
+  const root = artifactWorkspaceRoot ?? initializeAgenticWorkspace(getInitialDirectory()).projectRoot;
+  artifactWorkspaceRoot = root;
+  return readAgenticArtifact(root, relativePath);
+});
 ipcMain.handle('agentic:request', async (_event, requestPath: string, method = 'GET', body?: unknown) => {
   if (typeof requestPath !== 'string' || !/^\/api\/(state|runtime(?:\/(?:pause|resume))?|terminal\/comms|assistant\/ask|approvals(?:\/[A-Za-z0-9_-]+\/(?:approve|deny))?)$/.test(requestPath)) throw new Error('This Agentic terminal API route is not permitted.');
   if (method !== 'GET' && method !== 'POST') throw new Error('Unsupported Agentic terminal request method.');
@@ -172,6 +205,8 @@ ipcMain.handle('terminal:start', (_event, terminalId: string, shellId: string, c
   if (!shell) throw new Error('The selected shell is not available on this device.');
   stopTerminal(terminalId);
   const cwd = getInitialDirectory();
+  try { watchArtifactWorkspace(cwd); }
+  catch (error) { console.warn('[Agentic Terminal] Could not initialize .agentic workspace:', error); }
   const child = pty.spawn(shell.executable, shell.args, {
     name: 'xterm-256color', cols: Math.max(20, Math.min(500, Math.floor(cols || 100))),
     rows: Math.max(5, Math.min(300, Math.floor(rows || 30))), cwd,
@@ -198,5 +233,5 @@ app.whenReady().then(() => {
   void runAgentEventStream();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
-app.on('before-quit', () => { stopAgentEventStream(); stopAllTerminals(); });
+app.on('before-quit', () => { stopAgentEventStream(); artifactWatcher?.close(); artifactWatcher = null; stopAllTerminals(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
