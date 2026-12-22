@@ -1743,6 +1743,34 @@ async function startServer(): Promise<void> {
     res.json({ ok: replies.length > 0, target: parsed.data.target, replies, failures });
   });
 
+  // Read-only terminal access to the hidden Agentic artifact workspace.
+  app.get('/api/terminal/artifacts', async (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Artifact browsing is restricted to local requests.' }); return; }
+    const requested = typeof req.query.path === 'string' ? req.query.path : '.agentic/artifacts';
+    const safePath = requested.replace(/\\/g, '/');
+    if (!/^\.agentic\/artifacts(?:\/[A-Za-z0-9._ -]+)*$/.test(safePath) || safePath.split('/').some((part) => part === '.' || part === '..')) {
+      res.status(400).json({ error: 'Artifact paths must stay inside .agentic/artifacts.' }); return;
+    }
+    try {
+      const entries = await listProjectFiles(safePath);
+      res.json({ path: safePath, entries });
+    } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Could not list artifacts.' }); }
+  });
+
+  app.post('/api/terminal/artifacts/read', async (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Artifact previews are restricted to local requests.' }); return; }
+    const parsed = z.object({ path: z.string().trim().min(1).max(500) }).safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: 'A valid artifact path is required.' }); return; }
+    const safePath = parsed.data.path.replace(/\\/g, '/');
+    if (!/^\.agentic\/artifacts\/[A-Za-z0-9._ -]+(?:\/[A-Za-z0-9._ -]+)*$/.test(safePath) || safePath.split('/').some((part) => part === '.' || part === '..')) {
+      res.status(400).json({ error: 'Only files inside .agentic/artifacts can be previewed.' }); return;
+    }
+    try {
+      const file = await readProjectFile(safePath);
+      res.json({ path: file.path, content: file.content, size: file.size });
+    } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Could not preview artifact.' }); }
+  });
+
   // Single-turn assistant requests for ask, review and debug workflows
   app.post('/api/assistant/ask', async (req, res) => {
     const parsed = z.object({
