@@ -8,7 +8,7 @@ import type { IPty } from '@seydx/node-pty';
 
 type ShellDefinition = { id: string; label: string; executable: string; args: string[] };
 let windowRef: BrowserWindow | null = null;
-let terminalProcess: IPty | null = null;
+const terminalProcesses = new Map<string, IPty>();
 let latestAgentSnapshot: unknown = null;
 let agentEventsAbort: AbortController | null = null;
 
@@ -101,10 +101,12 @@ function getInitialDirectory(): string {
   return fs.existsSync(candidate) && fs.statSync(candidate).isDirectory() ? candidate : os.homedir();
 }
 
-function stopTerminal(): void {
-  if (!terminalProcess) return;
-  try { terminalProcess.kill(); } finally { terminalProcess = null; }
+function stopTerminal(terminalId = 'main'): void {
+  const child = terminalProcesses.get(terminalId);
+  if (!child) return;
+  try { child.kill(); } finally { terminalProcesses.delete(terminalId); }
 }
+function stopAllTerminals(): void { for (const id of [...terminalProcesses.keys()]) stopTerminal(id); }
 
 function createWindow(): void {
   windowRef = new BrowserWindow({
@@ -142,7 +144,7 @@ function createWindow(): void {
     console.error('[Agentic Terminal] Could not load renderer document:', error);
   });
 
-  windowRef.on('closed', () => { stopTerminal(); windowRef = null; });
+  windowRef.on('closed', () => { stopAllTerminals(); windowRef = null; });
 }
 
 ipcMain.handle('terminal:shells', () => getShells());
@@ -164,39 +166,37 @@ ipcMain.handle('agentic:request', async (_event, requestPath: string, method = '
   }
   return payload;
 });
-ipcMain.handle('terminal:start', (_event, shellId: string, cols: number, rows: number) => {
+ipcMain.handle('terminal:start', (_event, terminalId: string, shellId: string, cols: number, rows: number) => {
+  if (terminalId !== 'main' && terminalId !== 'drawer') throw new Error('Unknown terminal pane.');
   const shell = getShells().find((item) => item.id === shellId);
   if (!shell) throw new Error('The selected shell is not available on this device.');
-  stopTerminal();
+  stopTerminal(terminalId);
   const cwd = getInitialDirectory();
-  terminalProcess = pty.spawn(shell.executable, shell.args, {
-    name: 'xterm-256color',
-    cols: Math.max(20, Math.min(500, Math.floor(cols || 100))),
-    rows: Math.max(5, Math.min(300, Math.floor(rows || 30))),
-    cwd,
+  const child = pty.spawn(shell.executable, shell.args, {
+    name: 'xterm-256color', cols: Math.max(20, Math.min(500, Math.floor(cols || 100))),
+    rows: Math.max(5, Math.min(300, Math.floor(rows || 30))), cwd,
     env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' } as Record<string, string>,
     useConpty: process.platform === 'win32',
   });
-  terminalProcess.onData((data) => windowRef?.webContents.send('terminal:data', data));
-  terminalProcess.onExit(({ exitCode, signal }) => {
-    windowRef?.webContents.send('terminal:exit', { exitCode, signal });
-    terminalProcess = null;
+  terminalProcesses.set(terminalId, child);
+  child.onData((data) => windowRef?.webContents.send('terminal:data', { terminalId, data }));
+  child.onExit(({ exitCode, signal }) => {
+    windowRef?.webContents.send('terminal:exit', { terminalId, exitCode, signal });
+    if (terminalProcesses.get(terminalId) === child) terminalProcesses.delete(terminalId);
   });
   return { shell: shell.id, cwd };
 });
-ipcMain.on('terminal:write', (_event, data: string) => {
-  if (typeof data === 'string' && terminalProcess) terminalProcess.write(data);
+ipcMain.on('terminal:write', (_event, terminalId: string, data: string) => { const child = terminalProcesses.get(terminalId); if (typeof data === 'string' && child) child.write(data); });
+ipcMain.on('terminal:resize', (_event, terminalId: string, cols: number, rows: number) => {
+  const child = terminalProcesses.get(terminalId); if (!child) return;
+  child.resize(Math.max(20, Math.min(500, Math.floor(cols || 100))), Math.max(5, Math.min(300, Math.floor(rows || 30))));
 });
-ipcMain.on('terminal:resize', (_event, cols: number, rows: number) => {
-  if (!terminalProcess) return;
-  terminalProcess.resize(Math.max(20, Math.min(500, Math.floor(cols || 100))), Math.max(5, Math.min(300, Math.floor(rows || 30))));
-});
-ipcMain.on('terminal:kill', () => stopTerminal());
+ipcMain.on('terminal:kill', (_event, terminalId: string) => stopTerminal(terminalId));
 
 app.whenReady().then(() => {
   createWindow();
   void runAgentEventStream();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
-app.on('before-quit', () => { stopAgentEventStream(); stopTerminal(); });
+app.on('before-quit', () => { stopAgentEventStream(); stopAllTerminals(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
