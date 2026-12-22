@@ -35,6 +35,27 @@ const terminal = new Terminal({
   },
   allowProposedApi: false,
 });
+// A small animated terminal mascot. It is a visual overlay, not shell output,
+// so PTY redraws and user commands cannot overwrite its animation.
+const mascot = document.createElement('pre');
+mascot.className = 'agentic-mascot';
+mascot.setAttribute('aria-label', 'Animated Agentic pixel crab mascot');
+mascot.setAttribute('aria-live', 'off');
+const crabFrames = [
+  '  .------.  \\n /  o  o  \\\\n|    \\__/   |\\n \\  /|\\  /\\n  \\_|||_/  ',
+  '  .------.  \\n /  o  o  \\\\n|   \\__/    |\\n  \\/ | \\ /\\n  _/|||\\_ ',
+  '  .------.  \\n /  -  -  \\\\n|    \\__/   |\\n \\  /|\\  /\\n  \\_|||_/  ',
+  '  .------.  \\n /  o  o  \\\\n|   \\__/    |\\n  \\/ | \\ /\\n  _/|||\\_ ',
+];
+mascot.textContent = crabFrames[0];
+root.querySelector('.terminal-stage')?.append(mascot);
+let mascotFrame = 0;
+const mascotMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+const mascotTimer = mascotMotion.matches ? undefined : window.setInterval(() => {
+  mascotFrame = (mascotFrame + 1) % crabFrames.length;
+  mascot.textContent = crabFrames[mascotFrame];
+}, 420);
+
 const fit = new FitAddon();
 terminal.loadAddon(fit);
 terminal.open(terminalElement);
@@ -99,6 +120,7 @@ const resizeObserver = new ResizeObserver(() => fitTerminal());
 resizeObserver.observe(terminalElement);
 window.addEventListener('beforeunload', () => {
   resizeObserver.disconnect();
+  if (mascotTimer !== undefined) window.clearInterval(mascotTimer);
   disposeData?.();
   disposeExit?.();
   bridge?.kill();
