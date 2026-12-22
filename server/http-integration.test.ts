@@ -44,7 +44,7 @@ async function waitForHealth(baseUrl: string, child: ChildProcess, getServerOutp
     }
     await new Promise((resolve) => setTimeout(resolve, 150));
   }
-  throw new Error('Agentic test server did not become healthy: ' + lastError + '\\nServer output:\\n' + (getServerOutput() || '(no stdout/stderr captured)'));
+  throw new Error('Agentic test server did not become healthy: ' + lastError + '\nServer output:\n' + (getServerOutput() || '(no stdout/stderr captured)'));
 }
 
 test('local HTTP runtime, provider execution, tool writes and terminal controls work end to end', { timeout: 60_000 }, async () => {
@@ -111,7 +111,8 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     windowsHide: true,
   });
   child.stdout?.on('data', (chunk) => { serverOutput = (serverOutput + String(chunk)).slice(-8000); });
-  child.stderr?.on('data', (chunk) => { serverOutput = (serverOutput + String(chunk)).slice(-8000); });\n  child.on('error', (error) => { serverOutput = (serverOutput + '\\n[spawn error] ' + error.message).slice(-8000); });
+  child.stderr?.on('data', (chunk) => { serverOutput = (serverOutput + String(chunk)).slice(-8000); });
+  child.on('error', (error) => { serverOutput = (serverOutput + '\n[spawn error] ' + error.message).slice(-8000); });
 
   const request = async (route: string, method = 'GET', body?: unknown) => {
     const response = await fetch(baseUrl + route, {
