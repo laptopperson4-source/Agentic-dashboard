@@ -1,1 +1,223 @@
-PLACEHOLDER
+:root {
+  --bg: #11151c;
+  --bg-elevated: #151b24;
+  --fg: #e5e9f0;
+  --amber: #f5a623;
+  --amber-soft: #ffd166;
+  --cyan: #42c9f5;
+  --cyan-dim: #2a8fb0;
+  --muted: #8994a3;
+  --border: #34404d;
+  --success: #36d399;
+  --error: #ff5c67;
+  --surface: #1a212c;
+  font-family: "Cascadia Code", "Cascadia Mono", Consolas, "Segoe UI", monospace;
+  color: var(--fg);
+  background: var(--bg);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* { box-sizing: border-box; }
+html, body, #app { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+body { background: var(--bg); }
+
+.terminal-app {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+/* ── Second shell drawer (closed by default) ── */
+.terminal-drawer {
+  width: 0;
+  flex: 0 0 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-elevated);
+  border-right: 1px solid transparent;
+  transition: flex-basis .2s ease, width .2s ease, border-color .2s ease;
+}
+.terminal-drawer.is-open {
+  width: 34%;
+  flex: 0 0 34%;
+  border-right-color: var(--border);
+  padding: 10px 10px 8px;
+}
+.terminal-drawer-bar {
+  height: 28px;
+  flex: 0 0 28px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px 8px;
+  border-bottom: 1px solid var(--border);
+  color: var(--amber);
+  font: 700 10px "Cascadia Code", Consolas, monospace;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.terminal-drawer-bar span {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  font: 10px "Segoe UI", sans-serif;
+  letter-spacing: 0;
+  text-transform: none;
+  font-weight: 400;
+}
+.comms-close {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: 16px/1 inherit;
+  cursor: pointer;
+  padding: 0 4px;
+}
+.comms-close:hover { color: var(--fg); }
+#drawer-terminal {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+  padding-top: 8px;
+}
+#drawer-terminal .xterm { height: 100%; }
+
+/* ── Primary stage ── */
+.terminal-stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  position: relative;
+  padding: 12px 18px 0;
+}
+
+#terminal {
+  width: 100%;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.xterm { height: 100%; padding: 0; }
+.xterm-viewport { overflow-y: auto !important; }
+.xterm .xterm-screen { width: 100%; }
+.xterm-cursor-layer .xterm-cursor {
+  background: var(--amber) !important;
+  color: var(--bg) !important;
+}
+.xterm-selection div { background: #f5a62344 !important; }
+
+/* ── Claude-style dashed composer ── */
+.composer {
+  flex: 0 0 auto;
+  margin: 8px 0 0;
+  padding: 0 0 6px;
+  user-select: none;
+}
+.composer-border {
+  border: 1px dashed var(--muted);
+  background: var(--surface);
+  padding: 8px 10px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  transition: border-color .25s ease;
+}
+.composer.is-focused .composer-border {
+  border-color: var(--amber);
+}
+.composer-prefix {
+  color: var(--amber);
+  font: 13px/1.4 "Cascadia Code", Consolas, monospace;
+  flex: 0 0 auto;
+  padding-top: 1px;
+}
+.composer-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--fg);
+  font: 13px/1.4 "Cascadia Code", Consolas, monospace;
+  resize: none;
+  padding: 0;
+  margin: 0;
+  field-sizing: content;
+  min-height: 1.4em;
+  max-height: 8.4em;
+  overflow-y: auto;
+}
+.composer-input::placeholder { color: #5a6575; }
+.composer-hint {
+  margin-top: 4px;
+  color: var(--muted);
+  font: 10px/1.3 "Segoe UI", sans-serif;
+  padding-left: 2px;
+}
+
+/* ── Bottom statusline ── */
+.statusline {
+  flex: 0 0 26px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 2px 6px;
+  color: var(--muted);
+  font: 11px/1 "Cascadia Code", Consolas, monospace;
+  border-top: 1px solid transparent;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.statusline .sep { color: #4a5564; }
+.statusline .ok { color: var(--success); }
+.statusline .warn { color: var(--amber); }
+.statusline .err { color: var(--error); }
+.statusline .accent { color: var(--amber); }
+.statusline .cyan { color: var(--cyan); }
+.statusline-spacer { flex: 1; min-width: 8px; }
+
+/* ── Context menu ── */
+.terminal-context-menu {
+  position: fixed;
+  z-index: 50;
+  min-width: 140px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
+}
+.terminal-context-menu[hidden] { display: none !important; }
+.terminal-context-menu button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  text-align: left;
+  padding: 6px 10px;
+  font: 12px "Segoe UI", sans-serif;
+  cursor: pointer;
+}
+.terminal-context-menu button:hover {
+  background: #1f2733;
+  color: var(--amber);
+}
+
+@media (max-width: 700px) {
+  .terminal-stage { padding: 10px 10px 0; }
+  .terminal-drawer.is-open { width: 46%; flex-basis: 46%; padding: 8px; }
+  .terminal-drawer-bar span { display: none; }
+  .composer-hint { display: none; }
+}
