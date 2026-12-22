@@ -1721,6 +1721,7 @@ async function startServer(): Promise<void> {
         objectiveId: task?.objectiveId ?? null, taskId: task?.id ?? null,
         fromAgentId: 'terminal:user', toAgentId: agent.id, kind: 'question', content: parsed.data.message,
       });
+      store.commit();
       const systemPrompt = [
         'You are ' + agent.name + ', an Agentic Systems ' + agent.role + ' agent.',
         'You are responding to a direct message in the Agentic Terminal, not executing a task.',
