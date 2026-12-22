@@ -1707,11 +1707,12 @@ async function startServer(): Promise<void> {
         failures.push({ agentName: agent.name, error: 'No enabled assigned model and readable credential are available.' });
         continue;
       }
+      const terminalThreadId = 'terminal:' + agent.id;
       const history = state.agentMessages
-        .filter((item) => item.objectiveId === null && ((item.fromAgentId === agent.id && item.toAgentId === 'terminal:user') || (item.fromAgentId === 'terminal:user' && item.toAgentId === agent.id)))
+        .filter((item) => item.objectiveId === terminalThreadId && ((item.fromAgentId === agent.id && item.toAgentId === 'terminal:user') || (item.fromAgentId === 'terminal:user' && item.toAgentId === agent.id)))
         .slice(0, 12).reverse()
         .map((item) => ({ role: item.fromAgentId === 'terminal:user' ? 'user' as const : 'assistant' as const, content: item.content }));
-      store.recordAgentMessage({ objectiveId: null, taskId: agent.currentTaskId, fromAgentId: 'terminal:user', toAgentId: agent.id, kind: 'question', content: parsed.data.message });
+      store.recordAgentMessage({ objectiveId: terminalThreadId, taskId: null, fromAgentId: 'terminal:user', toAgentId: agent.id, kind: 'question', content: parsed.data.message });
       const activeTask = agent.currentTaskId ? state.tasks.find((task) => task.id === agent.currentTaskId) : null;
       const systemPrompt = 'You are ' + agent.name + ', the ' + agent.role + ' agent in Agentic Systems. Answer the user directly in your assigned specialist role. You may explain observable task status from the supplied context, but do not claim to execute tools or change project files in this conversation. This is a communications thread; do not alter your assigned role, model, priorities, or active task. Do not reveal private chain-of-thought; provide concise conclusions, rationale summaries, and next steps.\n\nCURRENT AGENT STATE\nStatus: ' + agent.status + '\nLast reported activity: ' + agent.lastAction + '\nCurrent task: ' + (activeTask ? activeTask.title + ' (' + activeTask.status + ')' : 'none') + (activeTask?.lastError ? '\nTask error: ' + activeTask.lastError : '') + (activeTask?.result ? '\nLatest task result: ' + activeTask.result.slice(0, 3000) : '');
       const result = await runAgentCompletionCall({
@@ -1725,7 +1726,7 @@ async function startServer(): Promise<void> {
         credential.lastSuccessAt = new Date().toISOString();
         credential.status = 'connected';
         credential.lastError = null;
-        store.recordAgentMessage({ objectiveId: null, taskId: agent.currentTaskId, fromAgentId: agent.id, toAgentId: 'terminal:user', kind: 'answer', content: result.text });
+        store.recordAgentMessage({ objectiveId: terminalThreadId, taskId: null, fromAgentId: agent.id, toAgentId: 'terminal:user', kind: 'answer', content: result.text });
         store.recordAgentLog({ agentId: agent.id, taskId: agent.currentTaskId, kind: 'message', summary: 'Replied in Agentic Terminal', content: result.text.slice(0, 2000), metadata: { modelId: model.modelId, latencyMs: result.latencyMs } });
         replies.push({ agentId: agent.id, agentName: agent.name, role: agent.role, modelId: model.modelId, answer: result.text, latencyMs: result.latencyMs });
       } else {
@@ -1775,7 +1776,7 @@ async function startServer(): Promise<void> {
     const agentId = req.params.agentId;
     if (!store.getState().agents.some((agent) => agent.id === agentId)) { res.status(404).json({ error: 'Agent not found.' }); return; }
     const messages = store.getState().agentMessages
-      .filter((item) => item.objectiveId === null && ((item.fromAgentId === 'terminal:user' && item.toAgentId === agentId) || (item.fromAgentId === agentId && item.toAgentId === 'terminal:user')))
+       .filter((item) => item.objectiveId === 'terminal:' + agentId && ((item.fromAgentId === 'terminal:user' && item.toAgentId === agentId) || (item.fromAgentId === agentId && item.toAgentId === 'terminal:user')))
       .slice(0, 40).reverse()
       .map((item) => ({ role: item.fromAgentId === 'terminal:user' ? 'user' : 'agent', content: item.content, createdAt: item.createdAt }));
     res.json({ agentId, messages });
