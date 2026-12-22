@@ -37,7 +37,7 @@ function formatElapsed(startedAt?: string, endedAt?: string | null): string {
 
 function cleanDialogue(value: string, maxLength = 116): string {
   const clean = value.replace(/\s+/g, ' ').replace(/[\u0000-\u001f\u007f]/g, '').trim();
-  return clean.length > maxLength ? clean.slice(0, maxLength - 1) + '\u2026' : clean;
+  return clean.length > maxLength ? clean.slice(0, maxLength - 1) + '…' : clean;
 }
 
 export function consumeAgentActivity(
@@ -90,8 +90,8 @@ export function consumeAgentActivity(
       const taskId = agent.currentTaskId ?? lastAgentTaskIds.get(agent.id);
       const currentTask = agent.taskHistory?.find((item) => item.taskId === taskId);
       const model = agent.assignedModelId ? modelById.get(agent.assignedModelId) : undefined;
-      terminal.writeln('\x1b[38;2;66;201;245m[AGENT] ' + agent.name + ' \u00b7 ' + previous + ' \u2192 ' + agent.status
-        + (model ? ' \u00b7 ' + model : '') + (currentTask ? ' \u00b7 ' + currentTask.title + ' \u00b7 ' + formatElapsed(currentTask.startedAt, currentTask.endedAt) : '') + '\x1b[0m');
+      terminal.writeln('\x1b[38;2;66;201;245m[AGENT] ' + agent.name + ' · ' + previous + ' → ' + agent.status
+        + (model ? ' · ' + model : '') + (currentTask ? ' · ' + currentTask.title + ' · ' + formatElapsed(currentTask.startedAt, currentTask.endedAt) : '') + '\x1b[0m');
     }
     if (agent.currentTaskId) lastAgentTaskIds.set(agent.id, agent.currentTaskId);
     lastAgentStates.set(agent.id, agent.status);
@@ -101,10 +101,10 @@ export function consumeAgentActivity(
     if (previous !== undefined && previous !== task.status) {
       const taskAgent = task.assignedAgentId ? agents.find((item) => item.id === task.assignedAgentId) : undefined;
       const taskHistory = taskAgent?.taskHistory?.find((item) => item.taskId === task.id);
-      terminal.writeln('\x1b[38;2;137;148;163m[TASK] ' + task.title + ' \u00b7 ' + previous + ' \u2192 ' + task.status
-        + (taskHistory ? ' \u00b7 ' + formatElapsed(taskHistory.startedAt, taskHistory.endedAt) : '')
-        + (task.attemptCount ? ' \u00b7 attempt ' + task.attemptCount + '/' + (task.maxAttempts ?? '?') : '')
-        + (task.dispatchReason ? ' \u00b7 waiting: ' + cleanDialogue(task.dispatchReason) : '') + '\x1b[0m');
+      terminal.writeln('\x1b[38;2;137;148;163m[TASK] ' + task.title + ' · ' + previous + ' → ' + task.status
+        + (taskHistory ? ' · ' + formatElapsed(taskHistory.startedAt, taskHistory.endedAt) : '')
+        + (task.attemptCount ? ' · attempt ' + task.attemptCount + '/' + (task.maxAttempts ?? '?') : '')
+        + (task.dispatchReason ? ' · waiting: ' + cleanDialogue(task.dispatchReason) : '') + '\x1b[0m');
     }
     lastTaskStates.set(task.id, task.status);
   }
@@ -115,31 +115,31 @@ export function consumeAgentActivity(
     const model = agent?.assignedModelId ? modelById.get(agent.assignedModelId) : undefined;
     const task = log.taskId ? taskById.get(log.taskId) : undefined;
     const currentTask = agent?.taskHistory?.find((item) => item.taskId === log.taskId);
-    const meta = [agent?.role, model, currentTask ? formatElapsed(currentTask.startedAt, currentTask.endedAt) : undefined].filter(Boolean).join(' \u00b7 ');
+    const meta = [agent?.role, model, currentTask ? formatElapsed(currentTask.startedAt, currentTask.endedAt) : undefined].filter(Boolean).join(' · ');
     if (log.summary === 'Context updated from chat') {
-      terminal.writeln('\x1b[38;2;245;166;35m\u21b3 Context updated from chat \u00b7 ' + actor + '\x1b[0m');
+      terminal.writeln('\x1b[38;2;245;166;35m↳ Context updated from chat · ' + actor + '\x1b[0m');
     } else if (log.kind === 'tool') {
-      terminal.writeln('\x1b[38;2;66;201;245m\u250c\u2500 ' + cleanDialogue(log.summary, 80) + ' \u00b7 ' + actor + '\x1b[0m');
-      if (log.content) terminal.writeln('\x1b[38;2;66;201;245m\u2502\x1b[0m  ' + cleanDialogue(log.content, 700));
-      terminal.writeln('\x1b[38;2;66;201;245m\u2514\u2500\x1b[0m');
+      terminal.writeln('\x1b[38;2;66;201;245m┌─ ' + cleanDialogue(log.summary, 80) + ' · ' + actor + '\x1b[0m');
+      if (log.content) terminal.writeln('\x1b[38;2;66;201;245m│\x1b[0m  ' + cleanDialogue(log.content, 700));
+      terminal.writeln('\x1b[38;2;66;201;245m└─\x1b[0m');
     } else {
       const colour = log.kind === 'error' ? '255;92;103' : log.kind === 'thought' ? '245;166;35' : '137;148;163';
-      terminal.writeln('\x1b[38;2;' + colour + 'm\u00b7 [' + actor + '] [' + log.kind + '] ' + cleanDialogue(log.summary) + (meta ? ' \u00b7 ' + cleanDialogue(meta) : '') + '\x1b[0m');
+      terminal.writeln('\x1b[38;2;' + colour + 'm· [' + actor + '] [' + log.kind + '] ' + cleanDialogue(log.summary) + (meta ? ' · ' + cleanDialogue(meta) : '') + '\x1b[0m');
       if (log.kind === 'error' && log.content) terminal.writeln('  ' + cleanDialogue(log.content, 700));
       if (task?.dispatchReason) terminal.writeln('  Waiting: ' + cleanDialogue(task.dispatchReason));
     }
   }
   for (const approval of freshApprovals) {
     terminal.write('\x07');
-    terminal.writeln('\x1b[38;2;245;166;35m\u250c\u2500 Allow: ' + cleanDialogue(approval.summary, 72) + '\x1b[0m');
-    terminal.writeln('\x1b[38;2;245;166;35m\u2502\x1b[0m  id ' + approval.id + (approval.agentName ? ' \u00b7 ' + approval.agentName : ''));
-    terminal.writeln('\x1b[38;2;245;166;35m\u2502\x1b[0m  /approve ' + approval.id + '   /deny ' + approval.id);
-    terminal.writeln('\x1b[38;2;245;166;35m\u2514\u2500\x1b[0m');
+    terminal.writeln('\x1b[38;2;245;166;35m┌─ Allow: ' + cleanDialogue(approval.summary, 72) + '\x1b[0m');
+    terminal.writeln('\x1b[38;2;245;166;35m│\x1b[0m  id ' + approval.id + (approval.agentName ? ' · ' + approval.agentName : ''));
+    terminal.writeln('\x1b[38;2;245;166;35m│\x1b[0m  /approve ' + approval.id + '   /deny ' + approval.id);
+    terminal.writeln('\x1b[38;2;245;166;35m└─\x1b[0m');
   }
   for (const message of freshMessages) {
     if (message.fromAgentId === 'terminal:user' || message.objectiveId?.startsWith('terminal:')) continue;
     if (['result', 'answer', 'finding', 'question', 'delegation', 'status'].includes(message.kind)) {
-      terminal.writeln('\x1b[38;2;245;166;35m[' + (byId.get(message.fromAgentId) ?? 'AGENT').toUpperCase() + ' \u00b7 ' + message.kind.toUpperCase() + '] ' + cleanDialogue(message.content) + '\x1b[0m');
+      terminal.writeln('\x1b[38;2;245;166;35m[' + (byId.get(message.fromAgentId) ?? 'AGENT').toUpperCase() + ' · ' + message.kind.toUpperCase() + '] ' + cleanDialogue(message.content) + '\x1b[0m');
     }
   }
 }
