@@ -447,6 +447,19 @@ terminal.attachCustomKeyEventHandler((event) => {
   if (event.ctrlKey && event.shiftKey && key === 'c' && terminal.hasSelection()) {
     void copyTerminalSelection(); event.preventDefault(); event.stopPropagation(); return false;
   }
+  if (event.ctrlKey && !event.shiftKey && key === 'b') {
+    event.preventDefault(); event.stopPropagation(); toggleComms(); return false;
+  }
+  if (event.ctrlKey && key === 'w' && commsOpen) {
+    event.preventDefault(); event.stopPropagation();
+    if (commsDrawer.contains(document.activeElement)) terminal.focus(); else commsInput.focus();
+    return false;
+  }
+  if (event.key === 'Tab' && commsOpen) {
+    event.preventDefault(); event.stopPropagation();
+    if (commsDrawer.contains(document.activeElement)) terminal.focus(); else commsInput.focus();
+    return false;
+  }
   if (event.ctrlKey && event.shiftKey && key === 'v') {
     void bridge?.clipboardRead().then((value) => { if (value) bridge?.write(value); });
     event.preventDefault(); return false;
