@@ -754,6 +754,7 @@ class AgentRuntime {
                   mimeType: audioPart.mimeType,
                   allowLoopback: state.settings.security.allowCustomLoopbackEndpoints,
                   timeoutMs: Math.max(60_000, state.settings.runtime.requestTimeoutSeconds * 1000),
+                  signal: params.signal,
                 });
 
                 credential.requestCount += 1;
@@ -856,6 +857,7 @@ class AgentRuntime {
               ],
               allowLoopback: state.settings.security.allowCustomLoopbackEndpoints,
               timeoutMs: Math.max(60_000, state.settings.runtime.requestTimeoutSeconds * 1000),
+              signal: params.signal,
             });
 
             visionCredential.requestCount += 1;
