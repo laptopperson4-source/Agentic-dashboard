@@ -26,7 +26,7 @@ function detachedStart(executable: string, args: string[], cwd: string): void {
 
 function launchClassicConsole(command: string, cwd: string): void {
   // "start" is a cmd built-in; it creates a new, independent console window.
-  detachedStart('cmd.exe', ['/d', '/c', 'start', 'Agentic Systems', 'cmd.exe', '/d', '/k', command], cwd);
+  detachedStart('cmd.exe', ['/d', '/c', 'start', '"Agentic Systems"', 'cmd.exe', '/d', '/k', command], cwd);
 }
 
 export async function launchExternalTerminal(): Promise<void> {
