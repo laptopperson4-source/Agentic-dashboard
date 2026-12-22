@@ -11,17 +11,17 @@ contextBridge.exposeInMainWorld('agenticTerminal', {
     ipcRenderer.on('agentic:activity', listener);
     return () => ipcRenderer.removeListener('agentic:activity', listener);
   },
-  start: (shellId: string, cols: number, rows: number) => ipcRenderer.invoke('terminal:start', shellId, cols, rows),
-  write: (data: string) => ipcRenderer.send('terminal:write', data),
-  resize: (cols: number, rows: number) => ipcRenderer.send('terminal:resize', cols, rows),
-  kill: () => ipcRenderer.send('terminal:kill'),
-  onData: (callback: (data: string) => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, data: string) => callback(data);
+  start: (terminalId: 'main' | 'drawer', shellId: string, cols: number, rows: number) => ipcRenderer.invoke('terminal:start', terminalId, shellId, cols, rows),
+  write: (terminalId: 'main' | 'drawer', data: string) => ipcRenderer.send('terminal:write', terminalId, data),
+  resize: (terminalId: 'main' | 'drawer', cols: number, rows: number) => ipcRenderer.send('terminal:resize', terminalId, cols, rows),
+  kill: (terminalId: 'main' | 'drawer') => ipcRenderer.send('terminal:kill', terminalId),
+  onData: (terminalId: 'main' | 'drawer', callback: (data: string) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: { terminalId: string; data: string }) => { if (payload.terminalId === terminalId) callback(payload.data); };
     ipcRenderer.on('terminal:data', listener);
     return () => ipcRenderer.removeListener('terminal:data', listener);
   },
-  onExit: (callback: (result: { exitCode: number; signal?: number }) => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, result: { exitCode: number; signal?: number }) => callback(result);
+  onExit: (terminalId: 'main' | 'drawer', callback: (result: { exitCode: number; signal?: number }) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: { terminalId: string; exitCode: number; signal?: number }) => { if (payload.terminalId === terminalId) callback(payload); };
     ipcRenderer.on('terminal:exit', listener);
     return () => ipcRenderer.removeListener('terminal:exit', listener);
   },
@@ -34,10 +34,10 @@ export type AgenticTerminalApi = {
   clipboardRead(): Promise<string>;
   clipboardWrite(value: string): Promise<void>;
   getShells(): Promise<Array<{ id: string; label: string }>>;
-  start(shellId: string, cols: number, rows: number): Promise<{ shell: string; cwd: string }>;
-  write(data: string): void;
-  resize(cols: number, rows: number): void;
-  kill(): void;
-  onData(callback: (data: string) => void): () => void;
-  onExit(callback: (result: { exitCode: number; signal?: number }) => void): () => void;
+start(terminalId: 'main' | 'drawer', shellId: string, cols: number, rows: number): Promise<{ shell: string; cwd: string }>;
+  write(terminalId: 'main' | 'drawer', data: string): void;
+  resize(terminalId: 'main' | 'drawer', cols: number, rows: number): void;
+  kill(terminalId: 'main' | 'drawer'): void;
+  onData(terminalId: 'main' | 'drawer', callback: (data: string) => void): () => void;
+  onExit(terminalId: 'main' | 'drawer', callback: (result: { exitCode: number; signal?: number }) => void): () => void;
 };
