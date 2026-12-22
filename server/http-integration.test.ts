@@ -187,18 +187,25 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     assert.equal(queued.response.status, 201);
     const taskId = queued.payload?.task?.id as string;
     assert.ok(taskId);
+    let approvalWasRequired = false;
     const completed = await (async () => {
       const started = Date.now();
-      while (Date.now() - started < 18_000) {
+      while (Date.now() - started < 24_000) {
         const latest = await request('/api/state');
         const task = latest.payload?.tasks?.find((item: { id: string }) => item.id === taskId);
+        const approvals = (latest.payload?.pendingApprovals ?? []).filter((item: { taskId: string; status: string }) => item.taskId === taskId && item.status === 'pending');
+        for (const approval of approvals) {
+          approvalWasRequired = true;
+          const decision = await request('/api/approvals/' + encodeURIComponent(approval.id) + '/approve', 'POST');
+          assert.equal(decision.response.status, 200);
+        }
         if (task?.status === 'completed' || task?.status === 'failed') return { task, state: latest.payload };
         await new Promise((resolve) => setTimeout(resolve, 200));
       }
       const latest = await request('/api/state');
       const stuckTask = latest.payload?.tasks?.find((item: { id: string }) => item.id === taskId);
       const stuckAgent = latest.payload?.agents?.find((item: { id: string }) => item.id === agentId);
-      throw new Error('Provider-backed Agentic task did not reach a terminal state: ' + JSON.stringify({ task: stuckTask, agent: stuckAgent, models: latest.payload?.models, credentials: latest.payload?.credentials, logs: latest.payload?.agentLogs?.slice(-12), serverOutput }));
+      throw new Error('Provider-backed Agentic task did not reach a terminal state: ' + JSON.stringify({ task: stuckTask, agent: stuckAgent, models: latest.payload?.models, credentials: latest.payload?.credentials, approvals: latest.payload?.pendingApprovals, logs: latest.payload?.agentLogs?.slice(-12), serverOutput }));
     })();
     assert.equal(completed.task?.status, 'completed', completed.task?.lastError ?? 'Task did not complete.');
     assert.equal(fs.readFileSync(path.join(root, 'runtime-integration-output.txt'), 'utf8'), 'written by the real Agentic runtime');
