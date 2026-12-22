@@ -12,6 +12,7 @@ function spawnDetached(
   args: string[],
   cwd: string,
   env: NodeJS.ProcessEnv,
+  windowsHide = false,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const child = spawn(executable, args, {
@@ -19,7 +20,7 @@ function spawnDetached(
       env,
       detached: true,
       stdio: 'ignore',
-      windowsHide: false,
+      windowsHide,
     });
     child.once('error', reject);
     child.once('spawn', () => {
@@ -29,6 +30,36 @@ function spawnDetached(
   });
 }
 
+
+async function isDashboardHealthy(url: string): Promise<boolean> {
+  try {
+    const response = await fetch(new URL('/api/health', url), { signal: AbortSignal.timeout(1200) });
+    if (!response.ok) return false;
+    const payload = await response.json() as { ok?: unknown };
+    return payload.ok === true;
+  } catch {
+    return false;
+  }
+}
+
+async function ensureDashboardServer(env: NodeJS.ProcessEnv): Promise<string> {
+  const url = env.AGENTIC_DASHBOARD_URL || ('http://127.0.0.1:' + (env.PORT || '7331'));
+  if (await isDashboardHealthy(url)) return url;
+
+  const tsxCli = path.join(appRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+  if (!fs.existsSync(tsxCli)) throw new Error('Agentic server dependencies are missing. Complete npm install before launching the terminal.');
+  await spawnDetached(process.execPath, [tsxCli, path.join(appRoot, 'server.ts')], appRoot, {
+    ...env,
+    AGENTIC_DASHBOARD_URL: url,
+  }, true);
+
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < 30000) {
+    if (await isDashboardHealthy(url)) return url;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw new Error('The Agentic dashboard server did not become healthy at ' + url + '. Check whether the configured port is already in use.');
+}
 
 async function ensureElectronBinary(): Promise<void> {
   const electronPackagePath = path.join(appRoot, 'node_modules', 'electron', 'package.json');
@@ -64,13 +95,15 @@ async function ensureElectronBinary(): Promise<void> {
 export async function launchDesktopTerminal(): Promise<void> {
   const workspace = process.cwd();
   const env = { ...process.env, AGENTIC_WORKDIR: workspace };
+  const dashboardUrl = await ensureDashboardServer(env);
+  const launchEnv = { ...env, AGENTIC_DASHBOARD_URL: dashboardUrl };
   const builtMain = path.join(appRoot, 'out', 'main', 'index.js');
 
   await ensureElectronBinary();
 
   if (fs.existsSync(builtMain)) {
     const electronExecutable = require('electron') as string;
-    await spawnDetached(electronExecutable, [appRoot], appRoot, env);
+    await spawnDetached(electronExecutable, [appRoot], appRoot, launchEnv);
     return;
   }
 
@@ -79,5 +112,5 @@ export async function launchDesktopTerminal(): Promise<void> {
     throw new Error('Agentic Terminal dependencies are not installed. Run npm install, then try again.');
   }
 
-  await spawnDetached(process.execPath, [viteCli, 'dev'], appRoot, env);
+  await spawnDetached(process.execPath, [viteCli, 'dev'], appRoot, launchEnv);
 }
