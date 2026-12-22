@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { launchDesktopTerminal } from './terminal-launcher.ts';
+import { shouldLaunchDesktopTerminal } from './command-routing.ts';
 import {
   ALL_AGENT_LOG_KINDS,
   ALL_AGENT_ROLES,
@@ -370,11 +371,17 @@ async function main(): Promise<void> {
   const cmd = positionals[0];
   const sub = positionals[1];
 
-  if (!cmd) {
+  if (cmd === 'help' || flagBool(flags, 'help') || flagBool(flags, 'h')) {
+    printUsage();
+    return;
+  }
+  const terminalSession = process.env.AGENTIC_TERMINAL_SESSION === '1';
+  if (shouldLaunchDesktopTerminal(cmd, terminalSession)) {
+    if (cmd) process.stdout.write('Agentic commands run inside Agentic Terminal. Opened the terminal; re-enter your command there. Use "agentic doctor" for system troubleshooting.\\n');
     await launchDesktopTerminal();
     return;
   }
-  if (cmd === 'help' || flagBool(flags, 'help') || flagBool(flags, 'h')) {
+  if (!cmd) {
     printUsage();
     return;
   }
