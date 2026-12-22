@@ -40,7 +40,7 @@ test('local HTTP runtime and terminal-control routes enforce stateful behavior',
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agentic-http-integration-'));
   const artifactDirectory = path.join(root, '.agentic', 'artifacts');
   fs.mkdirSync(artifactDirectory, { recursive: true });
-  fs.writeFileSync(path.join(artifactDirectory, 'integration-note.md'), '# Artifact preview\\nCreated by the HTTP integration test.\\n', 'utf8');
+  fs.writeFileSync(path.join(artifactDirectory, 'integration-note.md'), '# Artifact preview\nCreated by the HTTP integration test.\n', 'utf8');
   const port = await reservePort();
   const baseUrl = 'http://127.0.0.1:' + port;
   const repositoryRoot = process.cwd();
