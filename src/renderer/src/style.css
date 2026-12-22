@@ -69,35 +69,25 @@ body{background:#11151C}
 @keyframes pip-hands-up{0%{transform:rotate(0)}30%,75%{transform:rotate(65deg)}100%{transform:rotate(0)}}
 @keyframes pip-wait{from{translate:0 0}to{translate:0 -3px}}
 @keyframes pip-jump{0%,100%{translate:0 0}32%,62%{translate:0 -15px}}
-.comms-drawer{width:0;flex:0 0 0;min-width:0;display:flex;flex-direction:column;overflow:hidden;background:#151B24;border-right:1px solid transparent;transition:flex-basis .2s ease,width .2s ease,border-color .2s ease}
-.comms-drawer.is-open{width:34%;flex:0 0 34%;border-right-color:#34404D;padding:18px 14px 14px}
-.comms-header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:2px 0 14px;border-bottom:1px solid #34404D}
-.comms-header strong{display:block;color:#F5A623;font:700 12px/1.4 "Cascadia Code",Consolas,monospace;letter-spacing:.08em}
-.comms-header small{display:block;margin-top:4px;color:#8994A3;font-size:10px;line-height:1.4}
-.comms-close{border:0;background:transparent;color:#8994A3;font-size:24px;line-height:1;cursor:pointer}
-.comms-close:hover{color:#F5A623}
-.comms-target-label{margin:14px 0 6px;color:#8994A3;font-size:10px;text-transform:uppercase;letter-spacing:.08em}
-.comms-target{width:100%;padding:9px 10px;border:1px solid #34404D;border-radius:6px;background:#1D2530;color:#E5E9F0;font:12px "Segoe UI",sans-serif;outline:none}
-.comms-target:focus,.comms-compose textarea:focus{border-color:#F5A623}
-.comms-messages{flex:1;min-height:0;overflow:auto;padding:14px 1px;display:flex;flex-direction:column;gap:10px}
-.comms-message{max-width:100%;padding:9px 10px;border:1px solid #34404D;border-radius:7px;background:#1D2530;overflow-wrap:anywhere}
-.comms-message small{display:block;color:#F5A623;font:700 9px/1.4 "Cascadia Code",Consolas,monospace;letter-spacing:.04em}
-.comms-message p{margin:5px 0 0;color:#E5E9F0;font-size:12px;line-height:1.5;white-space:pre-wrap}
-.comms-user{align-self:flex-end;background:#27313D;border-color:#46515D}
-.comms-user small{text-align:right;color:#FFD166}
-.comms-system{border-color:#754B2B;background:#2A211A}
-.comms-system small{color:#FFB84D}
-.comms-compose{padding-top:10px;border-top:1px solid #34404D}
-.comms-compose textarea{display:block;width:100%;resize:vertical;min-height:68px;max-height:180px;padding:10px;border:1px solid #34404D;border-radius:6px;background:#11151C;color:#E5E9F0;font:12px/1.5 "Segoe UI",sans-serif;outline:none}
-.comms-compose textarea::placeholder{color:#687483}
-.comms-compose-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px}
-.comms-compose-footer span{color:#8994A3;font-size:9px}
-.comms-compose-footer button{border:0;border-radius:5px;padding:7px 14px;background:#F5A623;color:#11151C;font-weight:700;cursor:pointer}
-.comms-compose-footer button:disabled{opacity:.5;cursor:wait}
-.comms-unread{position:absolute;left:16px;bottom:14px;z-index:20;padding:7px 10px;border:1px solid #F5A623;border-radius:6px;background:#1D2530;color:#FFD166;font:11px "Cascadia Code",Consolas,monospace;cursor:pointer;box-shadow:0 4px 16px #0008}
-.terminal-context-menu{position:fixed;z-index:1000;min-width:150px;padding:4px;border:1px solid #46515D;border-radius:6px;background:#1D2530;box-shadow:0 8px 22px #0008}
-.terminal-context-menu[hidden]{display:none}
-.terminal-context-menu button{display:block;width:100%;padding:8px;border:0;background:transparent;color:#E5E9F0;text-align:left;font:12px "Segoe UI",sans-serif;cursor:pointer}
-.terminal-context-menu button:hover{background:#27313D;color:#F5A623}
-@media(max-width:700px){.comms-drawer.is-open{width:44%;flex-basis:44%;padding:12px 9px}.comms-header small{font-size:9px}.comms-message p{font-size:11px}.comms-compose-footer span{display:none}}
-@media(prefers-reduced-motion:reduce){.agentic-mascot::before,.agentic-mascot::after,.mascot-pixels{animation:none!important}}
+
+.terminal-drawer{width:0;flex:0 0 0;min-width:0;display:flex;flex-direction:column;overflow:hidden;background:#151B24;border-right:1px solid transparent;transition:flex-basis .2s ease,width .2s ease,border-color .2s ease}
+.terminal-drawer.is-open{width:34%;flex:0 0 34%;border-right-color:#34404D;padding:14px 12px 12px}
+.terminal-drawer-bar{height:32px;flex:0 0 32px;display:flex;align-items:center;gap:9px;padding:0 2px 10px;border-bottom:1px solid #34404D;color:#F5A623;font:700 10px "Cascadia Code",Consolas,monospace;letter-spacing:.06em}
+.terminal-drawer-bar span{flex:1;min-width:0;color:#8994A3;font:10px "Segoe UI",sans-serif;letter-spacing:0}
+#drawer-terminal{flex:1;min-height:0;width:100%;overflow:hidden;padding-top:10px}
+#drawer-terminal .xterm{height:100%}
+@media(max-width:700px){.terminal-drawer.is-open{width:46%;flex-basis:46%;padding:10px 8px}.terminal-drawer-bar span{display:none}}
+/* Pip's arms begin inside the sprite edge and stay connected at the shoulders. */
+.agentic-mascot::before,.agentic-mascot::after{content:"";position:absolute;top:61px;width:14px;height:14px;background:#F5A623;z-index:2;image-rendering:pixelated;transform-origin:50% 10%;border:2px solid #8A4B18}
+.agentic-mascot::before{left:1px;border-right:0}.agentic-mascot::after{right:1px;border-left:0}
+.agentic-mascot.is-waiting::before,.agentic-mascot.is-waiting::after{opacity:1;top:54px;height:17px;animation:pip-wait 1.05s ease-in-out infinite alternate}
+.agentic-mascot.is-waiting::before{transform:rotate(-28deg)}.agentic-mascot.is-waiting::after{transform:rotate(28deg)}
+.agentic-mascot.mascot-idle-wave::after{opacity:1;top:49px;height:22px;animation:pip-wave .28s ease-in-out 5 alternate}
+.agentic-mascot.mascot-idle-wave::before{opacity:1;top:60px;height:14px;transform:rotate(-14deg)}
+.agentic-mascot.mascot-idle-jump .mascot-pixels{animation:pip-jump 1.05s cubic-bezier(.2,.8,.25,1)}
+.agentic-mascot.mascot-idle-jump::before,.agentic-mascot.mascot-idle-jump::after{opacity:1;top:43px;height:20px;animation:pip-hands-up 1.05s ease-out}
+.agentic-mascot.is-waiting .mascot-pixels{animation:mascot-think 1.4s ease-in-out infinite}
+@keyframes pip-wave{from{transform:rotate(12deg)}to{transform:rotate(68deg)}}
+@keyframes pip-hands-up{0%{transform:rotate(0)}30%,75%{transform:rotate(62deg)}100%{transform:rotate(0)}}
+@keyframes pip-wait{from{translate:0 0}to{translate:0 -2px}}
+@keyframes pip-jump{0%,100%{translate:0 0}32%,62%{translate:0 -15px}}
