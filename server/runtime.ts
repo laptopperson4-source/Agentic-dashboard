@@ -179,12 +179,12 @@ class AgentRuntime {
     if (!agent.currentTaskId || !['thinking', 'working', 'researching', 'testing', 'waiting'].includes(agent.status)) {
       return { queued: false, message: 'The selected agent is not currently executing a task. Start or assign work before sending a live directive.' };
     }
-    const queue = this.pendingTerminalInstructions.get(agentId) ?? [];
+    const queue = this.pendingTerminalInstructions.get(agent.id) ?? [];
     if (queue.length >= 8) return { queued: false, message: 'This agent already has eight queued terminal directives. Wait for its next step before adding more.' };
     queue.push({ taskId: agent.currentTaskId, message: message.slice(0, 12000) });
-    this.pendingTerminalInstructions.set(agentId, queue);
-    store.recordAgentLog({ agentId, taskId: agent.currentTaskId, kind: 'system', summary: 'Terminal directive queued for next model turn', content: message.slice(0, 2000) });
-    store.recordActivity({ type: 'agent.updated', summary: 'Terminal directive queued for ' + agent.name, detail: 'Will be applied at the next model-turn boundary.', agentId, taskId: agent.currentTaskId });
+    this.pendingTerminalInstructions.set(agent.id, queue);
+    store.recordAgentLog({ agentId: agent.id, taskId: agent.currentTaskId, kind: 'system', summary: 'Terminal directive queued for next model turn', content: message.slice(0, 2000) });
+    store.recordActivity({ type: 'agent.updated', summary: 'Terminal directive queued for ' + agent.name, detail: 'Will be applied at the next model-turn boundary.', agentId: agent.id, taskId: agent.currentTaskId });
     store.commit();
     return { queued: true, agentName: agent.name };
   }
@@ -246,8 +246,20 @@ class AgentRuntime {
     if (task.status === 'queued') {
       const now = new Date().toISOString();
       task.status = 'failed'; task.lastError = 'Cancelled before dispatch.'; task.completedAt = now; task.updatedAt = now;
-      store.recordAgentLog({ agentId: task.assignedAgentId ?? 'system', taskId: task.id, kind: 'system', summary: 'Queued task cancelled before dispatch' });
-      store.recordActivity({ type: 'task.failed', severity: 'warning', summary: 'Cancelled queued task: ' + task.title, taskId: task.id });
+      store.releaseWorkspaceLocks(task.id);
+      const assignedAgent = state.agents.find((item) => item.id === task.assignedAgentId);
+      if (assignedAgent) {
+        const history = assignedAgent.taskHistory.find((item) => item.taskId === task.id);
+        if (history) { history.status = 'failed'; history.endedAt = now; }
+        if (assignedAgent.currentTaskId === task.id) {
+          assignedAgent.currentTaskId = null;
+          if (assignedAgent.status === 'idle') assignedAgent.lastAction = 'Cancelled before dispatch: ' + task.title;
+          assignedAgent.lastActivityAt = now;
+          assignedAgent.updatedAt = now;
+        }
+      }
+      store.recordAgentLog({ agentId: assignedAgent?.id ?? 'system', taskId: task.id, kind: 'system', summary: 'Queued task cancelled before dispatch' });
+      store.recordActivity({ type: 'task.failed', severity: 'warning', summary: 'Cancelled queued task: ' + task.title, taskId: task.id, agentId: assignedAgent?.id ?? null });
       store.commit();
       return { requested: true, completed: true, message: 'Queued task cancelled.' };
     }
@@ -742,6 +754,7 @@ class AgentRuntime {
                   mimeType: audioPart.mimeType,
                   allowLoopback: state.settings.security.allowCustomLoopbackEndpoints,
                   timeoutMs: Math.max(60_000, state.settings.runtime.requestTimeoutSeconds * 1000),
+                  signal: params.signal,
                 });
 
                 credential.requestCount += 1;
@@ -844,6 +857,7 @@ class AgentRuntime {
               ],
               allowLoopback: state.settings.security.allowCustomLoopbackEndpoints,
               timeoutMs: Math.max(60_000, state.settings.runtime.requestTimeoutSeconds * 1000),
+              signal: params.signal,
             });
 
             visionCredential.requestCount += 1;
@@ -1015,6 +1029,7 @@ class AgentRuntime {
         messages,
         allowLoopback: params.allowLoopback,
         timeoutMs: params.timeoutMs,
+        signal: params.signal,
       });
       if (!last.ok || !last.text) {
         return {
