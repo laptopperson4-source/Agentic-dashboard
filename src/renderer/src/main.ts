@@ -98,7 +98,6 @@ const mascotTimer = mascotMotion.matches ? undefined : window.setInterval(() => 
   drawMascot(mascotFrame);
   mascot.classList.toggle('mascot-blink');
 }, 720);
-let mascotHasActiveAgent = false;
 
 const fit = new FitAddon();
 terminal.loadAddon(fit);
