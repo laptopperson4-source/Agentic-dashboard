@@ -35,7 +35,7 @@ body{background:#11151C}
 @media(prefers-reduced-motion:reduce){.agentic-mascot,.mascot-pixels,.mascot-bubble{animation:none!important;transition:none!important}}
 
 /* Pip's complete cream eye shapes track the pointer. */
-.mascot-pixels{position:relative}
+ .mascot-pixels{position:relative;z-index:1}
 .mascot-eyes{position:absolute;inset:0;pointer-events:none}
 .mascot-eye{position:absolute;left:42px;top:35px;width:14px;height:14px;background:#FFF0C2;image-rendering:pixelated;transform:translate(0,0);will-change:transform}
 .mascot-eye+.mascot-eye{left:70px}
@@ -54,9 +54,9 @@ body{background:#11151C}
 
 /* Pip's gestures are local to his sprite; the top-right anchor never moves. */
 .agentic-mascot{transform:none!important}
-.agentic-mascot::before,.agentic-mascot::after{content:"";position:absolute;top:67px;width:8px;height:20px;background:#F5A623;transform-origin:50% 100%;opacity:0;image-rendering:pixelated}
-.agentic-mascot::before{left:18px}
-.agentic-mascot::after{right:18px}
+ .agentic-mascot::before,.agentic-mascot::after{content:"";position:absolute;top:67px;width:8px;height:20px;background:#F5A623;transform-origin:50% 100%;opacity:0;image-rendering:pixelated;z-index:2}
+.agentic-mascot::before{left:-8px}
+.agentic-mascot::after{right:-8px}
 .agentic-mascot.is-waiting::before,.agentic-mascot.is-waiting::after{opacity:1;top:57px;height:23px;animation:pip-wait 1.05s ease-in-out infinite alternate}
 .agentic-mascot.is-waiting::before{transform:rotate(-34deg)}
 .agentic-mascot.is-waiting::after{transform:rotate(34deg)}
