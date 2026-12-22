@@ -57,7 +57,7 @@ type AgentActivitySnapshot = {
   pendingApprovals?: Array<{ id: string; summary: string; target?: string; reason?: string; agentName?: string; status: string }>;
   agents?: Array<{ id: string; name: string; role?: string; status: string; assignedModelId?: string | null; inputTokens?: number; outputTokens?: number; executionDurationMs?: number; lastAction?: string; currentTaskId?: string | null }>;
   tasks?: Array<{ id: string; title: string; status: string }>;
-  agentLogs?: Array<{ id: string; agentId: string; kind: string; summary: string; content?: string | null }>;
+  agentLogs?: Array<{ id: string; agentId: string; kind: string; summary: string; content?: string | null; metadata?: Record<string, string | number | boolean | null> | null }>;
   agentMessages?: Array<{ id: string; fromAgentId: string; kind: string; content: string }>;
 };
 let activityInitialized = false;
