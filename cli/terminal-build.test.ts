@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
-import { isTerminalBuildStale } from './terminal-build.ts';
+import test, { type TestContext } from 'node:test';
+import { collectTerminalBuildSources, isTerminalBuildStale } from './terminal-build.ts';
 
-function fixture(t: test.TestContext): { root: string; file: (name: string, timestamp: number) => string } {
+function fixture(t: TestContext): { root: string; file: (name: string, timestamp: number) => string } {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agentic-terminal-build-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   return {
