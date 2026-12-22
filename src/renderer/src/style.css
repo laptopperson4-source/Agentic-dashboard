@@ -12,8 +12,17 @@ body{background:#11151C}
 .xterm-selection div{background:#F5A62344!important}
 @media(max-width:700px){.terminal-stage{padding:18px 14px}}
 
-/* Floating 8-bit crab mascot: stays outside the PTY stream. */
+/* Floating illustrated pixel mascot, separate from the PTY surface. */
 .terminal-stage{position:relative}
-.agentic-mascot{position:absolute;top:24px;right:34px;z-index:5;margin:0;padding:10px 14px;color:#F5A623;background:rgba(29,37,48,.78);border:1px solid #34404D;border-radius:8px;font:700 13px/1.18 "Cascadia Mono",Consolas,monospace;white-space:pre;letter-spacing:.02em;text-shadow:0 0 10px rgba(245,166,35,.28);pointer-events:none;user-select:none;min-width:116px;text-align:center}
-@media(max-width:700px){.agentic-mascot{top:12px;right:14px;padding:7px 9px;font-size:11px;opacity:.88}}
-@media(prefers-reduced-motion:reduce){.agentic-mascot{animation:none}}
+.agentic-mascot{position:absolute;top:24px;right:30px;z-index:5;display:flex;flex-direction:column;align-items:center;gap:7px;padding:12px 13px 9px;background:linear-gradient(160deg,rgba(39,49,61,.94),rgba(17,21,28,.94));border:1px solid #46515D;border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.28),inset 0 1px rgba(255,255,255,.05);pointer-events:none;user-select:none;transform:translateY(0);transition:transform .18s ease}
+.agentic-mascot.mascot-bob{transform:translateY(-3px)}
+.mascot-pixels{display:grid;grid-template-columns:repeat(18,7px);grid-auto-rows:7px;gap:0;image-rendering:pixelated;filter:drop-shadow(0 3px 5px rgba(245,166,35,.16))}
+.mascot-pixels i{display:block;width:7px;height:7px}
+.pixel-deep{background:#8A4B18}
+.pixel-amber{background:#F5A623}
+.pixel-gold{background:#FFD166}
+.pixel-light{background:#FFF0C2}
+.pixel-rust{background:#D97732}
+.mascot-wordmark{font:700 9px/1 "Cascadia Code",Consolas,monospace;letter-spacing:.2em;color:#F5A623;text-shadow:0 0 8px rgba(245,166,35,.25)}
+@media(max-width:700px){.agentic-mascot{top:12px;right:14px;padding:8px 9px 7px}.mascot-pixels{grid-template-columns:repeat(18,5px);grid-auto-rows:5px}.mascot-pixels i{width:5px;height:5px}}
+@media(prefers-reduced-motion:reduce){.agentic-mascot{transition:none}}
