@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer } from 'electron';
 
 contextBridge.exposeInMainWorld('agenticTerminal', {
   getShells: () => ipcRenderer.invoke('terminal:shells'),
+  clipboardRead: () => ipcRenderer.invoke('terminal:clipboard:read') as Promise<string>,
+  clipboardWrite: (value: string) => ipcRenderer.invoke('terminal:clipboard:write', value),
   getAgentActivity: () => ipcRenderer.invoke('agentic:activity:get'),
   request: (path: string, method?: string, body?: unknown) => ipcRenderer.invoke('agentic:request', path, method, body),
   onAgentActivity: (callback: (snapshot: unknown) => void) => {
@@ -29,6 +31,8 @@ export type AgenticTerminalApi = {
   getAgentActivity(): Promise<unknown>;
   request(path: string, method?: string, body?: unknown): Promise<unknown>;
   onAgentActivity(callback: (snapshot: unknown) => void): () => void;
+  clipboardRead(): Promise<string>;
+  clipboardWrite(value: string): Promise<void>;
   getShells(): Promise<Array<{ id: string; label: string }>>;
   start(shellId: string, cols: number, rows: number): Promise<{ shell: string; cwd: string }>;
   write(data: string): void;
