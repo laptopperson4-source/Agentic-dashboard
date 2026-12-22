@@ -112,5 +112,5 @@ export async function launchDesktopTerminal(): Promise<void> {
     throw new Error('Agentic Terminal dependencies are not installed. Run npm install, then try again.');
   }
 
-  await spawnDetached(process.execPath, [viteCli, 'dev'], appRoot, launchEnv);
+  await spawnDetached(process.execPath, [viteCli, 'dev'], appRoot, launchEnv, true);
 }
