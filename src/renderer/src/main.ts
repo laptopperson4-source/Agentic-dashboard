@@ -60,6 +60,7 @@ type AgentActivitySnapshot = {
   tasks?: Array<{ id: string; title: string; status: string; dispatchReason?: string | null; attemptCount?: number; maxAttempts?: number; lastError?: string | null }>;
   agentLogs?: Array<{ id: string; agentId: string; taskId?: string | null; kind: string; summary: string; content?: string | null; metadata?: Record<string, string | number | boolean | null> | null }>;
   agentMessages?: Array<{ id: string; fromAgentId: string; kind: string; content: string }>;
+  activity?: Array<{ id: string; type: string; summary: string; detail?: string | null }>;
 };
 let activityInitialized = false;
 let lastAgentSnapshot: AgentActivitySnapshot | null = null;
@@ -67,6 +68,7 @@ let disposeAgentActivity: (() => void) | undefined;
 const seenLogIds = new Set<string>();
 const seenMessageIds = new Set<string>();
 const seenApprovalIds = new Set<string>();
+const seenActivityIds = new Set<string>();
 const lastAgentStates = new Map<string, string>();
 const lastTaskStates = new Map<string, string>();
 
@@ -98,10 +100,13 @@ function consumeAgentActivity(value: unknown): void {
   const logs = Array.isArray(snapshot.agentLogs) ? snapshot.agentLogs : [];
   const messages = Array.isArray(snapshot.agentMessages) ? snapshot.agentMessages : [];
   const approvals = Array.isArray(snapshot.pendingApprovals) ? snapshot.pendingApprovals : [];
+  const activities = Array.isArray(snapshot.activity) ? snapshot.activity : [];
   if (!activityInitialized) {
     for (const log of logs) seenLogIds.add(log.id);
     for (const message of messages) seenMessageIds.add(message.id);
     for (const approval of approvals) seenApprovalIds.add(approval.id);
+  for (const activity of activities) seenActivityIds.add(activity.id);
+    for (const activity of activities) seenActivityIds.add(activity.id);
     for (const agent of agents) lastAgentStates.set(agent.id, agent.status);
     for (const task of tasks) lastTaskStates.set(task.id, task.status);
     activityInitialized = true;
@@ -110,9 +115,15 @@ function consumeAgentActivity(value: unknown): void {
   const freshLogs = logs.filter((log) => !seenLogIds.has(log.id));
   const freshMessages = messages.filter((message) => !seenMessageIds.has(message.id));
   const freshApprovals = approvals.filter((approval) => approval.status === 'pending' && !seenApprovalIds.has(approval.id));
+  const freshActivities = activities.filter((activity) => !seenActivityIds.has(activity.id));
   for (const log of logs) seenLogIds.add(log.id);
   for (const message of messages) seenMessageIds.add(message.id);
   for (const approval of approvals) seenApprovalIds.add(approval.id);
+  for (const activity of freshActivities) {
+    if (activity.summary.startsWith('Artifact written: ')) {
+      terminal.writeln('\x1b[38;2;245;166;35m[ARTIFACT] ' + cleanDialogue(activity.summary, 220) + '\x1b[0m');
+    }
+  }
   for (const agent of agents) {
     const previous = lastAgentStates.get(agent.id);
     if (previous !== undefined && previous !== agent.status) {
