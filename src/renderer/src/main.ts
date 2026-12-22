@@ -278,6 +278,7 @@ async function runSlashCommand(raw: string): Promise<void> {
         printLine('  /pause                Pause dispatch of queued tasks');
         printLine('  /resume               Resume queued-task dispatch');
         printLine('  /inject <agent-id> <message> Queue a directive for an active agent');
+        printLine('  /cancel <task-id>      Cancel a task that is still queued');
         printLine('  /artifacts [folder]    Browse .agentic/artifacts');
         printLine('  /preview <file>        Preview an artifact file');
         printLine('  Other input is sent to the real system shell.');
@@ -372,9 +373,14 @@ async function runSlashCommand(raw: string): Promise<void> {
         }
         break;
       }
-      case '/stop':
-        printLine('Per-agent cancellation is not yet available; no running work was interrupted. Use /pause to stop new queued tasks.');
+      case '/cancel':
+      case '/stop': {
+        if (!args) { printLine('Usage: /cancel <queued-task-id>. Running tasks are not force-stopped.'); break; }
+        const result = await bridge?.request('/api/terminal/cancel', 'POST', { taskId: args }) as { cancelled?: boolean; state?: string; message?: string; error?: string };
+        if (result?.cancelled) printLine('Runtime confirmed cancellation of queued task ' + args + '.');
+        else printLine('No cancellation reported: ' + (result?.message || result?.error || 'Runtime did not confirm the request.'));
         break;
+      }
       default:
         printLine('Unknown Agentic command: ' + command + '. Type /help. Shell commands do not begin with /.');
     }
