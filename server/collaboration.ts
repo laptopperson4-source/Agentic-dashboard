@@ -74,7 +74,9 @@ export function acknowledgeAgentMessage(messages: AgentMessageRecord[], messageI
   const message = messages.find((item) => item.id === messageId);
   const note = usageNote.trim();
   const correctTask = !message?.toTaskId || message.toTaskId === recipientTaskId;
-  if (!message || !recipientAgentId || message.toAgentId !== recipientAgentId || !correctTask || message.deliveryStatus !== 'delivered' || note.length < 12) return false;
+  if (!message || !recipientAgentId || message.toAgentId !== recipientAgentId || !correctTask || note.length < 12) return false;
+  if (message.deliveryStatus === 'acknowledged') return true;
+  if (message.deliveryStatus !== 'delivered') return false;
   message.deliveryStatus = 'acknowledged';
   message.acknowledgedAt = acknowledgedAt;
   message.acknowledgementNote = note.slice(0, 1000);

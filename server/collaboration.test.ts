@@ -232,7 +232,9 @@ test('only the addressed agent can acknowledge a direct message and acknowledgem
   assert.equal(messages[0].deliveredAt, '2026-01-01T00:00:01Z', 'first delivery timestamp is preserved');
   assert.equal(messages[0].acknowledgedAt, '2026-01-01T00:00:02Z');
   assert.equal(messages[0].acknowledgementNote, 'Applied the API contract in my implementation.');
-  assert.equal(acknowledgeAgentMessage(messages, 'direct-1', 'agent-b', '2026-01-01T00:00:03Z', 'Another later usage note.'), false);
+  assert.equal(acknowledgeAgentMessage(messages, 'direct-1', 'agent-b', '2026-01-01T00:00:03Z', 'Another later usage note.'), true, 'repeated acknowledgement is idempotent');
+  assert.equal(messages[0].acknowledgedAt, '2026-01-01T00:00:02Z', 'first acknowledgement timestamp is preserved');
+  assert.equal(messages[0].acknowledgementNote, 'Applied the API contract in my implementation.', 'first usage note is preserved');
 });
 
 
