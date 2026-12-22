@@ -14,9 +14,9 @@ test('initializes hidden artifact, scratch and handoff folders and ignores the w
     assert.ok(fs.statSync(workspace.artifactsDir).isDirectory());
     assert.ok(fs.statSync(workspace.scratchDir).isDirectory());
     assert.ok(fs.statSync(workspace.handoffsDir).isDirectory());
-    assert.match(fs.readFileSync(path.join(root, '.gitignore'), 'utf8'), /\\.agentic\\//);
+    assert.match(fs.readFileSync(path.join(root, '.gitignore'), 'utf8'), /\.agentic\//);
     initializeAgenticWorkspace(root);
-    assert.equal((fs.readFileSync(path.join(root, '.gitignore'), 'utf8').match(/\\.agentic\\//g) ?? []).length, 1);
+    assert.equal((fs.readFileSync(path.join(root, '.gitignore'), 'utf8').match(/\.agentic\//g) ?? []).length, 1);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
