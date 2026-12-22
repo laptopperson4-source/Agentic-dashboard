@@ -8,6 +8,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
+import { launchTerminalPreview } from './terminal-ui.ts';
 import {
   ALL_AGENT_LOG_KINDS,
   ALL_AGENT_ROLES,
@@ -369,7 +370,11 @@ async function main(): Promise<void> {
   const cmd = positionals[0];
   const sub = positionals[1];
 
-  if (!cmd || cmd === 'help' || flagBool(flags, 'help') || flagBool(flags, 'h')) {
+  if (!cmd) {
+    await launchTerminalPreview();
+    return;
+  }
+  if (cmd === 'help' || flagBool(flags, 'help') || flagBool(flags, 'h')) {
     printUsage();
     return;
   }
