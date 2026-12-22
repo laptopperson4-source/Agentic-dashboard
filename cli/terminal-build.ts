@@ -30,7 +30,7 @@ export function collectTerminalBuildSources(appRoot: string): string[] {
   };
   for (const directory of sourceRoots) visit(directory);
 
-  for (const relativePath of ['electron.vite.config.ts', 'package.json']) {
+  for (const relativePath of ['electron.vite.config.ts', 'tsconfig.json', 'package.json']) {
     const absolutePath = path.join(appRoot, relativePath);
     if (fs.existsSync(absolutePath)) files.push(absolutePath);
   }
