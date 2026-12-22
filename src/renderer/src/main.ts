@@ -438,9 +438,8 @@ async function copyTerminalSelection(): Promise<void> {
 terminal.attachCustomKeyEventHandler((event) => {
   if (event.type !== 'keydown') return true;
   const key = event.key.toLowerCase();
-  if (event.ctrlKey && event.shiftKey && key === 'c') {
-    if (terminal.hasSelection()) void copyTerminalSelection();
-    event.preventDefault(); return false;
+  if (event.ctrlKey && event.shiftKey && key === 'c' && terminal.hasSelection()) {
+    void copyTerminalSelection(); event.preventDefault(); event.stopPropagation(); return false;
   }
   if (event.ctrlKey && event.shiftKey && key === 'v') {
     void bridge?.clipboardRead().then((value) => { if (value) bridge?.write(value); });
@@ -578,6 +577,7 @@ async function sendCommsMessage(): Promise<void> {
 }
 window.addEventListener('keydown', (event) => {
   if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'c') {
+    if (terminal.hasSelection()) { void copyTerminalSelection(); event.preventDefault(); event.stopPropagation(); return; }
     event.preventDefault(); event.stopPropagation(); toggleComms(); return;
   }
   if (event.ctrlKey && !event.shiftKey && event.key.toLowerCase() === 'b') {
