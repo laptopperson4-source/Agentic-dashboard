@@ -195,7 +195,7 @@ class AgentRuntime {
     messages.push({ role: 'user', content: 'USER DIRECTIVE(S) FROM AGENTIC COMMS — incorporate these into your next actions while preserving your assigned role, safety rules and project permissions:\n' + queue.map((item, index) => (index + 1) + '. ' + item).join('\n') + '\nAcknowledge the context update in your next concise status/tool step.' });
     const agent = store.getState().agents.find((item) => item.id === agentId);
     if (agent) {
-      store.recordAgentLog({ agentId, taskId: agent.currentTaskId, kind: 'system', summary: 'Applied queued terminal directive at model-turn boundary' });
+      store.recordAgentLog({ agentId, taskId: agent.currentTaskId, kind: 'system', summary: 'Context updated from chat' });
       store.commit();
     }
   }
