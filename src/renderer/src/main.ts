@@ -506,6 +506,7 @@ function attachPane(instance:Terminal,pane:'main'|'drawer',element:HTMLElement):
  element.addEventListener('contextmenu',event=>{event.preventDefault();contextMenu.style.left=Math.min(event.clientX,window.innerWidth-180)+'px';contextMenu.style.top=Math.min(event.clientY,window.innerHeight-90)+'px';contextMenu.hidden=false;});
  instance.attachCustomKeyEventHandler(event=>{
   if(event.type!=='keydown')return true;const key=event.key.toLowerCase();
+  if(event.ctrlKey&&event.shiftKey&&key==='a'){openArtifactPanel();event.preventDefault();event.stopPropagation();return false;}
   if(event.ctrlKey&&event.shiftKey&&key==='c'){if(instance.hasSelection())void bridge?.clipboardWrite(instance.getSelection());else toggleDrawer();event.preventDefault();event.stopPropagation();return false;}
   if(event.ctrlKey&&!event.shiftKey&&key==='b'){toggleDrawer();event.preventDefault();event.stopPropagation();return false;}
   if(event.ctrlKey&&event.shiftKey&&key==='v'){pasteIntoActiveTerminal();event.preventDefault();return false;}
