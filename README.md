@@ -76,6 +76,26 @@ npm run agentic -- work list
 
 Set `AGENTIC_URL` to use a different server URL. `AGENTIC_API_TOKEN` is automatically sent by the CLI when configured.
 
+### Interactive Agentic Terminal
+
+When the desktop terminal opens, use these commands inside the Agentic Terminal (not in the parent PowerShell window):
+
+| Command | Purpose |
+|---|---|
+| \`/chat <agent-id\|name\|role> <message>\` | Message one configured agent using its assigned model |
+| \`/team <message>\` | Ask one available agent per core role |
+| \`/history <agent-id>\` | Read the saved direct conversation with an agent |
+| \`/inject <agent-id> <message>\` | Queue a directive for an active agent's next model turn |
+| \`/pause\` / \`/resume\` | Pause or resume queued-task dispatch |
+| \`/cancel <task-id>\` | Request safe cancellation of a queued or running task |
+| \`/artifacts [folder]\` | Browse the hidden \`.agentic/artifacts\` workspace |
+| \`/preview <file>\` | Preview supported text, source-code, Markdown and Mermaid source files |
+| \`/shell restart\` | Restart the primary shell after it exits |
+
+Direct conversations use the selected agent's assigned model and are stored in a separate terminal thread. They do not alter agent roles, model assignments or task priorities. Team messages are routed to one available agent per core role. Cancellation is runtime-confirmed; an active provider request is aborted and the runtime reports completion only after its cancellation boundary has unwound. Artifact browsing is read-only and restricted to \`.agentic/artifacts\`.
+
+
+
 ### Web search provider
 
 For higher-relevance agent research, set `TAVILY_API_KEY` in the project-root `.env` file. Tavily's free Researcher plan currently includes 1,000 API credits per month and does not require a credit card. Agentic uses the basic search depth by default and does not request generated answers or full-page extraction. Without this key, search falls back to DuckDuckGo HTML and Bing RSS; those public endpoints may be rate-limited, and Agentic now rejects weak matches rather than returning unrelated pages. Never commit the real `.env` file or API key.
