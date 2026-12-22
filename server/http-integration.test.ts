@@ -59,8 +59,6 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
   const serverEntry = path.join(repositoryRoot, 'server.ts');
   let mode: 'answer' | 'tool' | 'hang' | 'tool-then-hang' = 'answer';
   let toolCalls = 0;
-  let resolveHangingRequest: (() => void) | undefined;
-  let hangingRequestStarted = new Promise<void>((resolve) => { resolveHangingRequest = resolve; });
   let hangingStarted = false;
   let observedAbort = false;
   let directiveWasApplied = false;
@@ -79,7 +77,6 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
         const shouldHang = mode === 'hang' || (mode === 'tool-then-hang' && toolCalls > 0);
         if (shouldHang) {
           hangingStarted = true;
-          resolveHangingRequest?.();
           res.on('close', () => { if (!res.writableEnded) observedAbort = true; });
           return;
         }
@@ -273,7 +270,6 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     toolCalls = 0;
     hangingStarted = false;
     observedAbort = false;
-    hangingRequestStarted = new Promise<void>((resolve) => { resolveHangingRequest = resolve; });
     const cancelQueued = await request('/api/tasks', 'POST', {
       title: 'Provider cancellation integration test',
       description: 'Write a file, wait for the following provider turn, then cancel that active turn.',
