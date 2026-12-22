@@ -107,7 +107,7 @@ function ensureTerminalBuild(): void {
     throw new Error('The Agentic Terminal build is missing or out of date, and electron-vite is unavailable. Run npm install and try again.');
   }
 
-  process.stdout.write('[Agentic] Terminal build is missing or out of date. Rebuilding the desktop interface...\\n');
+  process.stdout.write('[Agentic] Terminal build is missing or out of date. Rebuilding the desktop interface...\n');
   const result = spawnSync(process.execPath, [viteCli, 'build'], {
     cwd: appRoot,
     stdio: 'inherit',
