@@ -74,3 +74,25 @@ test('the oldest required output determines whether the build is complete', (t) 
   ];
   assert.equal(isTerminalBuildStale([source], outputs), true);
 });
+test('source discovery includes the renderer shared modules and Electron build config', (t) => {
+  const f = fixture(t);
+  const appRoot = path.join(f.root, 'app');
+  for (const relative of [
+    'src/main/index.ts',
+    'src/preload/index.ts',
+    'src/renderer/src/main.ts',
+    'src/shared/terminal-chat.ts',
+    'electron.vite.config.ts',
+    'package.json',
+  ]) f.file(path.join('app', relative), 10_000);
+
+  const sources = collectTerminalBuildSources(appRoot);
+  for (const relative of [
+    'src/main/index.ts',
+    'src/preload/index.ts',
+    'src/renderer/src/main.ts',
+    'src/shared/terminal-chat.ts',
+    'electron.vite.config.ts',
+    'package.json',
+  ]) assert.ok(sources.includes(path.join(appRoot, relative)), relative + ' should be a build input');
+});
