@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runAudioTranscriptionCall } from './providers.ts';
+import { runAgentCompletionCall, runAudioTranscriptionCall } from './providers.ts';
 
 const base = {
   provider: 'groq' as const,
