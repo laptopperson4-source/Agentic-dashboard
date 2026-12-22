@@ -229,7 +229,7 @@ function consumeAgentActivity(value: unknown): void {
     }
     for (const message of freshMessages) {
       if (message.kind === 'result' || message.kind === 'answer') {
-        appendCommsMessage('assistant', cleanDialogue(message.content), (byId.get(message.fromAgentId) ?? 'AGENT').toUpperCase());
+        terminal.writeln('\x1b[38;2;245;166;35m[' + (byId.get(message.fromAgentId) ?? 'AGENT').toUpperCase() + '] ' + cleanDialogue(message.content) + '\x1b[0m');
       }
     }
     const spokenLog = freshLogs.find((log) => log.kind === 'message' || log.kind === 'output');
