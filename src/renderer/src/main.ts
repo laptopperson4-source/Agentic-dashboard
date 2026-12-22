@@ -293,7 +293,7 @@ function safeTerminalLine(value: string): string {
 }
 
 function printCommandError(error: unknown): void {
-  printLine('\x1b[38;2;255;92;103m[Agentic] ' + (error instanceof Error ? error.message : String(error)) + '\x1b[0m');
+  printLine('\x1b[38;2;255;92;103m[Agentic] ' + safeTerminalLine(error instanceof Error ? error.message : String(error)) + '\x1b[0m');
 }
 function currentSnapshot(): AgentActivitySnapshot { return lastAgentSnapshot ?? {}; }
 async function runSlashCommand(raw: string): Promise<void> {
@@ -390,7 +390,7 @@ async function runSlashCommand(raw: string): Promise<void> {
           printLine('');
           printLine('\\x1b[1;38;2;245;166;35m[' + answer.agentName + ' · ' + answer.role + ']\\x1b[0m  ' + answer.model);
           if (answer.ok) for (const line of answer.answer.split(/\r?\n/)) printLine(safeTerminalLine(line));
-          else printLine('\\x1b[38;2;255;92;103m' + (answer.error || 'Agent could not answer.') + '\\x1b[0m');
+          else printLine('\\x1b[38;2;255;92;103m' + safeTerminalLine(answer.error || 'Agent could not answer.') + '\\x1b[0m');
         }
         break;
       }
