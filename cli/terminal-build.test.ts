@@ -94,6 +94,7 @@ test('source discovery includes the renderer shared modules and Electron build c
     'src/renderer/src/main.ts',
     'src/shared/terminal-chat.ts',
     'electron.vite.config.ts',
+    'tsconfig.json',
     'package.json',
   ]) assert.ok(sources.includes(path.join(appRoot, relative)), relative + ' should be a build input');
 });
