@@ -57,11 +57,13 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
   const repositoryRoot = process.cwd();
   const tsxCli = path.join(repositoryRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs');
   const serverEntry = path.join(repositoryRoot, 'server.ts');
-  let mode: 'answer' | 'tool' | 'hang' = 'answer';
+  let mode: 'answer' | 'tool' | 'hang' | 'tool-then-hang' = 'answer';
   let toolCalls = 0;
   let resolveHangingRequest: (() => void) | undefined;
   let hangingRequestStarted = new Promise<void>((resolve) => { resolveHangingRequest = resolve; });
+  let hangingStarted = false;
   let observedAbort = false;
+  let directiveWasApplied = false;
   const provider = createServer((req, res) => {
     if (req.method === 'GET' && req.url === '/v1/models') {
       res.writeHead(200, { 'content-type': 'application/json' });
@@ -69,22 +71,37 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
       return;
     }
     if (req.method === 'POST' && req.url === '/v1/chat/completions') {
-      if (mode === 'hang') {
-        req.resume();
-        resolveHangingRequest?.();
-        res.on('close', () => { if (!res.writableEnded) observedAbort = true; });
-        return;
-      }
-      const content = mode === 'tool'
-        ? (toolCalls++ === 0
-          ? JSON.stringify({ type: 'tool', name: 'write_file', path: 'runtime-integration-output.txt', content: 'written by the real Agentic runtime' })
-          : 'The file write completed and the provider turn returned successfully.')
-        : 'Direct message answered by the mock assigned model.';
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({
-        choices: [{ message: { role: 'assistant', content } }],
-        usage: { prompt_tokens: 18, completion_tokens: 12, total_tokens: 30 },
-      }));
+      let requestBody = '';
+      req.setEncoding('utf8');
+      req.on('data', (chunk: string) => { requestBody += chunk; });
+      req.on('end', () => {
+        const request = JSON.parse(requestBody || '{}') as { messages?: Array<{ content?: string }> };
+        const shouldHang = mode === 'hang' || (mode === 'tool-then-hang' && toolCalls > 0);
+        if (shouldHang) {
+          hangingStarted = true;
+          resolveHangingRequest?.();
+          res.on('close', () => { if (!res.writableEnded) observedAbort = true; });
+          return;
+        }
+        let content: string;
+        if (mode === 'tool' || mode === 'tool-then-hang') {
+          const callIndex = toolCalls++;
+          if (callIndex === 0) {
+            const targetPath = mode === 'tool' ? 'runtime-integration-output.txt' : 'cancel-integration-output.txt';
+            content = JSON.stringify({ type: 'tool', name: 'write_file', path: targetPath, content: 'written by the real Agentic runtime' });
+          } else {
+            if (request.messages?.some((item) => (item.content ?? '').includes('INTEGRATION DIRECTIVE FOR NEXT TURN'))) directiveWasApplied = true;
+            content = 'The file write completed and the provider turn returned successfully.';
+          }
+        } else {
+          content = 'Direct message answered by the mock assigned model.';
+        }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({
+          choices: [{ message: { role: 'assistant', content } }],
+          usage: { prompt_tokens: 18, completion_tokens: 12, total_tokens: 30 },
+        }));
+      });
       return;
     }
     res.writeHead(404, { 'content-type': 'application/json' });
@@ -216,6 +233,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     const taskId = queued.payload?.task?.id as string;
     assert.ok(taskId);
     let approvalWasRequired = false;
+    let directiveQueued = false;
     const completed = await (async () => {
       const started = Date.now();
       while (Date.now() - started < 24_000) {
@@ -224,6 +242,15 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
         const approvals = (latest.payload?.pendingApprovals ?? []).filter((item: { taskId: string; status: string }) => item.taskId === taskId && item.status === 'pending');
         for (const approval of approvals) {
           approvalWasRequired = true;
+          if (!directiveQueued) {
+            const directive = await request('/api/terminal/control', 'POST', {
+              action: 'inject', agentId: 'terminal-control-test',
+              message: 'INTEGRATION DIRECTIVE FOR NEXT TURN: retain the file-write result and mention this directive.',
+            });
+            assert.equal(directive.response.status, 200);
+            assert.equal(directive.payload?.queued, true);
+            directiveQueued = true;
+          }
           const decision = await request('/api/approvals/' + encodeURIComponent(approval.id) + '/approve', 'POST');
           assert.equal(decision.response.status, 200);
         }
@@ -237,25 +264,36 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     })();
     assert.equal(completed.task?.status, 'completed', completed.task?.lastError ?? 'Task did not complete.');
     assert.equal(approvalWasRequired, true, 'The destructive file-write tool should exercise the approval workflow.');
+    assert.equal(directiveQueued, true, 'The live directive should be queued while the agent is awaiting approval.');
+    assert.equal(directiveWasApplied, true, 'The directive should be injected into the next model turn after the tool result.');
     assert.equal(fs.readFileSync(path.join(root, 'runtime-integration-output.txt'), 'utf8'), 'written by the real Agentic runtime');
     assert.ok(completed.state?.agentLogs?.some((item: { taskId: string; kind: string }) => item.taskId === taskId && item.kind === 'tool'));
 
-    mode = 'hang';
+    mode = 'tool-then-hang';
     toolCalls = 0;
+    hangingStarted = false;
+    observedAbort = false;
     hangingRequestStarted = new Promise<void>((resolve) => { resolveHangingRequest = resolve; });
     const cancelQueued = await request('/api/tasks', 'POST', {
       title: 'Provider cancellation integration test',
-      description: 'Wait for the mock provider request to be cancelled.',
+      description: 'Write a file, wait for the following provider turn, then cancel that active turn.',
       status: 'queued',
       assignedAgentId: agentId,
       requiredRole: 'developer',
     });
     assert.equal(cancelQueued.response.status, 201);
     const cancelTaskId = cancelQueued.payload?.task?.id as string;
-    await Promise.race([
-      hangingRequestStarted,
-      new Promise((_, reject) => setTimeout(() => reject(new Error('Runtime never reached the hanging provider request.')), 12_000)),
-    ]);
+    const cancelDeadline = Date.now() + 15_000;
+    while (!hangingStarted && Date.now() < cancelDeadline) {
+      const latest = await request('/api/state');
+      const approvals = (latest.payload?.pendingApprovals ?? []).filter((item: { taskId: string; status: string }) => item.taskId === cancelTaskId && item.status === 'pending');
+      for (const approval of approvals) {
+        const decision = await request('/api/approvals/' + encodeURIComponent(approval.id) + '/approve', 'POST');
+        assert.equal(decision.response.status, 200);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(hangingStarted, true, 'Runtime did not reach the post-tool provider turn.');
     const cancellation = await request('/api/terminal/control', 'POST', { action: 'cancel-task', taskId: cancelTaskId });
     assert.equal(cancellation.response.status, 200);
     assert.equal(cancellation.payload?.requested, true);
@@ -271,6 +309,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     })();
     assert.equal(cancelled.task?.lastError, 'Cancelled by user.');
     assert.equal(observedAbort, true);
+    assert.equal(fs.readFileSync(path.join(root, 'cancel-integration-output.txt'), 'utf8'), 'written by the real Agentic runtime');
 
     const pausedRuntime = await request('/api/runtime/pause', 'POST');
     assert.equal(pausedRuntime.response.status, 200);
