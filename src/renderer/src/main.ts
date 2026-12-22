@@ -23,6 +23,10 @@ root.innerHTML = `
 const terminalElement = document.querySelector<HTMLDivElement>('#terminal')!;
 const drawerElement = document.querySelector<HTMLDivElement>('#drawer-terminal')!;
 const drawerShell = document.querySelector<HTMLElement>('#terminal-drawer')!;
+const artifactPanel = document.querySelector<HTMLElement>('#artifact-panel')!;
+const artifactList = document.querySelector<HTMLElement>('#artifact-list')!;
+const artifactPreviewTitle = document.querySelector<HTMLElement>('#artifact-preview-title')!;
+const artifactPreview = document.querySelector<HTMLPreElement>('#artifact-preview')!;
 const terminal = new Terminal({
   cursorBlink: true,
   convertEol: true,
@@ -58,7 +62,6 @@ eyes.className = 'mascot-eyes';
 eyes.innerHTML = '<i class="mascot-eye"></i><i class="mascot-eye"></i>';
 pixelCanvas.append(eyes);
 const eyeShapes = Array.from(eyes.querySelectorAll<HTMLElement>('.mascot-eye'));
-let pointerPosition: { x: number; y: number } | null = null;
 const spriteFrames = [
   [
     '.....D......D.....','....DDD....DDD....','...DAAAD..DAAAD...',
@@ -91,31 +94,6 @@ function drawMascot(frame: number): void {
   pixelCanvas.append(eyes);
 }
 drawMascot(0);
-let mascotFrame = 0;
-const mascotMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-const mascotTimer = mascotMotion.matches ? undefined : window.setInterval(() => {
-  mascotFrame = (mascotFrame + 1) % spriteFrames.length;
-  drawMascot(mascotFrame);
-  mascot.classList.toggle('mascot-blink');
-}, 720);
-let idleGestureTimer: number | undefined;
-let idleGestureTimeout: number | undefined;
-let mascotHasActiveAgent = false;
-function schedulePipIdleGesture(): void {
-  if (mascotMotion.matches) return;
-  if (idleGestureTimer !== undefined) window.clearTimeout(idleGestureTimer);
-  idleGestureTimer = window.setTimeout(() => {
-    if (!mascotHasActiveAgent && !mascot.classList.contains('is-speaking') && !mascot.classList.contains('is-waiting')) {
-      const gesture = Math.random() > 0.48 ? 'mascot-idle-wave' : 'mascot-idle-jump';
-      mascot.classList.remove('mascot-idle-wave', 'mascot-idle-jump');
-      mascot.classList.add(gesture);
-      if (idleGestureTimeout !== undefined) window.clearTimeout(idleGestureTimeout);
-      idleGestureTimeout = window.setTimeout(() => mascot.classList.remove(gesture), gesture === 'mascot-idle-jump' ? 1050 : 1450);
-    }
-    schedulePipIdleGesture();
-  }, 5200 + Math.floor(Math.random() * 6200));
-}
-schedulePipIdleGesture();
 
 const fit = new FitAddon();
 terminal.loadAddon(fit);
@@ -124,6 +102,80 @@ const drawerTerminal = new Terminal({cursorBlink:true,convertEol:true,fontFamily
 const drawerFit = new FitAddon(); drawerTerminal.loadAddon(drawerFit); drawerTerminal.open(drawerElement);
 
 const bridge = window.agenticTerminal;
+let knownArtifactPaths = new Set<string>();
+let selectedArtifactPath: string | null = null;
+
+function openArtifactPanel(): void {
+  artifactPanel.classList.add('is-open');
+  artifactPanel.setAttribute('aria-hidden', 'false');
+  void refreshArtifacts(false);
+}
+function closeArtifactPanel(): void {
+  artifactPanel.classList.remove('is-open');
+  artifactPanel.setAttribute('aria-hidden', 'true');
+}
+async function refreshArtifacts(notifyNew: boolean): Promise<void> {
+  if (!bridge) return;
+  try {
+    const files = await bridge.listArtifacts();
+    const nextPaths = new Set(files.map((file) => file.relativePath));
+    if (notifyNew) {
+      for (const file of files) {
+        if (!knownArtifactPaths.has(file.relativePath)) {
+          terminal.writeln('');
+          terminal.writeln('\x1b[38;2;66;201;245m[ARTIFACT] Created: ' + file.relativePath + ' · Ctrl+Shift+A to preview\x1b[0m');
+        }
+      }
+    }
+    knownArtifactPaths = nextPaths;
+    artifactList.replaceChildren();
+    if (!files.length) {
+      const empty = document.createElement('div');
+      empty.className = 'artifact-empty';
+      empty.textContent = 'No artifacts yet. Agent-created notes and reports will appear here.';
+      artifactList.append(empty);
+      selectedArtifactPath = null;
+      artifactPreviewTitle.textContent = 'No artifact selected';
+      artifactPreview.textContent = 'Artifacts created by agents are stored in .agentic/artifacts/.';
+      return;
+    }
+    for (const file of files) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'artifact-file' + (file.relativePath === selectedArtifactPath ? ' is-selected' : '');
+      const name = document.createElement('strong');
+      name.textContent = file.relativePath;
+      const meta = document.createElement('span');
+      meta.textContent = file.size.toLocaleString() + ' bytes';
+      button.append(name, meta);
+      button.addEventListener('click', () => { void showArtifact(file.relativePath); });
+      artifactList.append(button);
+    }
+    if (selectedArtifactPath && nextPaths.has(selectedArtifactPath)) await showArtifact(selectedArtifactPath);
+    else await showArtifact(files[0].relativePath);
+  } catch (error) {
+    artifactPreview.textContent = 'Could not load artifacts: ' + (error instanceof Error ? error.message : String(error));
+  }
+}
+async function showArtifact(relativePath: string): Promise<void> {
+  if (!bridge) return;
+  try {
+    const content = await bridge.readArtifact(relativePath);
+    selectedArtifactPath = relativePath;
+    artifactPreviewTitle.textContent = relativePath;
+    artifactPreview.textContent = content;
+    for (const item of artifactList.querySelectorAll<HTMLButtonElement>('.artifact-file')) {
+      item.classList.toggle('is-selected', item.querySelector('strong')?.textContent === relativePath);
+    }
+  } catch (error) {
+    artifactPreviewTitle.textContent = relativePath;
+    artifactPreview.textContent = 'Preview unavailable: ' + (error instanceof Error ? error.message : String(error));
+  }
+}
+document.querySelector<HTMLButtonElement>('#artifact-close')?.addEventListener('click', closeArtifactPanel);
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && artifactPanel.classList.contains('is-open')) closeArtifactPanel();
+});
 type AgentActivitySnapshot = {
   pendingApprovals?: Array<{ id: string; summary: string; target?: string; reason?: string; agentName?: string; status: string }>;
   agents?: Array<{ id: string; name: string; role?: string; status: string; assignedModelId?: string | null; inputTokens?: number; outputTokens?: number; executionDurationMs?: number; lastAction?: string; currentTaskId?: string | null }>;
@@ -178,8 +230,6 @@ function renderAgentStatus(snapshot: AgentActivitySnapshot): void {
     agent.status === 'researching' || agent.status === 'testing',
   );
   const waiting = agents.find((agent) => agent.status === 'waiting');
-  mascotHasActiveAgent = Boolean(active);
-  mascot.classList.remove('mascot-idle-wave', 'mascot-idle-jump');
   if (Date.now() < speechUntil) return;
   if (active) {
     const task = snapshot.tasks?.find((item) => item.id === active.currentTaskId);
@@ -480,6 +530,8 @@ void bridge?.getAgentActivity().then((snapshot) => { if (snapshot) consumeAgentA
 disposeAgentActivity = bridge?.onAgentActivity((snapshot) => {
   consumeAgentActivity(snapshot);
 });
+void refreshArtifacts(false);
+const disposeArtifactChanges = bridge?.onArtifactChanged(() => { void refreshArtifacts(true); });
 
 const resizeObserver = new ResizeObserver(() => { fitTerminal(); fitDrawer(); });
 resizeObserver.observe(terminalElement); resizeObserver.observe(drawerElement);
@@ -488,10 +540,8 @@ window.addEventListener('beforeunload', () => {
   stageElement.removeEventListener('pointermove', onPointerMove);
   if (speechTimer !== undefined) window.clearTimeout(speechTimer);
   disposeAgentActivity?.();
+  disposeArtifactChanges?.();
   if (typingTimer !== undefined) window.clearTimeout(typingTimer);
-  if (mascotTimer !== undefined) window.clearInterval(mascotTimer);
-  if (idleGestureTimer !== undefined) window.clearTimeout(idleGestureTimer);
-  if (idleGestureTimeout !== undefined) window.clearTimeout(idleGestureTimeout);
   disposeData?.();
   disposeExit?.();
   disposeDrawerData?.();
