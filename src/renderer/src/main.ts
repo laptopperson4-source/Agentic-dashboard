@@ -44,6 +44,12 @@ mascot.innerHTML = '<div class="mascot-bubble" hidden></div><div class="mascot-p
 root.querySelector('.terminal-stage')?.append(mascot);
 const pixelCanvas = mascot.querySelector<HTMLDivElement>('.mascot-pixels')!;
 const bubble = mascot.querySelector<HTMLDivElement>('.mascot-bubble')!;
+const eyes = document.createElement('div');
+eyes.className = 'mascot-eyes';
+eyes.innerHTML = '<i></i><i></i>';
+pixelCanvas.append(eyes);
+const pupils = Array.from(eyes.querySelectorAll<HTMLElement>('i'));
+let pointerPosition: { x: number; y: number } | null = null;
 const spriteFrames = [
   [
     '.....D......D.....','....DDD....DDD....','...DAAAD..DAAAD...',
@@ -186,25 +192,37 @@ function consumeAgentActivity(value: unknown): void {
   renderAgentStatus(snapshot);
 }
 
-function positionMascot(): void {
+function positionMascot(clientX?: number, clientY?: number): void {
   const stage = terminalElement.parentElement;
   if (!stage) return;
-  const cellWidth = terminalElement.clientWidth / Math.max(1, terminal.cols);
-  const cellHeight = terminalElement.clientHeight / Math.max(1, terminal.rows);
-  const cursorX = terminal.buffer.active.cursorX;
-  const cursorY = terminal.buffer.active.cursorY;
-  const cursorLeft = terminalElement.offsetLeft + cursorX * cellWidth;
-  const cursorTop = terminalElement.offsetTop + cursorY * cellHeight;
-  const mascotWidth = mascot.offsetWidth || 132;
-  const mascotHeight = mascot.offsetHeight || 116;
-  let left = cursorLeft + 22;
-  if (left + mascotWidth > stage.clientWidth - 8) left = cursorLeft - mascotWidth - 18;
-  left = Math.max(4, Math.min(left, stage.clientWidth - mascotWidth - 4));
-  let top = cursorTop - mascotHeight - 22;
-  if (top < 8) top = cursorTop + cellHeight + 12;
-  top = Math.max(4, Math.min(top, stage.clientHeight - mascotHeight - 4));
+  const rect = stage.getBoundingClientRect();
+  const pointerX = clientX ?? pointerPosition?.x ?? rect.left + rect.width * 0.72;
+  const pointerY = clientY ?? pointerPosition?.y ?? rect.top + rect.height * 0.55;
+  pointerPosition = { x: pointerX, y: pointerY };
+
+  const mascotWidth = mascot.offsetWidth || 126;
+  const mascotHeight = mascot.offsetHeight || 112;
+  // Keep the character just down/right of the pointer so it never sits directly under it.
+  let left = pointerX - rect.left + 22;
+  let top = pointerY - rect.top + 18;
+  if (left + mascotWidth > rect.width - 8) left = pointerX - rect.left - mascotWidth - 18;
+  if (top + mascotHeight > rect.height - 8) top = pointerY - rect.top - mascotHeight - 18;
+  left = Math.max(4, Math.min(left, rect.width - mascotWidth - 4));
+  top = Math.max(4, Math.min(top, rect.height - mascotHeight - 4));
   mascot.style.left = left + 'px';
   mascot.style.top = top + 'px';
+
+  // The pupils look toward the real pointer, including when the mascot is clamped at an edge.
+  const mascotCenterX = rect.left + left + mascotWidth / 2;
+  const mascotCenterY = rect.top + top + 43;
+  const dx = pointerX - mascotCenterX;
+  const dy = pointerY - mascotCenterY;
+  const length = Math.max(1, Math.hypot(dx, dy));
+  const pupilX = Math.max(-2.5, Math.min(2.5, (dx / length) * 3.2));
+  const pupilY = Math.max(-2, Math.min(2, (dy / length) * 2.8));
+  for (const pupil of pupils) {
+    pupil.style.transform = `translate(${pupilX}px, ${pupilY}px)`;
+  }
 }
 
 function setReading(active: boolean): void {
@@ -270,8 +288,10 @@ terminal.onData((data) => {
   bridge?.write(data);
   if (/[\x20-\x7E\b\t\r]/.test(data)) setReading(true);
 });
-terminal.onCursorMove(() => positionMascot());
-window.addEventListener('resize', positionMascot);
+const stageElement = terminalElement.parentElement!;
+const onPointerMove = (event: PointerEvent) => positionMascot(event.clientX, event.clientY);
+stageElement.addEventListener('pointermove', onPointerMove);
+window.addEventListener('resize', () => positionMascot());
 disposeAgentActivity = bridge?.onAgentActivity((snapshot) => { consumeAgentActivity(snapshot); positionMascot(); });
 void bridge?.getAgentActivity().then((snapshot) => { if (snapshot) consumeAgentActivity(snapshot); positionMascot(); }).catch(() => {});
 terminal.onResize(({ cols, rows }) => { bridge?.resize(cols, rows); positionMascot(); });
@@ -280,7 +300,7 @@ const resizeObserver = new ResizeObserver(() => fitTerminal());
 resizeObserver.observe(terminalElement);
 window.addEventListener('beforeunload', () => {
   resizeObserver.disconnect();
-  window.removeEventListener('resize', positionMascot);
+  stageElement.removeEventListener('pointermove', onPointerMove);
   if (speechTimer !== undefined) window.clearTimeout(speechTimer);
   disposeAgentActivity?.();
   if (typingTimer !== undefined) window.clearTimeout(typingTimer);
