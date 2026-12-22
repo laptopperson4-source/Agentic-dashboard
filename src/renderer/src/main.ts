@@ -468,7 +468,7 @@ const stageElement = terminalElement.parentElement!;
 const onPointerMove = (event: PointerEvent) => updatePipEyes(event.clientX, event.clientY);
 stageElement.addEventListener('pointermove', onPointerMove);
 disposeAgentActivity = undefined;
-void bridge?.getAgentActivity().then((snapshot) => { if (snapshot) consumeAgentActivity(snapshot); }).catch(() => {});
+void bridge?.getAgentActivity().then((snapshot) => { if (snapshot) consumeAgentActivity(snapshot); refreshCommsTargets(); }).catch(() => {});
 terminal.onResize(({ cols, rows }) => { bridge?.resize(cols, rows); });
 
 // The supervisor is a provider-backed read-only thread. Direct-agent messages are queued
