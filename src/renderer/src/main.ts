@@ -134,7 +134,23 @@ function showAgentDialogue(agentName: string, value: string): void {
 
 function renderAgentStatus(snapshot: AgentActivitySnapshot): void {
   const agents = Array.isArray(snapshot.agents) ? snapshot.agents : [];
-  renderAgentStatus(snapshot);
+  const active = agents.find((agent) =>
+    agent.status === 'thinking' || agent.status === 'working' ||
+    agent.status === 'researching' || agent.status === 'testing',
+  );
+  const waiting = agents.find((agent) => agent.status === 'waiting');
+  if (Date.now() < speechUntil) return;
+  if (active) {
+    const task = snapshot.tasks?.find((item) => item.id === active.currentTaskId);
+    const label = active.status === 'researching' ? 'Researching…'
+      : active.status === 'testing' ? 'Testing…'
+      : active.status === 'working' ? 'Working…' : 'Thinking…';
+    setBubble('thinking', (active.name || 'Agent') + ' · ' + (task?.title ? cleanDialogue(task.title) : label));
+  } else if (waiting) {
+    setBubble('waiting', (waiting.name || 'Agent') + ' · Waiting…');
+  } else {
+    setBubble('hidden');
+  }
 }
 
 function consumeAgentActivity(value: unknown): void {
@@ -167,23 +183,7 @@ function consumeAgentActivity(value: unknown): void {
     }
   }
 
-  const active = agents.find((agent) =>
-    agent.status === 'thinking' || agent.status === 'working' ||
-    agent.status === 'researching' || agent.status === 'testing',
-  );
-  const waiting = agents.find((agent) => agent.status === 'waiting');
-  if (Date.now() < speechUntil) return;
-  if (active) {
-    const task = snapshot.tasks?.find((item) => item.id === active.currentTaskId);
-    const label = active.status === 'researching' ? 'Researching…'
-      : active.status === 'testing' ? 'Testing…'
-      : active.status === 'working' ? 'Working…' : 'Thinking…';
-    setBubble('thinking', (active.name || 'Agent') + ' · ' + (task?.title ? cleanDialogue(task.title) : label));
-  } else if (waiting) {
-    setBubble('waiting', (waiting.name || 'Agent') + ' · Waiting…');
-  } else {
-    setBubble('hidden');
-  }
+  renderAgentStatus(snapshot);
 }
 
 function positionMascot(): void {
@@ -210,7 +210,6 @@ function positionMascot(): void {
 function setReading(active: boolean): void {
   mascot.classList.toggle('is-reading', active);
   if (typingTimer !== undefined) window.clearTimeout(typingTimer);
-  if (speechTimer !== undefined) window.clearTimeout(speechTimer);
   if (active) typingTimer = window.setTimeout(() => setReading(false), 950);
 }
 
@@ -241,6 +240,7 @@ function fitTerminal(): void {
   try {
     fit.fit();
     bridge?.resize(terminal.cols, terminal.rows);
+    positionMascot();
     positionMascot();
   } catch { /* Wait until the window has completed layout. */ }
 }
@@ -282,6 +282,7 @@ resizeObserver.observe(terminalElement);
 window.addEventListener('beforeunload', () => {
   resizeObserver.disconnect();
   window.removeEventListener('resize', positionMascot);
+  if (speechTimer !== undefined) window.clearTimeout(speechTimer);
   disposeAgentActivity?.();
   if (typingTimer !== undefined) window.clearTimeout(typingTimer);
   if (mascotTimer !== undefined) window.clearInterval(mascotTimer);
