@@ -406,7 +406,7 @@ function handleTerminalInput(data: string): void {
         const command = slashBuffer;
         slashBuffer = null;
         terminal.write('\r\n');
-        bridge?.write('\r');
+        bridge?.write('main', '\r');
         if (!commandBusy) {
           commandBusy = true;
           void runSlashCommand(command).finally(() => { commandBusy = false; terminal.focus(); });
@@ -414,7 +414,7 @@ function handleTerminalInput(data: string): void {
       } else if (char === '\x03') {
         slashBuffer = null;
         terminal.write('^C\r\n');
-        bridge?.write('\r');
+        bridge?.write('main', '\r');
       } else if (char === '\x7f' || char === '\b') {
         if (slashBuffer.length > 1) { slashBuffer = slashBuffer.slice(0, -1); terminal.write('\b \b'); }
       } else if (char >= ' ' && char <= '~') {
