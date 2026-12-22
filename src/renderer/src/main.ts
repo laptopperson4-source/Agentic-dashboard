@@ -295,7 +295,7 @@ async function runSlashCommand(raw: string): Promise<void> {
         printLine('  /deny <id>           Deny a pending action');
         printLine('  /pause               Pause dispatch of queued tasks');
         printLine('  /resume              Resume queued-task dispatch');
-        printLine('  /stop                Explain current interruption limits');
+        printLine('  /stop <task-id>      Alias for safe task cancellation');
         printLine('  /chat <agent|role|team> <message>  Message a specific agent or the team');
         printLine('  /team <message>      Ask one available agent per core role');
         printLine('  /inject <agent> <message>  Queue a directive for the agent next turn');
@@ -384,8 +384,9 @@ async function runSlashCommand(raw: string): Promise<void> {
         printLine(payload.ok ? (payload.message || (action === 'inject' ? 'Directive queued for the next model-turn boundary.' : 'Agent dispatch setting updated.')) : (payload.message || 'Control request was not accepted.'));
         break;
       }
-      case '/cancel': {
-        if (!args) { printLine('Usage: /cancel <task-id>'); break; }
+      case '/cancel':
+      case '/stop': {
+        if (!args) { printLine('Usage: ' + command + ' <task-id>'); break; }
         const result = await bridge?.request('/api/terminal/control', 'POST', { action: 'cancel-task', taskId: args });
         const payload = result && typeof result === 'object' ? result as { ok?: boolean; requested?: boolean; completed?: boolean; message?: string } : {};
         printLine(payload.ok ? (payload.message || 'Cancellation request accepted.') : (payload.message || 'Task cancellation was not accepted.'));
