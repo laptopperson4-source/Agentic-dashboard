@@ -44,24 +44,24 @@ mascot.setAttribute('aria-live', 'off');
 const crabFrames = [
   String.raw`  .------.
  /  o  o  \
-|    \\__/   |
- \\  /|\\  /
-  \\_|||_/`,
+|    \__/   |
+ \  /|\  /
+  \_|||_/`,
   String.raw`  .------.
  /  o  o  \
-|   \\__/    |
-  \\/ | \\ /
-  _/|||\\_`,
+|   \__/    |
+  \/ | \ /
+  _/|||\_`,
   String.raw`  .------.
  /  -  -  \
-|    \\__/   |
- \\  /|\\  /
-  \\_|||_/`,
+|    \__/   |
+ \  /|\  /
+  \_|||_/`,
   String.raw`  .------.
  /  o  o  \
-|   \\__/    |
-  \\/ | \\ /
-  _/|||\\_`,
+|   \__/    |
+  \/ | \ /
+  _/|||\_`,
 ];
 mascot.textContent = crabFrames[0];
 root.querySelector('.terminal-stage')?.append(mascot);
