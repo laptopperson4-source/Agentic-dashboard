@@ -55,9 +55,10 @@ const bridge = window.agenticTerminal;
 if (bridge) terminal.loadAddon(new WebLinksAddon((_event, uri) => { void bridge.openExternal(uri); }));
 type AgentActivitySnapshot = {
   pendingApprovals?: Array<{ id: string; summary: string; target?: string; reason?: string; agentName?: string; status: string }>;
-  agents?: Array<{ id: string; name: string; role?: string; status: string; assignedModelId?: string | null; inputTokens?: number; outputTokens?: number; executionDurationMs?: number; lastAction?: string; currentTaskId?: string | null }>;
-  tasks?: Array<{ id: string; title: string; status: string }>;
-  agentLogs?: Array<{ id: string; agentId: string; kind: string; summary: string; content?: string | null }>;
+  agents?: Array<{ id: string; name: string; role?: string; status: string; assignedModelId?: string | null; inputTokens?: number; outputTokens?: number; executionDurationMs?: number; startedAt?: string; lastActivityAt?: string; lastAction?: string; currentTaskId?: string | null; taskHistory?: Array<{ taskId: string; title: string; startedAt: string; status: string }> }>;
+  models?: Array<{ id: string; displayName: string; modelId: string; provider: string }>;
+  tasks?: Array<{ id: string; title: string; status: string; dispatchReason?: string | null; attemptCount?: number; maxAttempts?: number; lastError?: string | null }>;
+  agentLogs?: Array<{ id: string; agentId: string; taskId?: string | null; kind: string; summary: string; content?: string | null; metadata?: Record<string, string | number | boolean | null> | null }>;
   agentMessages?: Array<{ id: string; fromAgentId: string; kind: string; content: string }>;
 };
 let activityInitialized = false;
@@ -66,10 +67,22 @@ let disposeAgentActivity: (() => void) | undefined;
 const seenLogIds = new Set<string>();
 const seenMessageIds = new Set<string>();
 const seenApprovalIds = new Set<string>();
+const lastAgentStates = new Map<string, string>();
+const lastTaskStates = new Map<string, string>();
 
-function cleanDialogue(value: string): string {
+function formatElapsed(startedAt?: string): string {
+  if (!startedAt) return 'elapsed unavailable';
+  const elapsed = Math.max(0, Date.now() - Date.parse(startedAt));
+  if (!Number.isFinite(elapsed)) return 'elapsed unavailable';
+  const seconds = Math.floor(elapsed / 1000);
+  return seconds >= 3600
+    ? Math.floor(seconds / 3600) + 'h ' + Math.floor((seconds % 3600) / 60) + 'm'
+    : seconds >= 60 ? Math.floor(seconds / 60) + 'm ' + (seconds % 60) + 's' : seconds + 's';
+}
+
+function cleanDialogue(value: string, maxLength = 116): string {
   const clean = value.replace(/\s+/g, ' ').replace(/[\u0000-\u001f\u007f]/g, '').trim();
-  return clean.length > 116 ? clean.slice(0, 113) + '…' : clean;
+  return clean.length > maxLength ? clean.slice(0, maxLength - 1) + '…' : clean;
 }
 
 function consumeAgentActivity(value: unknown): void {
@@ -77,7 +90,11 @@ function consumeAgentActivity(value: unknown): void {
   const snapshot = value as AgentActivitySnapshot;
   lastAgentSnapshot = snapshot;
   const agents = Array.isArray(snapshot.agents) ? snapshot.agents : [];
+  const models = Array.isArray(snapshot.models) ? snapshot.models : [];
+  const modelById = new Map(models.map((model) => [model.id, model.displayName + ' (' + model.modelId + ')']));
   const byId = new Map(agents.map((agent) => [agent.id, agent.name]));
+  const tasks = Array.isArray(snapshot.tasks) ? snapshot.tasks : [];
+  const taskById = new Map(tasks.map((task) => [task.id, task]));
   const logs = Array.isArray(snapshot.agentLogs) ? snapshot.agentLogs : [];
   const messages = Array.isArray(snapshot.agentMessages) ? snapshot.agentMessages : [];
   const approvals = Array.isArray(snapshot.pendingApprovals) ? snapshot.pendingApprovals : [];
@@ -85,6 +102,8 @@ function consumeAgentActivity(value: unknown): void {
     for (const log of logs) seenLogIds.add(log.id);
     for (const message of messages) seenMessageIds.add(message.id);
     for (const approval of approvals) seenApprovalIds.add(approval.id);
+    for (const agent of agents) lastAgentStates.set(agent.id, agent.status);
+    for (const task of tasks) lastTaskStates.set(task.id, task.status);
     activityInitialized = true;
     return;
   }
@@ -94,10 +113,42 @@ function consumeAgentActivity(value: unknown): void {
   for (const log of logs) seenLogIds.add(log.id);
   for (const message of messages) seenMessageIds.add(message.id);
   for (const approval of approvals) seenApprovalIds.add(approval.id);
+  for (const agent of agents) {
+    const previous = lastAgentStates.get(agent.id);
+    if (previous !== undefined && previous !== agent.status) {
+      const currentTask = agent.taskHistory?.find((item) => item.taskId === agent.currentTaskId);
+      const model = agent.assignedModelId ? modelById.get(agent.assignedModelId) : undefined;
+      terminal.writeln('\x1b[38;2;66;201;245m[AGENT] ' + agent.name + ' · ' + previous + ' → ' + agent.status
+        + (model ? ' · ' + model : '') + (currentTask ? ' · ' + currentTask.title + ' · ' + formatElapsed(currentTask.startedAt) : '') + '\x1b[0m');
+    }
+    lastAgentStates.set(agent.id, agent.status);
+  }
+  for (const task of tasks) {
+    const previous = lastTaskStates.get(task.id);
+    if (previous !== undefined && previous !== task.status) {
+      terminal.writeln('\x1b[38;2;137;148;163m[TASK] ' + task.title + ' · ' + previous + ' → ' + task.status
+        + (task.attemptCount ? ' · attempt ' + task.attemptCount + '/' + (task.maxAttempts ?? '?') : '')
+        + (task.dispatchReason ? ' · waiting: ' + cleanDialogue(task.dispatchReason) : '') + '\x1b[0m');
+    }
+    lastTaskStates.set(task.id, task.status);
+  }
   for (const log of freshLogs) {
+    if (log.kind === 'thought') continue;
+    const agent = agents.find((item) => item.id === log.agentId);
     const actor = byId.get(log.agentId) ?? 'Agent';
-    if (log.summary === 'Context updated from chat') terminal.writeln('\x1b[38;2;245;166;35m↳ Context updated from chat · ' + actor + '\x1b[0m');
-    else terminal.writeln('\x1b[38;2;137;148;163m· [' + actor + '] [' + log.kind + '] ' + cleanDialogue(log.summary) + '\x1b[0m');
+    const model = agent?.assignedModelId ? modelById.get(agent.assignedModelId) : undefined;
+    const task = log.taskId ? taskById.get(log.taskId) : undefined;
+    const currentTask = agent?.taskHistory?.find((item) => item.taskId === log.taskId);
+    const meta = [agent?.role, model, currentTask ? formatElapsed(currentTask.startedAt) : undefined].filter(Boolean).join(' · ');
+    if (log.summary === 'Context updated from chat') {
+      terminal.writeln('\x1b[38;2;245;166;35m↳ Context updated from chat · ' + actor + '\x1b[0m');
+    } else {
+      const colour = log.kind === 'error' ? '255;92;103' : log.kind === 'tool' ? '66;201;245' : '137;148;163';
+      terminal.writeln('\x1b[38;2;' + colour + 'm· [' + actor + '] [' + log.kind + '] ' + cleanDialogue(log.summary) + (meta ? ' · ' + cleanDialogue(meta) : '') + '\x1b[0m');
+      if (log.kind === 'tool' && log.content) terminal.writeln('  ' + cleanDialogue(log.content, 700));
+      if (log.kind === 'error' && log.content) terminal.writeln('  ' + cleanDialogue(log.content, 700));
+      if (task?.dispatchReason) terminal.writeln('  Waiting: ' + cleanDialogue(task.dispatchReason));
+    }
   }
   for (const approval of freshApprovals) {
     terminal.write('\x07');
@@ -105,8 +156,9 @@ function consumeAgentActivity(value: unknown): void {
     terminal.writeln('  Review with /approvals, then use /approve <id> or /deny <id>.');
   }
   for (const message of freshMessages) {
-    if (message.kind === 'result' || message.kind === 'answer') {
-      terminal.writeln('\x1b[38;2;245;166;35m[' + (byId.get(message.fromAgentId) ?? 'AGENT').toUpperCase() + '] ' + cleanDialogue(message.content) + '\x1b[0m');
+    if (message.fromAgentId === 'terminal:user') continue;
+    if (['result', 'answer', 'finding', 'question', 'delegation', 'status'].includes(message.kind)) {
+      terminal.writeln('\x1b[38;2;245;166;35m[' + (byId.get(message.fromAgentId) ?? 'AGENT').toUpperCase() + ' · ' + message.kind.toUpperCase() + '] ' + cleanDialogue(message.content) + '\x1b[0m');
     }
   }
 }
@@ -252,7 +304,7 @@ async function runSlashCommand(raw: string): Promise<void> {
       case '/agents':
         if (!agents.length) { printLine('No agents are currently registered.'); break; }
         printLine('\x1b[38;2;245;166;35mAGENTS\x1b[0m');
-        for (const agent of agents) printLine('  ' + agent.name + ' [' + (agent.role || 'unassigned') + ']  ' + agent.status + (agent.assignedModelId ? ' · model ' + agent.assignedModelId : '') + (agent.lastAction ? ' · ' + agent.lastAction : ''));
+        for (const agent of agents) { const model = snapshot.models?.find((item) => item.id === agent.assignedModelId); const currentTask = agent.taskHistory?.find((item) => item.taskId === agent.currentTaskId); printLine('  ' + agent.name + ' [' + (agent.role || 'unassigned') + ']  ' + agent.status + (model ? ' · ' + model.displayName : '') + (currentTask ? ' · ' + currentTask.title + ' · ' + formatElapsed(currentTask.startedAt) : '') + (agent.lastAction ? ' · ' + agent.lastAction : '')); }
         break;
       case '/status': {
         const activeAgents = agents.filter((agent) => !['idle','offline','retiring'].includes(agent.status)).length;
