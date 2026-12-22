@@ -1,6 +1,7 @@
 import './style.css';
 import '@xterm/xterm/css/xterm.css';
 import { Terminal } from '@xterm/xterm';
+import { parseAddressedChatInput } from '../../shared/terminal-chat.ts';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 
@@ -307,6 +308,15 @@ function printCommandError(error: unknown): void {
 }
 function currentSnapshot(): AgentActivitySnapshot { return lastAgentSnapshot ?? {}; }
 async function runSlashCommand(raw: string): Promise<void> {
+  const addressed = parseAddressedChatInput(raw);
+  if (addressed) {
+    await runSlashCommand('/chat ' + addressed.agentId + ' ' + addressed.message);
+    return;
+  }
+  if (raw.trim().startsWith('@')) {
+    printLine('Usage: @team <message> or @<agent-name|role|agent-id> <message>');
+    return;
+  }
   const [command, ...parts] = raw.trim().split(/\s+/);
   const args = parts.join(' ').trim();
   const snapshot = currentSnapshot();
@@ -326,6 +336,8 @@ async function runSlashCommand(raw: string): Promise<void> {
         printLine('  /resume              Resume queued-task dispatch');
         printLine('  /stop <task-id>      Alias for safe task cancellation');
         printLine('  /chat <agent|role|team> <message>  Message a specific agent or the team');
+        printLine('  @team <message>       Ask the available agents by role');
+        printLine('  @<agent> <message>    Address an agent by name, role or ID');
         printLine('  /team <message>      Ask one available agent per core role');
         printLine('  /inject <agent> <message>  Queue a directive for the agent next turn');
         printLine('  /pause-agent <agent>      Pause future task dispatch to an agent');
@@ -482,13 +494,14 @@ function handleTerminalInput(data: string): void {
         bridge?.write('main', '\r');
       } else if (char === '\x7f' || char === '\b') {
         if (slashBuffer.length > 1) { slashBuffer = slashBuffer.slice(0, -1); terminal.write('\b \b'); }
-      } else if (char >= ' ' && char <= '~') {
+        else { slashBuffer = null; terminal.write('\b \b'); }
+      } else if (char >= ' ' && char !== '\x7f') {
         slashBuffer += char;
         terminal.write(char);
       }
       continue;
     }
-    if (char === '/') { slashBuffer = '/'; terminal.write('/'); continue; }
+    if (char === '/' || char === '@') { slashBuffer = char; terminal.write(char); continue; }
     bridge?.write('main', char);
   }
 }
