@@ -244,7 +244,9 @@ async function runSlashCommand(raw: string): Promise<void> {
         printLine('  /pause               Pause dispatch of queued tasks');
         printLine('  /resume              Resume queued-task dispatch');
         printLine('  /stop                Explain current interruption limits');
-        printLine('  /inject <message>    Not available until live-turn injection is implemented');
+        printLine('  /chat <agent|role|team> <message>  Message a specific agent or the team');
+        printLine('  /team <message>      Ask one available agent per core role');
+        printLine('  /inject <message>    Queue a directive for an agent on its next turn');
         printLine('  Other input is sent to the real system shell.');
         break;
       case '/agents':
@@ -294,6 +296,24 @@ async function runSlashCommand(raw: string): Promise<void> {
         const result = await bridge?.request('/api/runtime/' + (command === '/pause' ? 'pause' : 'resume'), 'POST');
         const paused = Boolean(result && typeof result === 'object' && (result as { dispatchPaused?: boolean }).dispatchPaused);
         printLine(paused ? 'Queued-task dispatch paused. Already-running provider calls will finish.' : 'Queued-task dispatch resumed.');
+        break;
+      }
+      case '/chat':
+      case '/team': {
+        const separator = args.indexOf(' ');
+        const agentId = command === '/team' ? 'team' : (separator < 0 ? '' : args.slice(0, separator).replace(/^@/, ''));
+        const message = command === '/team' ? args : (separator < 0 ? '' : args.slice(separator + 1).trim());
+        if (!agentId || !message) { printLine('Usage: /chat <agent-name|role|agent-id> <message>  or  /team <message>'); break; }
+        const result = await bridge?.request('/api/terminal/chat', 'POST', { agentId, message });
+        const answers = result && typeof result === 'object' && Array.isArray((result as { answers?: unknown[] }).answers)
+          ? (result as { answers: Array<{ agentId: string; agentName: string; role: string; model: string; answer: string; ok: boolean; error?: string }> }).answers : [];
+        if (!answers.length) { printLine('No agent response was returned.'); break; }
+        for (const answer of answers) {
+          printLine('');
+          printLine('\\x1b[1;38;2;245;166;35m[' + answer.agentName + ' · ' + answer.role + ']\\x1b[0m  ' + answer.model);
+          if (answer.ok) printLine(answer.answer);
+          else printLine('\\x1b[38;2;255;92;103m' + (answer.error || 'Agent could not answer.') + '\\x1b[0m');
+        }
         break;
       }
       case '/stop':
