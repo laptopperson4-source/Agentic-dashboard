@@ -135,7 +135,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     assert.equal(artifactInit.response.status, 200);
     assert.equal(fs.statSync(artifactDirectory).isDirectory(), true);
     for (const child of ['scratch', 'handoffs']) assert.equal(fs.statSync(path.join(root, '.agentic', child)).isDirectory(), true);
-    assert.match(fs.readFileSync(path.join(root, '.gitignore'), 'utf8'), /^\\.agentic\\/$/m);
+    assert.match(fs.readFileSync(path.join(root, '.gitignore'), 'utf8'), /^\.agentic\/$/m);
     fs.writeFileSync(path.join(artifactDirectory, 'integration-note.md'), '# Artifact preview\\nCreated by the HTTP integration test.\\n', 'utf8');
     const artifactList = await request('/api/terminal/artifacts?path=.agentic%2Fartifacts');
     assert.equal(artifactList.response.status, 200);
