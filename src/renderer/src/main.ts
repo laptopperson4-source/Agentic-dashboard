@@ -35,42 +35,76 @@ const terminal = new Terminal({
   },
   allowProposedApi: false,
 });
-// A small animated terminal mascot. It is a visual overlay, not shell output,
-// so PTY redraws and user commands cannot overwrite its animation.
-const mascot = document.createElement('pre');
+// Original Agentic pixel creature: an ember fox/sprite, drawn as coloured
+// pixel cells rather than monospaced line art. The frames animate its eyes
+// and give it a small idle bob without touching the PTY output.
+const mascot = document.createElement('div');
 mascot.className = 'agentic-mascot';
-mascot.setAttribute('aria-label', 'Animated Agentic pixel crab mascot');
-mascot.setAttribute('aria-live', 'off');
-const crabFrames = [
-  String.raw`  .------.
- /  o  o  \
-|    \__/   |
- \  /|\  /
-  \_|||_/`,
-  String.raw`  .------.
- /  o  o  \
-|   \__/    |
-  \/ | \ /
-  _/|||\_`,
-  String.raw`  .------.
- /  -  -  \
-|    \__/   |
- \  /|\  /
-  \_|||_/`,
-  String.raw`  .------.
- /  o  o  \
-|   \__/    |
-  \/ | \ /
-  _/|||\_`,
-];
-mascot.textContent = crabFrames[0];
+mascot.setAttribute('role', 'img');
+mascot.setAttribute('aria-label', 'Animated Agentic ember sprite mascot');
+mascot.innerHTML = '<div class="mascot-pixels"></div><span class="mascot-wordmark">AGENTIC</span>';
 root.querySelector('.terminal-stage')?.append(mascot);
+const pixelCanvas = mascot.querySelector<HTMLDivElement>('.mascot-pixels')!;
+const spriteFrames = [
+  [
+    '.....D......D.....',
+    '....DDD....DDD....',
+    '...DAAAD..DAAAD...',
+    '..DAAAAA..AAAAAD..',
+    '.DAAGGGGGGGGGGAA.',
+    '.DAAGGWWGGWWGGAA.',
+    '.DAAGGWWGGWWGGAA.',
+    '.DAAGGGGGGGGGGAA.',
+    '..DAAGGGGGGGGAA...',
+    '...DAAGGGGGAA......',
+    '..DAAAGGGGGAAA.....',
+    '.DAAAGGGGGGGAAA....',
+    '.DAAGGGGGGGGGAA....',
+    '..DAAGGGGGGAA......',
+    '...DDD....DDD......',
+    '..DDDD....DDDD.....',
+  ],
+  [
+    '.....D......D.....',
+    '....DDD....DDD....',
+    '...DAAAD..DAAAD...',
+    '..DAAAAA..AAAAAD..',
+    '.DAAGGGGGGGGGGAA.',
+    '.DAAGGGGGGGGGGAA.',
+    '.DAAGGWWGGWWGGAA.',
+    '.DAAGGGGGGGGGGAA.',
+    '..DAAGGGGGGGGAA...',
+    '...DAAGGGGGAA......',
+    '..DAAAGGGGGAAA.....',
+    '.DAAAGGGGGGGAAA....',
+    '.DAAGGGGGGGGGAA....',
+    '..DAAGGGGGGAA......',
+    '...DDD....DDD......',
+    '..DDDD....DDDD.....',
+  ],
+];
+const pixelColours: Record<string, string> = {
+  D: 'pixel-deep', A: 'pixel-amber', G: 'pixel-gold',
+  W: 'pixel-light', R: 'pixel-rust',
+};
+function drawMascot(frame: number): void {
+  pixelCanvas.replaceChildren();
+  for (const row of spriteFrames[frame]) {
+    for (const pixel of row.padEnd(18, '.').slice(0, 18)) {
+      const cell = document.createElement('i');
+      if (pixel !== '.') cell.className = pixelColours[pixel] ?? '';
+      pixelCanvas.append(cell);
+    }
+  }
+}
+drawMascot(0);
 let mascotFrame = 0;
 const mascotMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const mascotTimer = mascotMotion.matches ? undefined : window.setInterval(() => {
-  mascotFrame = (mascotFrame + 1) % crabFrames.length;
-  mascot.textContent = crabFrames[mascotFrame];
-}, 420);
+  mascotFrame = (mascotFrame + 1) % spriteFrames.length;
+  drawMascot(mascotFrame);
+  mascot.classList.toggle('mascot-bob');
+}, 620);
 
 const fit = new FitAddon();
 terminal.loadAddon(fit);
