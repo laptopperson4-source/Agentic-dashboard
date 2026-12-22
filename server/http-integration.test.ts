@@ -144,6 +144,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     const modelId = createdModel.payload?.model?.id as string;
     assert.ok(modelId);
     assert.equal(createdModel.payload?.model?.available, true);
+    assert.equal(createdModel.payload?.model?.assignedRole, 'developer');
 
     const createdAgent = await request('/api/agents', 'POST', {
       name: 'terminal-control-test',
@@ -174,6 +175,21 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     state = await request('/api/state');
     assert.ok(state.payload?.agentMessages?.some((item: { fromAgentId: string; toAgentId: string }) => item.fromAgentId === 'terminal:user' && item.toAgentId === agentId));
     assert.ok(state.payload?.agentMessages?.some((item: { fromAgentId: string; toAgentId: string }) => item.fromAgentId === agentId && item.toAgentId === 'terminal:user'));
+
+    const teamChat = await request('/api/terminal/chat', 'POST', { agentId: 'team', message: 'Summarize the team's current status.' });
+    assert.equal(teamChat.response.status, 200);
+    assert.equal(teamChat.payload?.ok, true);
+    assert.equal(teamChat.payload?.answers?.length, 1);
+    assert.equal(teamChat.payload?.answers?.[0]?.role, 'developer');
+
+    const events = await fetch(baseUrl + '/api/events', { signal: AbortSignal.timeout(5000) });
+    assert.equal(events.status, 200);
+    assert.match(events.headers.get('content-type') ?? '', /text\/event-stream/);
+    const eventReader = events.body?.getReader();
+    assert.ok(eventReader);
+    const firstEvent = await eventReader.read();
+    assert.match(new TextDecoder().decode(firstEvent.value), /event: init/);
+    await eventReader.cancel();
 
     mode = 'tool';
     toolCalls = 0;
