@@ -54,11 +54,22 @@ mascot.innerHTML = '<div class="mascot-pixels"></div>';
 root.querySelector('.terminal-stage')?.append(mascot);
 const pixelCanvas = mascot.querySelector<HTMLDivElement>('.mascot-pixels')!;
 const pipSprite = [
-  '.....D......D.....','....DDD....DDD....','...DAAAD..DAAAD...',
-  '..DAAAAA..AAAAAD..','.DAAGGGGGGGGGGAA.','.DAAGGWWGGWWGGAA.',
-  '.DAAGGWWGGWWGGAA.','.DAAGGGGGGGGGGAA.','..DAAGGGGGGGGAA...',
-  '...DAAGGGGGAA......','..DAAAGGGGGAAA.....','.DAAAGGGGGGGAAA....',
-  '.DAAGGGGGGGGGAA....','..DAAGGGGGGAA......','...DDD....DDD......','..DDDD....DDDD.....',
+  '......D.....D.....',
+  '.....DDD...DDD....',
+  '....DAAAAAAAAD....',
+  '...DAAAAAAAAAAD...',
+  '..DAAGGWWGGWWGAA..',
+  '..DAAGGWWGGWWGAA..',
+  '..DAAGGGGGGGGGAA..',
+  '...DAAAAAAAAAD....',
+  '....DAAAAAAAD.....',
+  '....DAAGGGGAA.....',
+  '....DAAGGGGAA.....',
+  '....DAAGGGGAA.....',
+  '.....DAAAAAAD.....',
+  '......DD..DD......',
+  '......DD..DD......',
+  '......DD..DD......',
 ];
 const pixelColours: Record<string, string> = {
   D: 'pixel-deep', A: 'pixel-amber', G: 'pixel-gold', W: 'pixel-light', R: 'pixel-rust',
