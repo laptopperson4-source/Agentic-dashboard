@@ -140,13 +140,13 @@ function ensureAgenticWorkspace(projectRoot: string): void {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
-  const hasRule = current.split(/\\r?\\n/).some((line) => {
-    const rule = line.trim().replace(/^\\*\\*\\//, '').replace(/^\\//, '').replace(/\\/$/, '');
+  const hasRule = current.split(/\r?\n/).some((line) => {
+    const rule = line.trim().replace(/^\*\*\//, '').replace(/^\//, '').replace(/\/$/, '');
     return rule === '.agentic';
   });
   if (!hasRule) {
-    const separator = current.length === 0 || current.endsWith('\\n') ? '' : '\\n';
-    fs.appendFileSync(gitignorePath, separator + '.agentic/\\n', 'utf8');
+    const separator = current.length === 0 || current.endsWith('\n') ? '' : '\n';
+    fs.appendFileSync(gitignorePath, separator + '.agentic/\n', 'utf8');
   }
 }
 
