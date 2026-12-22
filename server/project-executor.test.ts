@@ -21,6 +21,13 @@ test('project executor enforces scoped reads, writes, and symlink safety', async
     await fs.mkdir(path.join(root, 'src'));
 
     const written = await writeProjectFile('src/example.ts', 'export const value = 42;');
+
+    const agenticRoot = path.join(root, '.agentic');
+    for (const child of ['artifacts', 'scratch', 'handoffs']) {
+      assert.equal((await fs.stat(path.join(agenticRoot, child))).isDirectory(), true);
+    }
+    const ignore = await fs.readFile(path.join(root, '.gitignore'), 'utf8');
+    assert.equal(ignore.split(/\r?\n/).filter((line) => line.trim().replace(/^\*\*\//, '').replace(/^\//, '').replace(/\/$/, '') === '.agentic').length, 1);
     assert.equal(written.path, 'src/example.ts');
     assert.equal(written.bytes, Buffer.byteLength('export const value = 42;', 'utf8'));
     assert.equal((await readProjectFile('src/example.ts')).content, 'export const value = 42;');
@@ -41,6 +48,12 @@ test('project executor enforces scoped reads, writes, and symlink safety', async
       await fs.symlink(path.join(outside, 'missing.txt'), path.join(root, 'broken-link.txt'));
       await assert.rejects(() => writeProjectFile('broken-link.txt', 'escape'), /symlinks/i);
       assert.equal(await fs.readFile(outsideTarget, 'utf8'), 'outside');
+
+      const unsafeWorkspace = await fs.mkdtemp(path.join(os.tmpdir(), 'agentic-project-workspace-link-'));
+      await fs.symlink(outside, path.join(unsafeWorkspace, '.agentic'), 'dir');
+      settings.projectRootPath = unsafeWorkspace;
+      await assert.rejects(() => readProjectFile('src/example.ts'), /Agentic workspace directory must be a real directory/i);
+      await fs.rm(unsafeWorkspace, { recursive: true, force: true });
     }
   } finally {
     settings.projectRootPath = originalRoot;

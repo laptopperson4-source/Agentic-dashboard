@@ -116,23 +116,37 @@ function getProjectRoot(startDirectory: string): string {
 }
 
 function ensureAgenticWorkspace(projectRoot: string): void {
+  const ensureDirectory = (directory: string) => {
+    try {
+      const stat = fs.lstatSync(directory);
+      if (stat.isSymbolicLink() || !stat.isDirectory()) {
+        throw new Error('Agentic workspace directory must be a real directory inside the project: ' + path.relative(projectRoot, directory));
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      fs.mkdirSync(directory);
+    }
+  };
   const agenticDirectory = path.join(projectRoot, '.agentic');
-  for (const child of ['artifacts', 'scratch', 'handoffs']) {
-    fs.mkdirSync(path.join(agenticDirectory, child), { recursive: true });
-  }
+  ensureDirectory(agenticDirectory);
+  for (const child of ['artifacts', 'scratch', 'handoffs']) ensureDirectory(path.join(agenticDirectory, child));
+
   const gitignorePath = path.join(projectRoot, '.gitignore');
   let current = '';
-  try { current = fs.readFileSync(gitignorePath, 'utf8'); }
-  catch (error) {
+  try {
+    const stat = fs.lstatSync(gitignorePath);
+    if (stat.isSymbolicLink() || !stat.isFile()) throw new Error('Project .gitignore must be a regular file; refusing to follow a link.');
+    current = fs.readFileSync(gitignorePath, 'utf8');
+  } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
   const hasRule = current.split(/\r?\n/).some((line) => {
-    const rule = line.trim().replace(/\/$/, '');
+    const rule = line.trim().replace(/^\*\*\//, '').replace(/^\//, '').replace(/\/$/, '');
     return rule === '.agentic';
   });
   if (!hasRule) {
     const separator = current.length === 0 || current.endsWith('\n') ? '' : '\n';
-    fs.writeFileSync(gitignorePath, current + separator + '.agentic/\n', 'utf8');
+    fs.appendFileSync(gitignorePath, separator + '.agentic/\n', 'utf8');
   }
 }
 
