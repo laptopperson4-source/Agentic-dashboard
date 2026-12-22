@@ -199,8 +199,7 @@ function updatePipEyes(clientX: number, clientY: number): void {
   const face = pixelCanvas.getBoundingClientRect();
   const eyeCenterX = face.left + face.width * (65.5 / 126);
   const eyeCenterY = face.top + face.height * (42 / 112);
-  const dx = clientX - eyeCenterX;
-  const dy = clientY - eyeCenterY;
+  const dx = clientX - eyeCenterX, dy = clientY - eyeCenterY;
   const length = Math.max(1, Math.hypot(dx, dy));
   const eyeX = Math.max(-2.2, Math.min(2.2, (dx / length) * 2.6));
   const eyeY = Math.max(-1.8, Math.min(1.8, (dy / length) * 2.1));
