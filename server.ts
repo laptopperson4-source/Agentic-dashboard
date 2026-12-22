@@ -1786,9 +1786,9 @@ async function startServer(): Promise<void> {
         content: result.error ?? 'The assigned model returned no answer.',
       });
       store.recordAgentLog({
-        agentId: agent.id, taskId: null, kind: result.ok ? 'message' : 'error',
-        summary: result.ok ? 'Answered direct terminal message' : 'Direct terminal message failed',
-        content: answer || result.error || null,
+        agentId: agent.id, taskId: null, kind: answer ? 'message' : 'error',
+        summary: answer ? 'Answered direct terminal message' : 'Direct terminal message failed',
+        content: answer || result.error || 'The assigned model returned no answer.',
       });
       answers.push({
         agentId: agent.id, agentName: agent.name, role: agent.role, model: model.displayName,
