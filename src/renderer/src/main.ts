@@ -95,6 +95,8 @@ type AgentActivitySnapshot = {
 };
 let activityInitialized = false;
 let speechUntil = 0;
+let lastAgentSnapshot: AgentActivitySnapshot | null = null;
+let speechTimer: number | undefined;
 let typingTimer: number | undefined;
 let disposeAgentActivity: (() => void) | undefined;
 const seenLogIds = new Set<string>();
@@ -121,13 +123,24 @@ function showAgentDialogue(agentName: string, value: string): void {
   const message = cleanDialogue(value);
   if (!message) return;
   speechUntil = Date.now() + 5200;
+  if (speechTimer !== undefined) window.clearTimeout(speechTimer);
   setBubble('speaking', agentName + ': ' + message);
   mascot.classList.add('is-speaking');
+  speechTimer = window.setTimeout(() => {
+    speechUntil = 0;
+    if (lastAgentSnapshot) renderAgentStatus(lastAgentSnapshot);
+  }, 5200);
+}
+
+function renderAgentStatus(snapshot: AgentActivitySnapshot): void {
+  const agents = Array.isArray(snapshot.agents) ? snapshot.agents : [];
+  renderAgentStatus(snapshot);
 }
 
 function consumeAgentActivity(value: unknown): void {
   if (!value || typeof value !== 'object') return;
   const snapshot = value as AgentActivitySnapshot;
+  lastAgentSnapshot = snapshot;
   const agents = Array.isArray(snapshot.agents) ? snapshot.agents : [];
   const byId = new Map(agents.map((agent) => [agent.id, agent.name]));
   const logs = Array.isArray(snapshot.agentLogs) ? snapshot.agentLogs : [];
@@ -197,6 +210,7 @@ function positionMascot(): void {
 function setReading(active: boolean): void {
   mascot.classList.toggle('is-reading', active);
   if (typingTimer !== undefined) window.clearTimeout(typingTimer);
+  if (speechTimer !== undefined) window.clearTimeout(speechTimer);
   if (active) typingTimer = window.setTimeout(() => setReading(false), 950);
 }
 
@@ -227,6 +241,7 @@ function fitTerminal(): void {
   try {
     fit.fit();
     bridge?.resize(terminal.cols, terminal.rows);
+    positionMascot();
   } catch { /* Wait until the window has completed layout. */ }
 }
 
@@ -254,13 +269,13 @@ async function startShell(shellId: string): Promise<void> {
 
 terminal.onData((data) => {
   bridge?.write(data);
-  if (/[\\x20-\\x7E\\b\\t\\r]/.test(data)) setReading(true);
+  if (/[\x20-\x7E\b\t\r]/.test(data)) setReading(true);
 });
 terminal.onCursorMove(() => positionMascot());
 window.addEventListener('resize', positionMascot);
 disposeAgentActivity = bridge?.onAgentActivity((snapshot) => { consumeAgentActivity(snapshot); positionMascot(); });
 void bridge?.getAgentActivity().then((snapshot) => { if (snapshot) consumeAgentActivity(snapshot); positionMascot(); }).catch(() => {});
-terminal.onResize(({ cols, rows }) => bridge?.resize(cols, rows));
+terminal.onResize(({ cols, rows }) => { bridge?.resize(cols, rows); positionMascot(); });
 
 const resizeObserver = new ResizeObserver(() => fitTerminal());
 resizeObserver.observe(terminalElement);
