@@ -38,6 +38,9 @@ async function waitForHealth(baseUrl: string, child: ChildProcess, timeoutMs = 2
 
 test('local HTTP runtime and terminal-control routes enforce stateful behavior', { timeout: 45_000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agentic-http-integration-'));
+  const artifactDirectory = path.join(root, '.agentic', 'artifacts');
+  fs.mkdirSync(artifactDirectory, { recursive: true });
+  fs.writeFileSync(path.join(artifactDirectory, 'integration-note.md'), '# Artifact preview\\nCreated by the HTTP integration test.\\n', 'utf8');
   const port = await reservePort();
   const baseUrl = 'http://127.0.0.1:' + port;
   const repositoryRoot = process.cwd();
@@ -66,6 +69,15 @@ test('local HTTP runtime and terminal-control routes enforce stateful behavior',
     const health = await request('/api/health');
     assert.equal(health.response.status, 200);
     assert.equal(health.payload?.ok, true);
+    const artifactList = await request('/api/terminal/artifacts?path=.agentic%2Fartifacts');
+    assert.equal(artifactList.response.status, 200);
+    assert.ok(artifactList.payload?.entries?.some((item: { path: string }) => item.path.endsWith('integration-note.md')));
+    const artifactPreview = await request('/api/terminal/artifacts/read', 'POST', { path: '.agentic/artifacts/integration-note.md' });
+    assert.equal(artifactPreview.response.status, 200);
+    assert.match(artifactPreview.payload?.content ?? '', /Created by the HTTP integration test/);
+    const blockedArtifactPath = await request('/api/terminal/artifacts/read', 'POST', { path: '.agentic/artifacts/../../package.json' });
+    assert.equal(blockedArtifactPath.response.status, 400);
+
 
     const created = await request('/api/agents', 'POST', { name: 'terminal-control-test', role: 'developer' });
     assert.equal(created.response.status, 201);
