@@ -6,8 +6,9 @@ Agentic Systems is a local-first multi-agent development workspace with a browse
 
 - Node.js 22.12+ or later
 - npm
-- Git (required for Git-backed skill imports and Git project commands)
-- Video tools are installed automatically with the CLI; no separate Python, FFmpeg, FFprobe or yt-dlp installation is required
+- Git (optional for Agentic startup; required for Git-backed skill imports and Git project commands)
+- Video tools are installed automatically with the CLI; no separate FFmpeg, FFprobe or yt-dlp installation is required
+- Python is optional for Agentic itself and is only needed by Python-based projects or skills
 
 ## Development
 
@@ -18,7 +19,9 @@ npm install
 npm run dev
 ```
 
-During `npm install`, Agentic automatically downloads and verifies the matching yt-dlp, FFmpeg and FFprobe binaries for the current operating system and CPU architecture. They are stored under `~/.agentic/tools/video` and do not require administrator privileges or system PATH changes. If package install scripts were disabled, or the download was unavailable, Agentic retries the installation automatically before the first video-processing task. The tools are SHA-256 checked before installation.
+During `npm install`, npm installs every dependency declared in `package.json`, including the dashboard/provider libraries and the Electron terminal stack (Electron, electron-vite, xterm.js and the PTY backend). Agentic then runs a unified post-install check that verifies those packages, detects optional system tools, and downloads and verifies the matching yt-dlp, FFmpeg and FFprobe binaries for the current operating system and CPU architecture. They are stored under `~/.agentic/tools/video` and do not require administrator privileges or system PATH changes. If package install scripts were disabled, or the download was unavailable, Agentic retries the installation automatically before the first video-processing task. The tools are SHA-256 checked before installation.
+
+Git is detected but is not installed or modified by Agentic's post-install script; this avoids silently invoking OS package managers or requesting elevated privileges. Python is not a global Agentic prerequisite: Python projects and skills are expected to use their own project-local environment. The system `tar` utility is used to unpack the verified FFmpeg archive.
 
 The dashboard and local API are served at `http://127.0.0.1:7331` by default.
 
