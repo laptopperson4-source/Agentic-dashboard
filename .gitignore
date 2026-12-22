@@ -12,3 +12,4 @@ data/
 out/
 release/
 artifacts/
+.agentic/
