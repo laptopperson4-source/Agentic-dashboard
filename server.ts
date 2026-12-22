@@ -522,7 +522,19 @@ async function startServer(): Promise<void> {
 
   app.get('/api/runtime', (_req, res) => {
     const state = store.getState();
-    res.json({ running: true, queuedTasks: state.tasks.filter(t => t.status === 'queued').length, activeTasks: state.tasks.filter(t => t.status === 'in-progress').length, activeAgents: state.agents.filter(a => a.status !== 'idle' && a.status !== 'offline' && a.status !== 'retiring').length, settings: state.settings.runtime });
+    res.json({ running: true, dispatchPaused: agentRuntime.isDispatchPaused(), queuedTasks: state.tasks.filter(t => t.status === 'queued').length, activeTasks: state.tasks.filter(t => t.status === 'in-progress').length, activeAgents: state.agents.filter(a => a.status !== 'idle' && a.status !== 'offline' && a.status !== 'retiring').length, settings: state.settings.runtime });
+  });
+
+  app.post('/api/runtime/pause', (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Runtime controls are restricted to local requests.' }); return; }
+    agentRuntime.pauseDispatch();
+    res.json({ dispatchPaused: true, note: 'Already-running provider calls are not interrupted.' });
+  });
+
+  app.post('/api/runtime/resume', (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Runtime controls are restricted to local requests.' }); return; }
+    agentRuntime.resumeDispatch();
+    res.json({ dispatchPaused: false });
   });
 
   app.post('/api/runtime/restart', (req, res) => {

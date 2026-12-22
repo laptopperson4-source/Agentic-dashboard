@@ -1,0 +1,200 @@
+import { app, BrowserWindow, ipcMain } from 'electron';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import * as pty from '@seydx/node-pty';
+import type { IPty } from '@seydx/node-pty';
+
+type ShellDefinition = { id: string; label: string; executable: string; args: string[] };
+let windowRef: BrowserWindow | null = null;
+let terminalProcess: IPty | null = null;
+let latestAgentSnapshot: unknown = null;
+let agentEventsAbort: AbortController | null = null;
+
+function getAgentEventsUrl(): string {
+  const configured = (process.env.AGENTIC_URL || '').trim();
+  const base = configured || ('http://127.0.0.1:' + (process.env.PORT || '7331'));
+  return new URL('/api/events', base).toString();
+}
+
+async function streamAgentEvents(signal: AbortSignal): Promise<void> {
+  const headers: Record<string, string> = { Accept: 'text/event-stream' };
+  const token = process.env.AGENTIC_API_TOKEN?.trim();
+  if (token) headers.Authorization = 'Bearer ' + token;
+  const response = await fetch(getAgentEventsUrl(), { headers, signal });
+  if (!response.ok || !response.body) throw new Error('Agent activity stream returned HTTP ' + response.status);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    while (!signal.aborted) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const frames = buffer.split(/\r?\n\r?\n/);
+      buffer = frames.pop() ?? '';
+      for (const frame of frames) {
+        let eventName = '';
+        const dataLines: string[] = [];
+        for (const line of frame.split(/\r?\n/)) {
+          if (line.startsWith('event:')) eventName = line.slice(6).trim();
+          else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+        }
+        if ((eventName !== 'init' && eventName !== 'state:updated') || dataLines.length === 0) continue;
+        try {
+          latestAgentSnapshot = JSON.parse(dataLines.join('\n')) as unknown;
+          windowRef?.webContents.send('agentic:activity', latestAgentSnapshot);
+        } catch (error) {
+          console.warn('[Agentic Terminal] Ignored malformed activity snapshot:', error);
+        }
+      }
+    }
+  } finally { reader.releaseLock(); }
+}
+
+async function runAgentEventStream(): Promise<void> {
+  if (agentEventsAbort) return;
+  const controller = new AbortController();
+  agentEventsAbort = controller;
+  while (!controller.signal.aborted) {
+    try { await streamAgentEvents(controller.signal); }
+    catch (error) {
+      if (!controller.signal.aborted) console.info('[Agentic Terminal] Agent activity stream unavailable; retrying:', error instanceof Error ? error.message : String(error));
+    }
+    if (!controller.signal.aborted) await new Promise((resolve) => setTimeout(resolve, 2500));
+  }
+  if (agentEventsAbort === controller) agentEventsAbort = null;
+}
+
+function stopAgentEventStream(): void { agentEventsAbort?.abort(); agentEventsAbort = null; }
+
+
+function isAvailable(executable: string): boolean {
+  const lookup = spawnSync(process.platform === 'win32' ? 'where.exe' : 'which', [executable], {
+    encoding: 'utf8', windowsHide: true,
+  });
+  return lookup.status === 0 && Boolean(lookup.stdout?.trim());
+}
+
+function getShells(): ShellDefinition[] {
+  const candidates: ShellDefinition[] = process.platform === 'win32'
+    ? [
+        { id: 'pwsh', label: 'PowerShell 7', executable: 'pwsh.exe', args: ['-NoLogo', '-NoExit', '-Command', 'function global:prompt { "AGENTIC> " }'] },
+        { id: 'powershell', label: 'Windows PowerShell', executable: 'powershell.exe', args: ['-NoLogo', '-NoExit', '-Command', 'function global:prompt { "AGENTIC> " }'] },
+        { id: 'cmd', label: 'Command Prompt', executable: 'cmd.exe', args: ['/Q', '/K', 'prompt AGENTIC$G'] },
+        { id: 'git-bash', label: 'Git Bash', executable: 'bash.exe', args: ['--login', '-i'] },
+        { id: 'wsl', label: 'Windows Subsystem for Linux', executable: 'wsl.exe', args: [] },
+      ]
+    : [
+        { id: 'bash', label: 'Bash', executable: 'bash', args: ['--login', '-i'] },
+        { id: 'zsh', label: 'Zsh', executable: 'zsh', args: ['-l'] },
+        { id: 'fish', label: 'Fish', executable: 'fish', args: ['-l'] },
+        { id: 'sh', label: 'POSIX shell', executable: 'sh', args: [] },
+      ];
+  return candidates.filter((shell) => isAvailable(shell.executable));
+}
+
+function getInitialDirectory(): string {
+  const requested = process.env.AGENTIC_WORKDIR;
+  const candidate = requested ? path.resolve(requested) : app.getPath('home');
+  return fs.existsSync(candidate) && fs.statSync(candidate).isDirectory() ? candidate : os.homedir();
+}
+
+function stopTerminal(): void {
+  if (!terminalProcess) return;
+  try { terminalProcess.kill(); } finally { terminalProcess = null; }
+}
+
+function createWindow(): void {
+  windowRef = new BrowserWindow({
+    width: 1360, height: 860, minWidth: 820, minHeight: 560,
+    title: 'Agentic Terminal', backgroundColor: '#101116', autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.cjs'),
+      contextIsolation: true, nodeIntegration: false, sandbox: true,
+    },
+  });
+
+  const preloadPath = path.join(__dirname, '../preload/index.cjs');
+  if (!fs.existsSync(preloadPath)) {
+    console.error('[Agentic Terminal] Preload bundle is missing:', preloadPath);
+  }
+
+  windowRef.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
+    console.error('[Agentic Terminal] Renderer failed to load:', {
+      errorCode, errorDescription, validatedURL,
+    });
+  });
+  windowRef.webContents.on('render-process-gone', (_event, details) => {
+    console.error('[Agentic Terminal] Renderer process exited:', details);
+  });
+  windowRef.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+    if (level >= 2) {
+      console.error('[Agentic Terminal] Renderer console error:', { message, line, sourceId });
+    }
+  });
+
+  const load = process.env.ELECTRON_RENDERER_URL
+    ? windowRef.loadURL(process.env.ELECTRON_RENDERER_URL)
+    : windowRef.loadFile(path.join(__dirname, '../renderer/index.html'));
+  void load.catch((error: unknown) => {
+    console.error('[Agentic Terminal] Could not load renderer document:', error);
+  });
+
+  windowRef.on('closed', () => { stopTerminal(); windowRef = null; });
+}
+
+ipcMain.handle('terminal:shells', () => getShells());
+ipcMain.handle('agentic:activity:get', () => latestAgentSnapshot);
+ipcMain.handle('agentic:request', async (_event, requestPath: string, method = 'GET', body?: unknown) => {
+  if (typeof requestPath !== 'string' || !/^\/api\/(state|runtime(?:\/(?:pause|resume))?|approvals(?:\/[A-Za-z0-9_-]+\/(?:approve|deny))?)$/.test(requestPath)) throw new Error('This Agentic terminal API route is not permitted.');
+  if (method !== 'GET' && method !== 'POST') throw new Error('Unsupported Agentic terminal request method.');
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  const token = process.env.AGENTIC_API_TOKEN?.trim();
+  if (token) headers.Authorization = 'Bearer ' + token;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const response = await fetch(new URL(requestPath, getAgentEventsUrl()), { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(10000) });
+  const payload = await response.json().catch(() => null) as unknown;
+  if (!response.ok) {
+    const message = payload && typeof payload === 'object' && 'error' in payload ? String((payload as { error: unknown }).error) : 'HTTP ' + response.status;
+    throw new Error(message);
+  }
+  return payload;
+});
+ipcMain.handle('terminal:start', (_event, shellId: string, cols: number, rows: number) => {
+  const shell = getShells().find((item) => item.id === shellId);
+  if (!shell) throw new Error('The selected shell is not available on this device.');
+  stopTerminal();
+  const cwd = getInitialDirectory();
+  terminalProcess = pty.spawn(shell.executable, shell.args, {
+    name: 'xterm-256color',
+    cols: Math.max(20, Math.min(500, Math.floor(cols || 100))),
+    rows: Math.max(5, Math.min(300, Math.floor(rows || 30))),
+    cwd,
+    env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' } as Record<string, string>,
+    useConpty: process.platform === 'win32',
+  });
+  terminalProcess.onData((data) => windowRef?.webContents.send('terminal:data', data));
+  terminalProcess.onExit(({ exitCode, signal }) => {
+    windowRef?.webContents.send('terminal:exit', { exitCode, signal });
+    terminalProcess = null;
+  });
+  return { shell: shell.id, cwd };
+});
+ipcMain.on('terminal:write', (_event, data: string) => {
+  if (typeof data === 'string' && terminalProcess) terminalProcess.write(data);
+});
+ipcMain.on('terminal:resize', (_event, cols: number, rows: number) => {
+  if (!terminalProcess) return;
+  terminalProcess.resize(Math.max(20, Math.min(500, Math.floor(cols || 100))), Math.max(5, Math.min(300, Math.floor(rows || 30))));
+});
+ipcMain.on('terminal:kill', () => stopTerminal());
+
+app.whenReady().then(() => {
+  createWindow();
+  void runAgentEventStream();
+  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+});
+app.on('before-quit', () => { stopAgentEventStream(); stopTerminal(); });
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

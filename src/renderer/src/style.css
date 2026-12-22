@@ -1,0 +1,53 @@
+:root{font-family:Inter,"Segoe UI",sans-serif;color:#E5E9F0;background:#11151C;font-synthesis:none;text-rendering:optimizeLegibility}
+*{box-sizing:border-box}
+html,body,#app{width:100%;height:100%;margin:0;overflow:hidden}
+body{background:#11151C}
+.terminal-app{width:100%;height:100%;display:flex;background:#11151C}
+.terminal-stage{flex:1;min-width:0;min-height:0;padding:28px 30px 22px;background:#11151C}
+#terminal{width:100%;height:100%;overflow:hidden}
+.xterm{height:100%;padding:0}
+.xterm-viewport{overflow-y:auto!important}
+.xterm .xterm-screen{width:100%}
+.xterm-cursor-layer .xterm-cursor{background:#F5A623!important;color:#11151C!important}
+.xterm-selection div{background:#F5A62344!important}
+@media(max-width:700px){.terminal-stage{padding:18px 14px}}
+
+/* Pip stays anchored in the terminal's upper-right corner. */
+.terminal-stage{position:relative}
+.agentic-mascot{position:absolute;right:30px;top:28px;z-index:8;display:flex;flex-direction:column;align-items:center;gap:0;padding:0;margin:0;background:transparent;border:0;border-radius:0;box-shadow:none;pointer-events:none;user-select:none;will-change:transform}
+.mascot-pixels{display:grid;grid-template-columns:repeat(18,7px);grid-auto-rows:7px;gap:0;image-rendering:pixelated;filter:drop-shadow(0 3px 5px rgba(245,166,35,.18));}
+.mascot-pixels i{display:block;width:7px;height:7px}
+.pixel-deep{background:#8A4B18}.pixel-amber{background:#F5A623}.pixel-gold{background:#FFD166}.pixel-light{background:#FFF0C2}.pixel-rust{background:#D97732}
+.agentic-mascot.is-reading .mascot-pixels{transform:translateY(-2px) scale(1.025);filter:drop-shadow(0 0 8px rgba(245,166,35,.42))}
+.agentic-mascot.is-thinking .mascot-pixels{animation:mascot-think 1.15s ease-in-out infinite}
+.agentic-mascot.is-speaking .mascot-pixels{animation:mascot-speak .22s ease-in-out 4}
+.agentic-mascot.mascot-blink .mascot-pixels{filter:brightness(1.14) drop-shadow(0 3px 5px rgba(245,166,35,.18))}
+.mascot-bubble{position:absolute;top:calc(100% + 10px);left:50%;transform:translateX(-50%);max-width:250px;min-width:42px;padding:8px 11px;border:1px solid #46515D;border-radius:11px;background:#1D2530;color:#E5E9F0;font:600 11px/1.35 "Cascadia Code",Consolas,monospace;white-space:normal;overflow-wrap:anywhere;text-align:center;box-shadow:0 5px 18px rgba(0,0,0,.28)}
+.mascot-bubble::after{content:"";position:absolute;left:calc(50% - 6px);bottom:100%;border:6px solid transparent;border-bottom-color:#46515D}
+.agentic-mascot.is-thinking .mascot-bubble,.agentic-mascot.is-waiting .mascot-bubble{min-width:68px;white-space:nowrap}
+.agentic-mascot.is-thinking .mascot-bubble::before{content:"";display:inline-block;width:5px;height:5px;margin-right:5px;border-radius:50%;background:#F5A623;box-shadow:9px 0 #FFD166,18px 0 #FFB84D;animation:thinking-dots .9s ease-in-out infinite alternate}
+.agentic-mascot.is-speaking .mascot-bubble{border-color:#F5A623;background:#27313D;color:#FFF0C2}
+.agentic-mascot.is-speaking .mascot-bubble::after{border-bottom-color:#F5A623}
+@keyframes mascot-think{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
+@keyframes mascot-speak{0%,100%{transform:scaleY(1)}50%{transform:scaleY(.94)}}
+@keyframes thinking-dots{from{opacity:.45;transform:translateY(0)}to{opacity:1;transform:translateY(-2px)}}
+@media(max-width:700px){.mascot-pixels{grid-template-columns:repeat(18,5px);grid-auto-rows:5px}.mascot-pixels i{width:5px;height:5px}.mascot-bubble{max-width:190px;font-size:10px}}
+@media(prefers-reduced-motion:reduce){.agentic-mascot,.mascot-pixels,.mascot-bubble{animation:none!important;transition:none!important}}
+
+/* Pip's complete cream eye shapes track the pointer. */
+.mascot-pixels{position:relative}
+.mascot-eyes{position:absolute;inset:0;pointer-events:none}
+.mascot-eye{position:absolute;left:42px;top:35px;width:14px;height:14px;background:#FFF0C2;image-rendering:pixelated;transform:translate(0,0);will-change:transform}
+.mascot-eye+.mascot-eye{left:77px}
+@media(max-width:700px){
+  .mascot-eye{left:30px;top:25px;width:10px;height:10px}
+  .mascot-eye+.mascot-eye{left:55px}
+}/* Pip's complete cream eye shapes track the pointer. */
+.mascot-pixels{position:relative}
+.mascot-eyes{position:absolute;inset:0;pointer-events:none}
+.mascot-eye{position:absolute;left:42px;top:35px;width:14px;height:14px;background:#FFF0C2;image-rendering:pixelated;transform:translate(0,0);will-change:transform}
+.mascot-eye+.mascot-eye{left:77px}
+@media(max-width:700px){
+  .mascot-eye{left:30px;top:25px;width:10px;height:10px}
+  .mascot-eye+.mascot-eye{left:55px}
+}
