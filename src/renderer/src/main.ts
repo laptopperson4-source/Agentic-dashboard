@@ -91,16 +91,17 @@ async function startShell(shellId: string): Promise<void> {
     disposeExit?.();
     bridge.kill();
     fitTerminal();
-    const result = await bridge.start(shellId, terminal.cols || 100, terminal.rows || 30);
-    selectedShell = shellId;
-    shellLabel.textContent = shellSelect.selectedOptions[0]?.textContent || shellId;
-    cwdLabel.textContent = result.cwd;
-    setStatus('Shell running', true);
+    // Subscribe before spawning so the shell's first prompt/output cannot be missed.
     disposeData = bridge.onData((data) => terminal.write(data));
     disposeExit = bridge.onExit(({ exitCode }) => {
       setStatus('Shell exited · code ' + exitCode);
       restartButton.disabled = false;
     });
+    const result = await bridge.start(shellId, terminal.cols || 100, terminal.rows || 30);
+    selectedShell = shellId;
+    shellLabel.textContent = shellSelect.selectedOptions[0]?.textContent || shellId;
+    cwdLabel.textContent = result.cwd;
+    setStatus('Shell running', true);
     terminal.focus();
   } catch (error) {
     setStatus('Could not start shell');
