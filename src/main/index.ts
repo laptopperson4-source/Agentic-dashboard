@@ -80,8 +80,8 @@ function isAvailable(executable: string): boolean {
 function getShells(): ShellDefinition[] {
   const candidates: ShellDefinition[] = process.platform === 'win32'
     ? [
-        { id: 'pwsh', label: 'PowerShell 7', executable: 'pwsh.exe', args: ['-NoLogo', '-NoExit', '-Command', 'function global:prompt { "AGENTIC> " }'] },
-        { id: 'powershell', label: 'Windows PowerShell', executable: 'powershell.exe', args: ['-NoLogo', '-NoExit', '-Command', 'function global:prompt { "AGENTIC> " }'] },
+        { id: 'pwsh', label: 'PowerShell 7', executable: 'pwsh.exe', args: ['-NoLogo', '-NoExit', '-Command', 'Import-Module PSReadLine -ErrorAction SilentlyContinue; if (Get-Module PSReadLine) { Set-PSReadLineOption -Colors @{ Command = "#F5A623"; Parameter = "#F5A623"; Operator = "#F5A623"; Variable = "#F5A623"; String = "#F5A623"; Number = "#F5A623"; Type = "#F5A623"; Keyword = "#F5A623"; Default = "#F5A623"; Comment = "#8994A3" } }; function global:prompt { Write-Host "AGENTIC> " -NoNewline -ForegroundColor Yellow; return " " }'] },
+        { id: 'powershell', label: 'Windows PowerShell', executable: 'powershell.exe', args: ['-NoLogo', '-NoExit', '-Command', 'Import-Module PSReadLine -ErrorAction SilentlyContinue; if (Get-Module PSReadLine) { Set-PSReadLineOption -Colors @{ Command = "#F5A623"; Parameter = "#F5A623"; Operator = "#F5A623"; Variable = "#F5A623"; String = "#F5A623"; Number = "#F5A623"; Type = "#F5A623"; Keyword = "#F5A623"; Default = "#F5A623"; Comment = "#8994A3" } }; function global:prompt { Write-Host "AGENTIC> " -NoNewline -ForegroundColor Yellow; return " " }'] },
         { id: 'cmd', label: 'Command Prompt', executable: 'cmd.exe', args: ['/Q', '/K', 'prompt AGENTIC$G'] },
         { id: 'git-bash', label: 'Git Bash', executable: 'bash.exe', args: ['--login', '-i'] },
         { id: 'wsl', label: 'Windows Subsystem for Linux', executable: 'wsl.exe', args: [] },
