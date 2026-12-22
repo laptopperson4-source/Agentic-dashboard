@@ -228,6 +228,7 @@ export async function runObjectiveDecompositionCall(params: {
   objectiveDescription: string;
   allowLoopback: boolean;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }): Promise<ProviderCompletionResult> {
   const checked = validateProviderBaseUrl(params.baseUrl, { allowLoopback: params.allowLoopback });
   if (!checked.valid) {
@@ -432,6 +433,7 @@ export async function runAudioTranscriptionCall(params: {
         body: form,
       },
       params.timeoutMs ?? 120_000,
+      params.signal,
     );
     const latencyMs = Date.now() - startedAt;
     if (!response.ok) {
