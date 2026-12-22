@@ -269,6 +269,8 @@ async function runSlashCommand(raw: string): Promise<void> {
         printLine('  /pause                Pause dispatch of queued tasks');
         printLine('  /resume               Resume queued-task dispatch');
         printLine('  /inject <agent-id> <message> Queue a directive for an active agent');
+        printLine('  /artifacts [folder]    Browse .agentic/artifacts');
+        printLine('  /preview <file>        Preview an artifact file');
         printLine('  Other input is sent to the real system shell.');
         break;
       case '/agents':
@@ -332,6 +334,33 @@ async function runSlashCommand(raw: string): Promise<void> {
         if (!match) { printLine('Usage: /inject <agent-id> <message>'); break; }
         const result = await bridge?.request('/api/terminal/comms', 'POST', { agentId: match[1], message: match[2] }) as { queued?: boolean; message?: string; agentName?: string };
         printLine(result?.queued ? 'Directive queued for ' + (result.agentName || match[1]) + ' at its next model-turn boundary.' : 'Directive not queued: ' + (result?.message || 'Runtime declined the directive.'));
+        break;
+      }
+      case '/artifacts': {
+        const relative = args ? args.replace(/\\/g, '/') : '';
+        const path = '.agentic/artifacts' + (relative ? '/' + relative.replace(/^\/+/, '') : '');
+        const result = await bridge?.request('/api/terminal/artifacts?path=' + encodeURIComponent(path)) as { path?: string; entries?: Array<{ name: string; path: string; type: string; size: number | null }> };
+        printLine('\x1b[38;2;245;166;35mARTIFACTS · ' + (result?.path || path) + '\x1b[0m');
+        if (!result?.entries?.length) printLine('  No artifacts in this folder.');
+        for (const entry of result?.entries ?? []) printLine('  ' + (entry.type === 'directory' ? '[DIR] ' : '[FILE] ') + entry.path + (entry.size === null ? '' : ' · ' + entry.size + ' bytes'));
+        printLine('Use /artifacts <subfolder> or /preview <relative-file-path>.');
+        break;
+      }
+      case '/preview': {
+        if (!args) { printLine('Usage: /preview <path-inside-.agentic/artifacts>'); break; }
+        const path = args.startsWith('.agentic/artifacts/') ? args : '.agentic/artifacts/' + args.replace(/^\/+/, '');
+        const result = await bridge?.request('/api/terminal/artifacts/read', 'POST', { path }) as { path?: string; content?: string; size?: number };
+        printLine('\x1b[38;2;245;166;35mPREVIEW · ' + (result?.path || path) + ' · ' + (result?.size ?? 0) + ' bytes\x1b[0m');
+        const content = result?.content ?? '';
+        const extension = path.split('.').pop()?.toLowerCase();
+        if (extension === 'md' || extension === 'markdown') {
+          for (const line of content.split(/\r?\n/)) printLine(line);
+        } else if (extension === 'mmd' || extension === 'mermaid') {
+          printLine('[Mermaid source]');
+          for (const line of content.split(/\r?\n/)) printLine(line);
+        } else {
+          for (const line of content.split(/\r?\n/)) printLine(line);
+        }
         break;
       }
       case '/stop':
