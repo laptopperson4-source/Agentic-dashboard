@@ -51,10 +51,15 @@ function createWindow(): void {
     width: 1360, height: 860, minWidth: 820, minHeight: 560,
     title: 'Agentic Terminal', backgroundColor: '#101116', autoHideMenuBar: true,
     webPreferences: {
-      preload: path.join(__dirname, '../preload/index.js'),
+      preload: path.join(__dirname, '../preload/index.cjs'),
       contextIsolation: true, nodeIntegration: false, sandbox: true,
     },
   });
+
+  const preloadPath = path.join(__dirname, '../preload/index.cjs');
+  if (!fs.existsSync(preloadPath)) {
+    console.error('[Agentic Terminal] Preload bundle is missing:', preloadPath);
+  }
 
   windowRef.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
     console.error('[Agentic Terminal] Renderer failed to load:', {
