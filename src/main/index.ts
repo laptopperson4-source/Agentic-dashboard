@@ -239,7 +239,18 @@ ipcMain.on('terminal:resize', (_event, terminalId: string, cols: number, rows: n
 });
 ipcMain.on('terminal:kill', (_event, terminalId: string) => stopTerminal(terminalId));
 
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+if (!hasSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!windowRef) return;
+    if (windowRef.isMinimized()) windowRef.restore();
+    windowRef.focus();
+  });
+}
 app.whenReady().then(() => {
+  if (!hasSingleInstanceLock) return;
   createWindow();
   void runAgentEventStream();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
