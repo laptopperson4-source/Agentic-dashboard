@@ -79,7 +79,7 @@ body{background:#11151C}
 @media(max-width:700px){.terminal-drawer.is-open{width:46%;flex-basis:46%;padding:10px 8px}.terminal-drawer-bar span{display:none}}
 /* Pip's arms begin inside the sprite edge and stay connected at the shoulders. */
 .agentic-mascot::before,.agentic-mascot::after{content:"";position:absolute;top:61px;width:14px;height:14px;background:#F5A623;z-index:2;image-rendering:pixelated;transform-origin:50% 10%;border:2px solid #8A4B18}
-.agentic-mascot::before{left:1px;border-right:0}.agentic-mascot::after{right:1px;border-left:0}
+.agentic-mascot::before{left:7px;border-right:0}.agentic-mascot::after{right:21px;border-left:0}
 .agentic-mascot.is-waiting::before,.agentic-mascot.is-waiting::after{opacity:1;top:54px;height:17px;animation:pip-wait 1.05s ease-in-out infinite alternate}
 .agentic-mascot.is-waiting::before{transform:rotate(-28deg)}.agentic-mascot.is-waiting::after{transform:rotate(28deg)}
 .agentic-mascot.mascot-idle-wave::after{opacity:1;top:49px;height:22px;animation:pip-wave .28s ease-in-out 5 alternate}
