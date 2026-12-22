@@ -1800,26 +1800,11 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/terminal/cancel', (req, res) => {
-    if (!isLocalProjectRequest(req)) { res.status(403).json({ cancelled: false, error: 'Terminal controls are restricted to local requests.' }); return; }
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ requested: false, message: 'Terminal controls are restricted to local requests.' }); return; }
     const parsed = z.object({ taskId: z.string().trim().min(1).max(160) }).safeParse(req.body);
-    if (!parsed.success) { res.status(400).json({ cancelled: false, error: 'A valid task ID is required.' }); return; }
-    const task = store.getState().tasks.find((item) => item.id === parsed.data.taskId);
-    if (!task) { res.status(404).json({ cancelled: false, error: 'Task not found.' }); return; }
-    if (task.status !== 'queued') {
-      res.json({ cancelled: false, state: task.status, message: task.status === 'in-progress'
-        ? 'This task is already running. Its current provider/tool operation cannot yet be safely interrupted; no cancellation was reported.'
-        : 'Only queued tasks can be cancelled by this control.' });
-      return;
-    }
-    const now = new Date().toISOString();
-    task.status = 'failed';
-    task.lastError = 'Cancelled by user before execution.';
-    task.completedAt = now;
-    task.updatedAt = now;
-    store.recordActivity({ type: 'task.updated', severity: 'warning', summary: 'Cancelled queued task: ' + task.title, detail: task.lastError, agentId: task.assignedAgentId, taskId: task.id });
-    if (task.assignedAgentId) store.recordAgentLog({ agentId: task.assignedAgentId, taskId: task.id, kind: 'system', summary: 'Queued task cancelled by user before execution.' });
-    store.commit();
-    res.json({ cancelled: true, state: task.status, taskId: task.id });
+    if (!parsed.success) { res.status(400).json({ requested: false, message: 'A valid task ID is required.' }); return; }
+    const result = agentRuntime.cancelTask(parsed.data.taskId);
+    res.json(result);
   });
 
   app.get('/api/terminal/artifacts', async (req, res) => {
