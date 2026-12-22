@@ -44,60 +44,31 @@ const terminal = new Terminal({
   },
   allowProposedApi: false,
 });
-// Agentic's pixel companion is free-floating and follows the real mouse pointer.
+// Pip is a static pixel mascot: two plain eye shapes, no pupils, limbs or gestures.
 const mascot = document.createElement('div');
 mascot.className = 'agentic-mascot';
 mascot.setAttribute('role', 'img');
 mascot.setAttribute('aria-label', 'Pip, the Agentic pixel companion');
-mascot.innerHTML = '<div class="mascot-bubble" hidden></div><div class="mascot-pixels"></div>';
+mascot.innerHTML = '<div class="mascot-pixels"></div>';
 root.querySelector('.terminal-stage')?.append(mascot);
 const pixelCanvas = mascot.querySelector<HTMLDivElement>('.mascot-pixels')!;
-const bubble = mascot.querySelector<HTMLDivElement>('.mascot-bubble')!;
-const eyes = document.createElement('div');
-eyes.className = 'mascot-eyes';
-eyes.innerHTML = '<i class="mascot-eye"></i><i class="mascot-eye"></i>';
-pixelCanvas.append(eyes);
-const eyeShapes = Array.from(eyes.querySelectorAll<HTMLElement>('.mascot-eye'));
-let pointerPosition: { x: number; y: number } | null = null;
-const spriteFrames = [
-  [
-    '.....D......D.....','....DDD....DDD....','...DAAAD..DAAAD...',
-    '..DAAAAA..AAAAAD..','.DAAGGGGGGGGGGAA.','.DAAGGWWGGWWGGAA.',
-    '.DAAGGWWGGWWGGAA.','.DAAGGGGGGGGGGAA.','..DAAGGGGGGGGAA...',
-    '...DAAGGGGGAA......','..DAAAGGGGGAAA.....','.DAAAGGGGGGGAAA....',
-    '.DAAGGGGGGGGGAA....','..DAAGGGGGGAA......','...DDD....DDD......','..DDDD....DDDD.....',
-  ],
-  [
-    '.....D......D.....','....DDD....DDD....','...DAAAD..DAAAD...',
-    '..DAAAAA..AAAAAD..','.DAAGGGGGGGGGGAA.','.DAAGGGGGGGGGGAA.',
-    '.DAAGGWWGGWWGGAA.','.DAAGGGGGGGGGGAA.','..DAAGGGGGGGGAA...',
-    '...DAAGGGGGAA......','..DAAAGGGGGAAA.....','.DAAAGGGGGGGAAA....',
-    '.DAAGGGGGGGGGAA....','..DAAGGGGGGAA......','...DDD....DDD......','..DDDD....DDDD.....',
-  ],
+const pipSprite = [
+  '.....D......D.....','....DDD....DDD....','...DAAAD..DAAAD...',
+  '..DAAAAA..AAAAAD..','.DAAGGGGGGGGGGAA.','.DAAGGWWGGWWGGAA.',
+  '.DAAGGWWGGWWGGAA.','.DAAGGGGGGGGGGAA.','..DAAGGGGGGGGAA...',
+  '...DAAGGGGGAA......','..DAAAGGGGGAAA.....','.DAAAGGGGGGGAAA....',
+  '.DAAGGGGGGGGGAA....','..DAAGGGGGGAA......','...DDD....DDD......','..DDDD....DDDD.....',
 ];
 const pixelColours: Record<string, string> = {
   D: 'pixel-deep', A: 'pixel-amber', G: 'pixel-gold', W: 'pixel-light', R: 'pixel-rust',
 };
-function drawMascot(frame: number): void {
-  pixelCanvas.replaceChildren();
-  for (const row of spriteFrames[frame]) {
-    for (const pixel of row.padEnd(18, '.').slice(0, 18)) {
-      const cell = document.createElement('i');
-      if (pixel !== '.' && pixel !== 'W') cell.className = pixelColours[pixel] ?? '';
-      pixelCanvas.append(cell);
-    }
+for (const row of pipSprite) {
+  for (const pixel of row.padEnd(18, '.').slice(0, 18)) {
+    const cell = document.createElement('i');
+    if (pixel !== '.') cell.className = pixelColours[pixel] ?? '';
+    pixelCanvas.append(cell);
   }
-  // Keep the independent eye overlay above the freshly redrawn sprite pixels.
-  pixelCanvas.append(eyes);
 }
-drawMascot(0);
-let mascotFrame = 0;
-const mascotMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-const mascotTimer = mascotMotion.matches ? undefined : window.setInterval(() => {
-  mascotFrame = (mascotFrame + 1) % spriteFrames.length;
-  drawMascot(mascotFrame);
-  mascot.classList.toggle('mascot-blink');
-}, 720);
 
 const fit = new FitAddon();
 terminal.loadAddon(fit);
@@ -114,64 +85,15 @@ type AgentActivitySnapshot = {
   agentMessages?: Array<{ id: string; fromAgentId: string; kind: string; content: string }>;
 };
 let activityInitialized = false;
-let speechUntil = 0;
 let lastAgentSnapshot: AgentActivitySnapshot | null = null;
-let speechTimer: number | undefined;
-let typingTimer: number | undefined;
 let disposeAgentActivity: (() => void) | undefined;
 const seenLogIds = new Set<string>();
 const seenMessageIds = new Set<string>();
 const seenApprovalIds = new Set<string>();
 
-function setBubble(kind: 'thinking' | 'speaking' | 'waiting' | 'hidden', text = ''): void {
-  mascot.classList.remove('is-thinking', 'is-speaking', 'is-waiting');
-  if (kind === 'hidden') {
-    bubble.hidden = true;
-    bubble.textContent = '';
-    return;
-  }
-  mascot.classList.add('is-' + kind);
-  bubble.hidden = false;
-  bubble.textContent = text;
-}
-
 function cleanDialogue(value: string): string {
   const clean = value.replace(/\s+/g, ' ').replace(/[\u0000-\u001f\u007f]/g, '').trim();
   return clean.length > 116 ? clean.slice(0, 113) + '…' : clean;
-}
-
-function showAgentDialogue(agentName: string, value: string): void {
-  const message = cleanDialogue(value);
-  if (!message) return;
-  speechUntil = Date.now() + 5200;
-  if (speechTimer !== undefined) window.clearTimeout(speechTimer);
-  setBubble('speaking', agentName + ': ' + message);
-  mascot.classList.add('is-speaking');
-  speechTimer = window.setTimeout(() => {
-    speechUntil = 0;
-    if (lastAgentSnapshot) renderAgentStatus(lastAgentSnapshot);
-  }, 5200);
-}
-
-function renderAgentStatus(snapshot: AgentActivitySnapshot): void {
-  const agents = Array.isArray(snapshot.agents) ? snapshot.agents : [];
-  const active = agents.find((agent) =>
-    agent.status === 'thinking' || agent.status === 'working' ||
-    agent.status === 'researching' || agent.status === 'testing',
-  );
-  const waiting = agents.find((agent) => agent.status === 'waiting');
-  if (Date.now() < speechUntil) return;
-  if (active) {
-    const task = snapshot.tasks?.find((item) => item.id === active.currentTaskId);
-    const label = active.status === 'researching' ? 'Researching…'
-      : active.status === 'testing' ? 'Testing…'
-      : active.status === 'working' ? 'Working…' : 'Thinking…';
-    setBubble('thinking', (active.name || 'Agent') + ' · ' + (task?.title ? cleanDialogue(task.title) : label));
-  } else if (waiting) {
-    setBubble('waiting', (waiting.name || 'Agent') + ' · Waiting…');
-  } else {
-    setBubble('hidden');
-  }
 }
 
 function consumeAgentActivity(value: unknown): void {
@@ -182,60 +104,35 @@ function consumeAgentActivity(value: unknown): void {
   const byId = new Map(agents.map((agent) => [agent.id, agent.name]));
   const logs = Array.isArray(snapshot.agentLogs) ? snapshot.agentLogs : [];
   const messages = Array.isArray(snapshot.agentMessages) ? snapshot.agentMessages : [];
-
   const approvals = Array.isArray(snapshot.pendingApprovals) ? snapshot.pendingApprovals : [];
   if (!activityInitialized) {
     for (const log of logs) seenLogIds.add(log.id);
     for (const message of messages) seenMessageIds.add(message.id);
     for (const approval of approvals) seenApprovalIds.add(approval.id);
     activityInitialized = true;
-  } else {
-    const freshLogs = logs.filter((log) => !seenLogIds.has(log.id));
-    const freshMessages = messages.filter((message) => !seenMessageIds.has(message.id));
-    const freshApprovals = approvals.filter((approval) => approval.status === 'pending' && !seenApprovalIds.has(approval.id));
-    for (const log of logs) seenLogIds.add(log.id);
-    for (const message of messages) seenMessageIds.add(message.id);
-    for (const approval of approvals) seenApprovalIds.add(approval.id);
-
-    for (const log of freshLogs) {
-      const actor = byId.get(log.agentId) ?? 'Agent';
-      if (log.summary === 'Context updated from chat') terminal.writeln('\x1b[38;2;245;166;35m↳ Context updated from chat · ' + actor + '\x1b[0m');
-      else terminal.writeln('\x1b[38;2;137;148;163m· [' + actor + '] [' + log.kind + '] ' + cleanDialogue(log.summary) + '\x1b[0m');
-    }
-    for (const approval of freshApprovals) {
-      terminal.write('\x07');
-      terminal.writeln('\x1b[38;2;245;166;35m[APPROVAL REQUIRED] ' + approval.id + ' · ' + cleanDialogue(approval.summary) + '\x1b[0m');
-      terminal.writeln('  Review with /approvals, then use /approve <id> or /deny <id>.');
-    }
-    for (const message of freshMessages) {
-      if (message.kind === 'result' || message.kind === 'answer') {
-        terminal.writeln('\x1b[38;2;245;166;35m[' + (byId.get(message.fromAgentId) ?? 'AGENT').toUpperCase() + '] ' + cleanDialogue(message.content) + '\x1b[0m');
-      }
-    }
-    const spokenLog = freshLogs.find((log) => log.kind === 'message' || log.kind === 'output');
-    const spokenMessage = freshMessages.find((message) => message.kind === 'answer' || message.kind === 'result' || message.kind === 'finding');
-    if (spokenLog) showAgentDialogue(byId.get(spokenLog.agentId) ?? 'Agent', spokenLog.content || spokenLog.summary);
-    else if (spokenMessage) showAgentDialogue(byId.get(spokenMessage.fromAgentId) ?? 'Agent', spokenMessage.content);
+    return;
   }
-
-  renderAgentStatus(snapshot);
-}
-
-function updatePipEyes(clientX: number, clientY: number): void {
-  const face = pixelCanvas.getBoundingClientRect();
-  const eyeCenterX = face.left + face.width * (65.5 / 126);
-  const eyeCenterY = face.top + face.height * (42 / 112);
-  const dx = clientX - eyeCenterX, dy = clientY - eyeCenterY;
-  const length = Math.max(1, Math.hypot(dx, dy));
-  const eyeX = Math.max(-2.2, Math.min(2.2, (dx / length) * 2.6));
-  const eyeY = Math.max(-1.8, Math.min(1.8, (dy / length) * 2.1));
-  for (const eye of eyeShapes) eye.style.transform = `translate(${eyeX}px, ${eyeY}px)`;
-}
-
-function setReading(active: boolean): void {
-  mascot.classList.toggle('is-reading', active);
-  if (typingTimer !== undefined) window.clearTimeout(typingTimer);
-  if (active) typingTimer = window.setTimeout(() => setReading(false), 950);
+  const freshLogs = logs.filter((log) => !seenLogIds.has(log.id));
+  const freshMessages = messages.filter((message) => !seenMessageIds.has(message.id));
+  const freshApprovals = approvals.filter((approval) => approval.status === 'pending' && !seenApprovalIds.has(approval.id));
+  for (const log of logs) seenLogIds.add(log.id);
+  for (const message of messages) seenMessageIds.add(message.id);
+  for (const approval of approvals) seenApprovalIds.add(approval.id);
+  for (const log of freshLogs) {
+    const actor = byId.get(log.agentId) ?? 'Agent';
+    if (log.summary === 'Context updated from chat') terminal.writeln('\x1b[38;2;245;166;35m↳ Context updated from chat · ' + actor + '\x1b[0m');
+    else terminal.writeln('\x1b[38;2;137;148;163m· [' + actor + '] [' + log.kind + '] ' + cleanDialogue(log.summary) + '\x1b[0m');
+  }
+  for (const approval of freshApprovals) {
+    terminal.write('\x07');
+    terminal.writeln('\x1b[38;2;245;166;35m[APPROVAL REQUIRED] ' + approval.id + ' · ' + cleanDialogue(approval.summary) + '\x1b[0m');
+    terminal.writeln('  Review with /approvals, then use /approve <id> or /deny <id>.');
+  }
+  for (const message of freshMessages) {
+    if (message.kind === 'result' || message.kind === 'answer') {
+      terminal.writeln('\x1b[38;2;245;166;35m[' + (byId.get(message.fromAgentId) ?? 'AGENT').toUpperCase() + '] ' + cleanDialogue(message.content) + '\x1b[0m');
+    }
+  }
 }
 
 let starting = false;
@@ -405,7 +302,6 @@ function handleTerminalInput(data: string): void {
     }
     if (char === '/') { slashBuffer = '/'; terminal.write('/'); continue; }
     bridge?.write('main', char);
-    if (/[\x20-\x7E\b\t\r]/.test(char)) setReading(true);
   }
 }
 const contextMenu = document.querySelector<HTMLDivElement>('#terminal-context-menu')!;
@@ -451,9 +347,6 @@ attachPane(terminal,'main',terminalElement);attachPane(drawerTerminal,'drawer',d
 contextMenu.addEventListener('click',event=>{const action=(event.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]')?.dataset.action;if(action==='copy'){const selected=focusedPane==='drawer'?drawerTerminal.getSelection():terminal.getSelection();if(selected)void bridge?.clipboardWrite(selected);}if(action==='paste')pasteIntoActiveTerminal();hideTerminalContextMenu();});
 window.addEventListener('pointerdown',event=>{if(!contextMenu.contains(event.target as Node))hideTerminalContextMenu();});
 terminal.onData(handleTerminalInput);drawerTerminal.onData(data=>bridge?.write('drawer',data));
-const stageElement = terminalElement.parentElement!;
-const onPointerMove = (event: PointerEvent) => updatePipEyes(event.clientX, event.clientY);
-stageElement.addEventListener('pointermove', onPointerMove);
 void bridge?.getAgentActivity().then((snapshot) => { if (snapshot) consumeAgentActivity(snapshot); }).catch(() => {});
 
 
@@ -465,11 +358,7 @@ const resizeObserver = new ResizeObserver(() => { fitTerminal(); fitDrawer(); })
 resizeObserver.observe(terminalElement); resizeObserver.observe(drawerElement);
 window.addEventListener('beforeunload', () => {
   resizeObserver.disconnect();
-  stageElement.removeEventListener('pointermove', onPointerMove);
-  if (speechTimer !== undefined) window.clearTimeout(speechTimer);
   disposeAgentActivity?.();
-  if (typingTimer !== undefined) window.clearTimeout(typingTimer);
-  if (mascotTimer !== undefined) window.clearInterval(mascotTimer);
   disposeData?.();
   disposeExit?.();
   disposeDrawerData?.();
