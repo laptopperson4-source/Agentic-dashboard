@@ -22,11 +22,49 @@ function assertRelativePath(input: string): string {
   return segments.join(path.sep);
 }
 
+export async function ensureAgenticWorkspace(rootPath: string): Promise<void> {
+  const root = await fs.realpath(path.resolve(rootPath));
+  const ensureDirectory = async (directory: string) => {
+    try {
+      const stat = await fs.lstat(directory);
+      if (stat.isSymbolicLink() || !stat.isDirectory()) {
+        throw new Error('Agentic workspace directory must be a real directory inside the project: ' + path.relative(root, directory));
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      await fs.mkdir(directory);
+    }
+  };
+
+  const agenticDirectory = path.join(root, '.agentic');
+  await ensureDirectory(agenticDirectory);
+  for (const child of ['artifacts', 'scratch', 'handoffs']) await ensureDirectory(path.join(agenticDirectory, child));
+
+  const gitignorePath = path.join(root, '.gitignore');
+  let current = '';
+  try {
+    const stat = await fs.lstat(gitignorePath);
+    if (stat.isSymbolicLink() || !stat.isFile()) throw new Error('Project .gitignore must be a regular file; refusing to follow a link.');
+    current = await fs.readFile(gitignorePath, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  const hasRule = current.split(/\\r?\\n/).some((line) => {
+    const rule = line.trim().replace(/^\\*\\*\\//, '').replace(/^\\//, '').replace(/\\/$/, '');
+    return rule === '.agentic';
+  });
+  if (!hasRule) {
+    const separator = current.length === 0 || current.endsWith('\\n') ? '' : '\\n';
+    await fs.appendFile(gitignorePath, separator + '.agentic/\\n', 'utf8');
+  }
+}
+
 async function getRoot(): Promise<string> {
   const configured = store.getState().settings.projectRootPath;
   const root = await fs.realpath(path.resolve(configured));
   const stat = await fs.stat(root);
   if (!stat.isDirectory()) throw new Error('Configured project root is not a directory.');
+  await ensureAgenticWorkspace(root);
   return root;
 }
 
