@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, clipboard } from 'electron';
+import { app, BrowserWindow, ipcMain, clipboard, nativeImage, shell } from 'electron';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -138,9 +138,14 @@ function stopTerminal(terminalId = 'main'): void {
 function stopAllTerminals(): void { for (const id of [...terminalProcesses.keys()]) stopTerminal(id); }
 
 function createWindow(): void {
+  const builtIconPath = path.join(__dirname, '../renderer/favicon.svg');
+  const sourceIconPath = path.join(app.getAppPath(), 'src', 'renderer', 'favicon.svg');
+  const iconPath = fs.existsSync(builtIconPath) ? builtIconPath : sourceIconPath;
+  const appIcon = nativeImage.createFromPath(iconPath);
   windowRef = new BrowserWindow({
     width: 1360, height: 860, minWidth: 820, minHeight: 560,
     title: 'Agentic Terminal', backgroundColor: '#101116', autoHideMenuBar: true,
+    ...(appIcon.isEmpty() ? {} : { icon: appIcon }),
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.cjs'),
       contextIsolation: true, nodeIntegration: false, sandbox: true,
@@ -177,6 +182,13 @@ function createWindow(): void {
 }
 
 ipcMain.handle('terminal:shells', () => getShells());
+ipcMain.handle('app:dashboard-url', () => process.env.AGENTIC_DASHBOARD_URL || ('http://127.0.0.1:' + (process.env.PORT || '7331')));
+ipcMain.handle('app:open-external', async (_event, value: string) => {
+  if (typeof value !== 'string') throw new Error('A valid web URL is required.');
+  const url = new URL(value);
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('Only HTTP and HTTPS links can be opened externally.');
+  await shell.openExternal(url.toString());
+});
 ipcMain.handle('terminal:clipboard:read', () => clipboard.readText());
 ipcMain.handle('terminal:clipboard:write', (_event, value: string) => { if (typeof value === 'string') clipboard.writeText(value); });
 ipcMain.handle('agentic:activity:get', () => latestAgentSnapshot);
