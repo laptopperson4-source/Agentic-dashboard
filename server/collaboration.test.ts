@@ -136,7 +136,9 @@ test('Coordinator cannot finalize without specialist delegation and a Helper cro
   const second = { ...task('second'), parentTaskId: root.id, useHelperPool: false };
   const helper = { ...task('helper'), parentTaskId: root.id, useHelperPool: true };
   assert.match(validateCoordinatorDelegation([root], root.id) ?? '', /at least one specialist/);
+  assert.match(validateCoordinatorDelegation([root, helper], root.id) ?? '', /at least one specialist/, 'A Helper-only delegation is not specialist execution.');
   assert.match(validateCoordinatorDelegation([root, specialist, second], root.id) ?? '', /Helper-pool/);
+  assert.equal(validateCoordinatorDelegation([root, specialist, helper], root.id), null, 'One specialist plus an independent Helper check is valid.');
   assert.equal(validateCoordinatorDelegation([root, specialist, second, helper], root.id), null);
 });
 
