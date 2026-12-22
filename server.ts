@@ -1680,6 +1680,113 @@ async function startServer(): Promise<void> {
     res.json(result);
   });
 
+  // Persistent, agent-addressed terminal conversations. Direct messages are bound to
+  // the agent's explicitly assigned model; team messages fan out to one available
+  // instance per core role without changing model assignments or priorities.
+  app.post('/api/terminal/chat', async (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ ok: false, error: 'Terminal chat is restricted to local requests.' }); return; }
+    const parsed = z.object({
+      agentId: z.string().trim().min(1).max(160),
+      message: z.string().trim().min(1).max(12000),
+    }).safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ ok: false, error: parsed.error.issues[0]?.message || 'Invalid terminal message.' }); return; }
+
+    const state = store.getState();
+    const requested = parsed.data.agentId.toLowerCase();
+    let targets = requested === 'team'
+      ? state.agents.filter((agent) => agent.status !== 'offline' && agent.status !== 'retiring' && agent.assignedModelId)
+          .filter((agent, index, all) => all.findIndex((candidate) => candidate.role === agent.role) === index)
+      : state.agents.filter((agent) => agent.id === parsed.data.agentId || agent.name.toLowerCase() === requested || agent.role === requested);
+    if (requested !== 'team') targets = targets.slice(0, 1);
+    if (!targets.length) { res.status(404).json({ ok: false, error: requested === 'team' ? 'No available agents have assigned models.' : 'No matching agent was found.' }); return; }
+
+    const answers: Array<{ agentId: string; agentName: string; role: string; model: string; answer: string; ok: boolean; error?: string }> = [];
+    for (const agent of targets) {
+      const model = state.models.find((item) => item.id === agent.assignedModelId && item.enabled && item.available);
+      const credential = model ? state.credentials.find((item) => item.id === model.credentialId && item.enabled) : undefined;
+      const apiKey = credential ? getSecret(credential.id) : null;
+      if (!model || !credential || !apiKey) {
+        answers.push({ agentId: agent.id, agentName: agent.name, role: agent.role, model: model?.displayName ?? 'unassigned', answer: '', ok: false, error: 'This agent does not have a usable explicitly assigned model and credential.' });
+        continue;
+      }
+
+      const task = agent.currentTaskId ? state.tasks.find((item) => item.id === agent.currentTaskId) : undefined;
+      const history = state.agentMessages
+        .filter((item) =>
+          (item.fromAgentId === 'terminal:user' && item.toAgentId === agent.id) ||
+          (item.fromAgentId === agent.id && item.toAgentId === 'terminal:user'))
+        .slice(0, 20)
+        .reverse();
+      store.recordAgentMessage({
+        objectiveId: task?.objectiveId ?? null, taskId: task?.id ?? null,
+        fromAgentId: 'terminal:user', toAgentId: agent.id, kind: 'question', content: parsed.data.message,
+      });
+      store.commit();
+      const systemPrompt = [
+        'You are ' + agent.name + ', an Agentic Systems ' + agent.role + ' agent.',
+        'You are responding to a direct message in the Agentic Terminal, not executing a task.',
+        'Your assigned model is ' + model.displayName + ' (' + model.modelId + '). Preserve this agent identity and role.',
+        'Answer using only the supplied project/runtime context and conversation history. Be clear about uncertainty.',
+        'Do not claim to have run tools, changed files, delegated work, or completed actions. This chat endpoint is read-only.',
+        'If the user gives an instruction that requires changing active work, tell them to use the task directive workflow instead.',
+        'Current agent state: ' + agent.status + '. Last action: ' + agent.lastAction,
+        task ? 'Current task: ' + task.title + '\nTask description: ' + task.description : 'Current task: none.',
+        'Other agents: ' + state.agents.map((item) => item.name + ' [' + item.role + '] ' + item.status).join('; '),
+        'Recent tasks: ' + state.tasks.slice(0, 20).map((item) => item.title + ' [' + item.status + ']').join('; '),
+      ].join('\n\n');
+      const result = await runAgentCompletionCall({
+        provider: credential.provider, apiKey, baseUrl: credential.baseUrl, modelId: model.modelId,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          ...history.map((item) => ({ role: item.fromAgentId === 'terminal:user' ? 'user' as const : 'assistant' as const, content: item.content })),
+          { role: 'user', content: parsed.data.message },
+        ],
+        allowLoopback: state.settings.security.allowCustomLoopbackEndpoints,
+        timeoutMs: state.settings.runtime.requestTimeoutSeconds * 1000,
+      });
+      credential.requestCount += 1;
+      const { costUsd } = calculateUsageCost({
+        provider: credential.provider, modelId: model.modelId,
+        inputTokens: result.inputTokens, outputTokens: result.outputTokens, cachedTokens: result.cachedTokens,
+      }, state.pricing);
+      if (result.ok) {
+        credential.status = 'connected'; credential.lastSuccessAt = new Date().toISOString(); credential.lastError = null;
+      } else {
+        credential.failedRequests += 1; credential.status = result.rateLimited ? 'rate-limited' : 'error'; credential.lastError = result.error;
+      }
+      store.recordUsage({
+        provider: credential.provider, credentialId: credential.id, modelId: model.modelId,
+        agentId: agent.id, taskId: task?.id ?? null,
+        inputTokens: result.inputTokens, outputTokens: result.outputTokens, cachedTokens: result.cachedTokens,
+        totalTokens: result.inputTokens + result.outputTokens, costUsd,
+        costSource: costUsd === null ? 'unpriced' : result.usageSource, usageSource: result.usageSource,
+        latencyMs: result.latencyMs, status: result.ok ? 'ok' : result.rateLimited ? 'rate-limited' : 'error',
+        errorMessage: result.error,
+      });
+      const answer = result.ok ? (result.text ?? '').slice(0, 20000) : '';
+      if (answer) store.recordAgentMessage({
+        objectiveId: task?.objectiveId ?? null, taskId: task?.id ?? null,
+        fromAgentId: agent.id, toAgentId: 'terminal:user', kind: 'answer', content: answer,
+      });
+      else store.recordAgentMessage({
+        objectiveId: task?.objectiveId ?? null, taskId: task?.id ?? null,
+        fromAgentId: agent.id, toAgentId: 'terminal:user', kind: 'system',
+        content: result.error ?? 'The assigned model returned no answer.',
+      });
+      store.recordAgentLog({
+        agentId: agent.id, taskId: task?.id ?? null, kind: result.ok ? 'message' : 'error',
+        summary: result.ok ? 'Answered direct terminal message' : 'Direct terminal message failed',
+        content: answer || result.error || null,
+      });
+      answers.push({
+        agentId: agent.id, agentName: agent.name, role: agent.role, model: model.displayName,
+        answer, ok: result.ok, ...(result.error ? { error: result.error } : {}),
+      });
+    }
+    store.commit();
+    res.json({ ok: answers.some((item) => item.ok), answers });
+  });
+
   // Single-turn assistant requests for ask, review and debug workflows
   app.post('/api/assistant/ask', async (req, res) => {
     const parsed = z.object({
