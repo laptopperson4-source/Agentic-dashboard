@@ -1680,6 +1680,69 @@ async function startServer(): Promise<void> {
     res.json(result);
   });
 
+  // Direct Agentic Terminal conversations use the selected agent's assigned model and persist a separate terminal thread.
+  app.post('/api/terminal/chat', async (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ ok: false, error: 'Terminal conversations are restricted to local requests.' }); return; }
+    const parsed = z.object({
+      target: z.string().trim().min(1).max(160),
+      message: z.string().trim().min(1).max(12000),
+    }).safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ ok: false, error: parsed.error.issues[0]?.message || 'Invalid terminal message.' }); return; }
+
+    const state = store.getState();
+    const targetAgents = parsed.data.target.toLowerCase() === 'team'
+      ? state.agents.filter((agent) => agent.assignedModelId)
+      : state.agents.filter((agent) => agent.id === parsed.data.target || agent.name.toLowerCase() === parsed.data.target.toLowerCase() || agent.role === parsed.data.target.toLowerCase());
+    if (!targetAgents.length) { res.status(404).json({ ok: false, error: 'No matching configured agent was found. Use /agents to inspect available agents.' }); return; }
+
+    const replies: Array<{ agentId: string; agentName: string; role: string; modelId: string; answer: string; latencyMs: number }> = [];
+    const failures: Array<{ agentName: string; error: string }> = [];
+    for (const agent of targetAgents) {
+      const model = state.models.find((item) => item.id === agent.assignedModelId && item.enabled);
+      const credential = model ? state.credentials.find((item) => item.id === model.credentialId && item.enabled) : null;
+      const apiKey = credential ? getSecret(credential.id) : null;
+      if (!model || !credential || !apiKey) {
+        failures.push({ agentName: agent.name, error: 'No enabled assigned model and readable credential are available.' });
+        continue;
+      }
+      const history = state.agentMessages
+        .filter((item) => item.objectiveId === null && ((item.fromAgentId === agent.id && item.toAgentId === 'terminal:user') || (item.fromAgentId === 'terminal:user' && item.toAgentId === agent.id)))
+        .slice(0, 12).reverse()
+        .map((item) => ({ role: item.fromAgentId === 'terminal:user' ? 'user' as const : 'assistant' as const, content: item.content }));
+      store.recordAgentMessage({ objectiveId: null, taskId: agent.currentTaskId, fromAgentId: 'terminal:user', toAgentId: agent.id, kind: 'question', content: parsed.data.message });
+      const systemPrompt = 'You are ' + agent.name + ', the ' + agent.role + ' agent in Agentic Systems. Answer the user directly in your assigned specialist role. You may explain observable task status from the supplied context, but do not claim to execute tools or change project files in this conversation. This is a communications thread; do not alter your assigned role, model, priorities, or active task. Do not reveal private chain-of-thought; provide concise conclusions, rationale summaries, and next steps.';
+      const result = await runAgentCompletionCall({
+        provider: model.provider, apiKey, baseUrl: credential.baseUrl, modelId: model.modelId,
+        messages: [{ role: 'system', content: systemPrompt }, ...history, { role: 'user', content: parsed.data.message }],
+        allowLoopback: state.settings.security.allowCustomLoopbackEndpoints,
+        timeoutMs: state.settings.runtime.requestTimeoutSeconds * 1000,
+      });
+      credential.requestCount += 1;
+      if (result.ok && result.text) {
+        credential.lastSuccessAt = new Date().toISOString();
+        credential.status = 'connected';
+        credential.lastError = null;
+        store.recordAgentMessage({ objectiveId: null, taskId: agent.currentTaskId, fromAgentId: agent.id, toAgentId: 'terminal:user', kind: 'answer', content: result.text });
+        store.recordAgentLog({ agentId: agent.id, taskId: agent.currentTaskId, kind: 'message', summary: 'Replied in Agentic Terminal', content: result.text.slice(0, 2000), metadata: { modelId: model.modelId, latencyMs: result.latencyMs } });
+        replies.push({ agentId: agent.id, agentName: agent.name, role: agent.role, modelId: model.modelId, answer: result.text, latencyMs: result.latencyMs });
+      } else {
+        credential.failedRequests += 1;
+        credential.lastError = result.error;
+        failures.push({ agentName: agent.name, error: result.error || 'Provider returned no answer.' });
+      }
+      store.recordUsage({
+        provider: model.provider, credentialId: credential.id, modelId: model.modelId,
+        agentId: agent.id, taskId: agent.currentTaskId,
+        inputTokens: result.inputTokens, outputTokens: result.outputTokens, cachedTokens: result.cachedTokens,
+        totalTokens: result.inputTokens + result.outputTokens, costUsd: calculateUsageCost({ provider: model.provider, modelId: model.modelId, inputTokens: result.inputTokens, outputTokens: result.outputTokens, cachedTokens: result.cachedTokens }, state.pricing).costUsd,
+        costSource: result.usageSource, usageSource: result.usageSource, latencyMs: result.latencyMs,
+        status: result.ok ? 'ok' : result.rateLimited ? 'rate-limited' : 'error', errorMessage: result.error,
+      });
+    }
+    store.commit();
+    res.json({ ok: replies.length > 0, target: parsed.data.target, replies, failures });
+  });
+
   // Single-turn assistant requests for ask, review and debug workflows
   app.post('/api/assistant/ask', async (req, res) => {
     const parsed = z.object({
