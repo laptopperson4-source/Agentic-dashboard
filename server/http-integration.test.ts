@@ -30,11 +30,13 @@ async function listen(server: Server): Promise<number> {
   return address.port;
 }
 
-async function waitForHealth(baseUrl: string, child: ChildProcess, getServerOutput: () => string, timeoutMs = 25_000): Promise<void> {
+async function waitForHealth(baseUrl: string, child: ChildProcess, getServerOutput: () => string, getSpawnError: () => Error | null, timeoutMs = 25_000): Promise<void> {
   const started = Date.now();
   let lastError = 'Server has not responded yet.';
   while (Date.now() - started < timeoutMs) {
-    if (child.exitCode !== null) throw new Error('Agentic test server exited early with code ' + child.exitCode + '.\\nServer output:\\n' + (getServerOutput() || '(no stdout/stderr captured)'));
+    const spawnError = getSpawnError();
+    if (spawnError) throw new Error('Could not spawn Agentic test server: ' + spawnError.message + '\nServer output:\n' + (getServerOutput() || '(no stdout/stderr captured)'));
+    if (child.exitCode !== null) throw new Error('Agentic test server exited early with code ' + child.exitCode + '.\nServer output:\n' + (getServerOutput() || '(no stdout/stderr captured)'));
     try {
       const response = await fetch(baseUrl + '/api/health', { signal: AbortSignal.timeout(1000) });
       if (response.ok) return;
@@ -104,6 +106,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
   });
   const providerPort = await listen(provider);
   let serverOutput = '';
+  let spawnError: Error | null = null;
   const child = spawn(process.execPath, [tsxCli, serverEntry], {
     cwd: root,
     env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', NODE_ENV: 'development', AGENTIC_NO_AUTOSTART: '1' },
@@ -112,7 +115,10 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
   });
   child.stdout?.on('data', (chunk) => { serverOutput = (serverOutput + String(chunk)).slice(-8000); });
   child.stderr?.on('data', (chunk) => { serverOutput = (serverOutput + String(chunk)).slice(-8000); });
-  child.on('error', (error) => { serverOutput = (serverOutput + '\n[spawn error] ' + error.message).slice(-8000); });
+  child.on('error', (error) => {
+    spawnError = error;
+    serverOutput = (serverOutput + '\n[spawn error] ' + error.message).slice(-8000);
+  });
 
   const request = async (route: string, method = 'GET', body?: unknown) => {
     const response = await fetch(baseUrl + route, {
@@ -126,7 +132,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
   };
 
   try {
-    await waitForHealth(baseUrl, child, () => serverOutput);
+    await waitForHealth(baseUrl, child, () => serverOutput, () => spawnError);
     const health = await request('/api/health');
     assert.equal(health.response.status, 200);
     assert.equal(health.payload?.ok, true);
