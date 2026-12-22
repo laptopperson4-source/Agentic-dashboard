@@ -3,6 +3,8 @@ export {};
 declare global {
   interface Window {
     agenticTerminal: {
+      getDashboardUrl(): Promise<string>;
+      openExternal(url: string): Promise<void>;
       clipboardRead(): Promise<string>;
       clipboardWrite(value: string): Promise<void>;
       getShells(): Promise<Array<{ id: string; label: string }>>;
