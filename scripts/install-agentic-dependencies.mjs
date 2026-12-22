@@ -18,6 +18,68 @@ function findCommand(command) {
   return result.status === 0 ? result.stdout.trim().split(/\r?\n/)[0] : null;
 }
 
+
+function electronBinaryPath() {
+  const dist = path.join(root, 'node_modules', 'electron', 'dist');
+  if (process.platform === 'win32') return path.join(dist, 'electron.exe');
+  if (process.platform === 'darwin') return path.join(dist, 'Electron.app', 'Contents', 'MacOS', 'Electron');
+  return path.join(dist, 'electron');
+}
+
+async function ensureElectronBinary() {
+  const binaryPath = electronBinaryPath();
+  try {
+    await fs.access(binaryPath);
+    log('Electron desktop binary is installed.');
+    return;
+  } catch {
+    // Electron 42+ intentionally stopped downloading its binary during npm
+    // postinstall. Invoke the install-electron entry shipped by the already
+    // installed Electron package instead of relying on a user's manual npx.
+  }
+
+  const electronPackagePath = path.join(root, 'node_modules', 'electron', 'package.json');
+  const electronPackage = JSON.parse(await fs.readFile(electronPackagePath, 'utf8'));
+  const installEntry = electronPackage.bin?.['install-electron'];
+  if (typeof installEntry !== 'string') {
+    throw new Error('The installed Electron package does not expose its install-electron binary.');
+  }
+  const installScript = path.resolve(path.dirname(electronPackagePath), installEntry);
+  await fs.access(installScript);
+
+  log('Electron desktop binary is missing. Downloading Electron ' + electronPackage.version + ' for ' + process.platform + '-' + process.arch + '...');
+  let lastStatus = null;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    log('Electron binary download attempt ' + attempt + ' of 3.');
+    const result = spawnSync(process.execPath, [installScript, '--no'], {
+      cwd: root,
+      stdio: 'inherit',
+      windowsHide: true,
+      env: process.env,
+      timeout: 15 * 60 * 1000,
+    });
+    if (result.error) {
+      lastStatus = result.error.message;
+    } else if (result.status === 0) {
+      try {
+        await fs.access(binaryPath);
+        log('Electron desktop binary downloaded and verified.');
+        return;
+      } catch {
+        lastStatus = 'Installer exited successfully but the Electron executable is still missing.';
+      }
+    } else {
+      lastStatus = 'install-electron exited with code ' + String(result.status);
+    }
+    if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, attempt * 3000));
+  }
+
+  const mirrorHint = process.env.ELECTRON_MIRROR
+    ? ' Check the configured ELECTRON_MIRROR value.'
+    : ' If GitHub release downloads are blocked on this network, configure ELECTRON_MIRROR or the documented Electron proxy variables.';
+  throw new Error('Could not download the Electron desktop binary after 3 attempts. ' + String(lastStatus) + '.' + mirrorHint);
+}
+
 async function checkNodeDependencies() {
   const dependencies = {
     ...manifest.dependencies,
@@ -74,6 +136,7 @@ async function installManagedTools() {
 
 try {
   await checkNodeDependencies();
+  await ensureElectronBinary();
   checkSystemTools();
   await installManagedTools();
   log('Dependency setup finished.');
