@@ -2,12 +2,14 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { store } from './store.ts';
+import { initializeAgenticWorkspace } from '../src/main/artifact-workspace.ts';
 
 const MAX_READ_BYTES = 1_000_000;
 const MAX_WRITE_BYTES = 1_000_000;
 const MAX_LIST_ENTRIES = 500;
 const BLOCKED_SEGMENTS = new Set(['.git', '.ssh', '.aws', '.azure', '.kube', 'node_modules', '.next', 'dist', 'coverage']);
 const activeWrites = new Set<string>();
+const initializedProjectRoots = new Set<string>();
 const BLOCKED_NAMES = /^(\.env(?:\..*)?|.*\.(pem|key|p12|pfx|jks)|vault\.enc\.json|\.vault\.key|agentic-state\.json)$/i;
 
 function assertRelativePath(input: string): string {
@@ -27,6 +29,10 @@ async function getRoot(): Promise<string> {
   const root = await fs.realpath(path.resolve(configured));
   const stat = await fs.stat(root);
   if (!stat.isDirectory()) throw new Error('Configured project root is not a directory.');
+  if (!initializedProjectRoots.has(root)) {
+    initializeAgenticWorkspace(root);
+    initializedProjectRoots.add(root);
+  }
   return root;
 }
 
