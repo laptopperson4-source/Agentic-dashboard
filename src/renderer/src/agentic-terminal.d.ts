@@ -7,6 +7,9 @@ declare global {
       clipboardWrite(value: string): Promise<void>;
       getShells(): Promise<Array<{ id: string; label: string }>>;
       getAgentActivity(): Promise<unknown>;
+  listArtifacts(): Promise<Array<{ name: string; relativePath: string; size: number; modifiedAt: string }>>;
+  readArtifact(relativePath: string): Promise<string>;
+  onArtifactChanged(callback: (filename: string | null) => void): () => void;
       request(path: string, method?: string, body?: unknown): Promise<unknown>;
       onAgentActivity(callback: (snapshot: unknown) => void): () => void;
 start(terminalId: 'main' | 'drawer', shellId: string, cols: number, rows: number): Promise<{ shell: string; cwd: string }>;
