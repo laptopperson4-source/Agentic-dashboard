@@ -39,7 +39,7 @@ const terminal = new Terminal({
 const mascot = document.createElement('div');
 mascot.className = 'agentic-mascot';
 mascot.setAttribute('role', 'img');
-mascot.setAttribute('aria-label', 'Agentic pixel companion');
+mascot.setAttribute('aria-label', 'Pip, the Agentic pixel companion');
 mascot.innerHTML = '<div class="mascot-bubble" hidden></div><div class="mascot-pixels"></div>';
 root.querySelector('.terminal-stage')?.append(mascot);
 const pixelCanvas = mascot.querySelector<HTMLDivElement>('.mascot-pixels')!;
@@ -78,6 +78,8 @@ function drawMascot(frame: number): void {
       pixelCanvas.append(cell);
     }
   }
+  // Keep the independent eye overlay above the freshly redrawn sprite pixels.
+  pixelCanvas.append(eyes);
 }
 drawMascot(0);
 let mascotFrame = 0;
