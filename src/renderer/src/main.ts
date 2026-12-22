@@ -286,6 +286,12 @@ async function showDashboardSetupIfNeeded(): Promise<void> {
 let slashBuffer: string | null = null;
 let commandBusy = false;
 function printLine(value = ''): void { terminal.writeln(value); }
+function safeTerminalLine(value: string): string {
+  return value
+    .replace(/\x1B(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1B\\))/g, '')
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
+}
+
 function printCommandError(error: unknown): void {
   printLine('\x1b[38;2;255;92;103m[Agentic] ' + (error instanceof Error ? error.message : String(error)) + '\x1b[0m');
 }
@@ -383,7 +389,7 @@ async function runSlashCommand(raw: string): Promise<void> {
         for (const answer of answers) {
           printLine('');
           printLine('\\x1b[1;38;2;245;166;35m[' + answer.agentName + ' · ' + answer.role + ']\\x1b[0m  ' + answer.model);
-          if (answer.ok) printLine(answer.answer);
+          if (answer.ok) for (const line of answer.answer.split(/\r?\n/)) printLine(safeTerminalLine(line));
           else printLine('\\x1b[38;2;255;92;103m' + (answer.error || 'Agent could not answer.') + '\\x1b[0m');
         }
         break;
@@ -400,7 +406,7 @@ async function runSlashCommand(raw: string): Promise<void> {
         const messages = result?.messages ?? [];
         if (!messages.length) { printLine('No saved terminal conversation for ' + args + '.'); break; }
         printLine('\x1b[38;2;245;166;35mSAVED CONVERSATION · ' + args + '\x1b[0m');
-        for (const item of messages) printLine('[' + new Date(item.createdAt).toLocaleString() + '] ' + (item.role === 'user' ? 'YOU' : 'AGENT') + ': ' + item.content);
+        for (const item of messages) printLine('[' + new Date(item.createdAt).toLocaleString() + '] ' + (item.role === 'user' ? 'YOU' : 'AGENT') + ': ' + safeTerminalLine(item.content));
         break;
       }
       case '/artifacts': {
@@ -417,7 +423,7 @@ async function runSlashCommand(raw: string): Promise<void> {
         const path = args.startsWith('.agentic/artifacts/') ? args : '.agentic/artifacts/' + args.replace(/^\/+/, '');
         const result = await bridge?.request('/api/terminal/artifacts/read', 'POST', { path }) as { path?: string; content?: string; size?: number };
         printLine('\x1b[38;2;245;166;35mPREVIEW · ' + (result?.path || path) + ' · ' + (result?.size ?? 0) + ' bytes\x1b[0m');
-        for (const line of (result?.content ?? '').split(/\r?\n/)) printLine(line);
+        for (const line of (result?.content ?? '').split(/\r?\n/)) printLine(safeTerminalLine(line));
         break;
       }
       case '/inject':
