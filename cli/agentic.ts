@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { launchTerminalPreview } from './terminal-ui.ts';
+import { launchExternalTerminal } from './terminal-launcher.ts';
 import {
   ALL_AGENT_LOG_KINDS,
   ALL_AGENT_ROLES,
@@ -371,7 +372,11 @@ async function main(): Promise<void> {
   const sub = positionals[1];
 
   if (!cmd) {
-    await launchTerminalPreview();
+    if (process.env.AGENTIC_TERMINAL_CHILD === '1') {
+      await launchTerminalPreview();
+    } else {
+      await launchExternalTerminal();
+    }
     return;
   }
   if (cmd === 'help' || flagBool(flags, 'help') || flagBool(flags, 'h')) {
