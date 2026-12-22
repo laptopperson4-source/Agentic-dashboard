@@ -68,8 +68,10 @@ export function listAgenticArtifacts(projectRoot: string): AgenticArtifact[] {
   const root = path.resolve(projectRoot);
   const artifactsDir = path.join(root, '.agentic', 'artifacts');
   if (!fs.existsSync(artifactsDir)) return [];
+  if (fs.lstatSync(artifactsDir).isSymbolicLink() || !fs.statSync(artifactsDir).isDirectory()) return [];
   const results: AgenticArtifact[] = [];
   const visit = (directory: string): void => {
+    if (results.length >= 500) return;
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
       if (entry.isSymbolicLink()) continue;
       const absolute = path.join(directory, entry.name);
@@ -97,6 +99,7 @@ export function readAgenticArtifact(projectRoot: string, relativePath: string): 
   }
   const root = path.resolve(projectRoot);
   const artifactsDir = path.resolve(root, '.agentic', 'artifacts');
+  if (fs.existsSync(artifactsDir) && fs.lstatSync(artifactsDir).isSymbolicLink()) throw new Error('Symbolic links are not allowed in artifact previews.');
   const target = path.resolve(artifactsDir, relativePath);
   const relative = path.relative(artifactsDir, target);
   if (!relative || relative.startsWith('..' + path.sep) || relative === '..') throw new Error('Artifact path is outside the artifacts directory.');
