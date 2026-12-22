@@ -147,6 +147,21 @@ function createWindow(): void {
 
 ipcMain.handle('terminal:shells', () => getShells());
 ipcMain.handle('agentic:activity:get', () => latestAgentSnapshot);
+ipcMain.handle('agentic:request', async (_event, requestPath: string, method = 'GET', body?: unknown) => {
+  if (typeof requestPath !== 'string' || !/^\/api\/(state|runtime|approvals(?:\/[A-Za-z0-9_-]+\/(?:approve|deny))?)$/.test(requestPath)) throw new Error('This Agentic terminal API route is not permitted.');
+  if (method !== 'GET' && method !== 'POST') throw new Error('Unsupported Agentic terminal request method.');
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  const token = process.env.AGENTIC_API_TOKEN?.trim();
+  if (token) headers.Authorization = 'Bearer ' + token;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const response = await fetch(new URL(requestPath, getAgentEventsUrl()), { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(10000) });
+  const payload = await response.json().catch(() => null) as unknown;
+  if (!response.ok) {
+    const message = payload && typeof payload === 'object' && 'error' in payload ? String((payload as { error: unknown }).error) : 'HTTP ' + response.status;
+    throw new Error(message);
+  }
+  return payload;
+});
 ipcMain.handle('terminal:start', (_event, shellId: string, cols: number, rows: number) => {
   const shell = getShells().find((item) => item.id === shellId);
   if (!shell) throw new Error('The selected shell is not available on this device.');
