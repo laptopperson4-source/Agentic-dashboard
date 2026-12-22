@@ -20,9 +20,9 @@ function isAvailable(executable: string): boolean {
 function getShells(): ShellDefinition[] {
   const candidates: ShellDefinition[] = process.platform === 'win32'
     ? [
-        { id: 'pwsh', label: 'PowerShell 7', executable: 'pwsh.exe', args: ['-NoLogo'] },
-        { id: 'powershell', label: 'Windows PowerShell', executable: 'powershell.exe', args: ['-NoLogo'] },
-        { id: 'cmd', label: 'Command Prompt', executable: 'cmd.exe', args: [] },
+        { id: 'pwsh', label: 'PowerShell 7', executable: 'pwsh.exe', args: ['-NoLogo', '-NoExit', '-Command', 'function global:prompt { "AGENTIC> " }'] },
+        { id: 'powershell', label: 'Windows PowerShell', executable: 'powershell.exe', args: ['-NoLogo', '-NoExit', '-Command', 'function global:prompt { "AGENTIC> " }'] },
+        { id: 'cmd', label: 'Command Prompt', executable: 'cmd.exe', args: ['/Q', '/K', 'prompt AGENTIC$G'] },
         { id: 'git-bash', label: 'Git Bash', executable: 'bash.exe', args: ['--login', '-i'] },
         { id: 'wsl', label: 'Windows Subsystem for Linux', executable: 'wsl.exe', args: [] },
       ]
