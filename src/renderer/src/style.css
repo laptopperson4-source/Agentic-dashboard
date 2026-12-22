@@ -12,17 +12,24 @@ body{background:#11151C}
 .xterm-selection div{background:#F5A62344!important}
 @media(max-width:700px){.terminal-stage{padding:18px 14px}}
 
-/* Floating illustrated pixel mascot, separate from the PTY surface. */
+/* Cursor-following pixel companion. No enclosing card or fixed mascot panel. */
 .terminal-stage{position:relative}
-.agentic-mascot{position:absolute;top:24px;right:30px;z-index:5;display:flex;flex-direction:column;align-items:center;gap:7px;padding:12px 13px 9px;background:linear-gradient(160deg,rgba(39,49,61,.94),rgba(17,21,28,.94));border:1px solid #46515D;border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.28),inset 0 1px rgba(255,255,255,.05);pointer-events:none;user-select:none;transform:translateY(0);transition:transform .18s ease}
-.agentic-mascot.mascot-bob{transform:translateY(-3px)}
-.mascot-pixels{display:grid;grid-template-columns:repeat(18,7px);grid-auto-rows:7px;gap:0;image-rendering:pixelated;filter:drop-shadow(0 3px 5px rgba(245,166,35,.16))}
+.agentic-mascot{position:absolute;left:30px;top:30px;z-index:8;display:flex;flex-direction:column;align-items:center;gap:0;padding:0;margin:0;background:transparent;border:0;border-radius:0;box-shadow:none;pointer-events:none;user-select:none;will-change:left,top;transition:left .07s linear,top .07s linear}
+.mascot-pixels{display:grid;grid-template-columns:repeat(18,7px);grid-auto-rows:7px;gap:0;image-rendering:pixelated;filter:drop-shadow(0 3px 5px rgba(245,166,35,.18));}
 .mascot-pixels i{display:block;width:7px;height:7px}
-.pixel-deep{background:#8A4B18}
-.pixel-amber{background:#F5A623}
-.pixel-gold{background:#FFD166}
-.pixel-light{background:#FFF0C2}
-.pixel-rust{background:#D97732}
-.mascot-wordmark{font:700 9px/1 "Cascadia Code",Consolas,monospace;letter-spacing:.2em;color:#F5A623;text-shadow:0 0 8px rgba(245,166,35,.25)}
-@media(max-width:700px){.agentic-mascot{top:12px;right:14px;padding:8px 9px 7px}.mascot-pixels{grid-template-columns:repeat(18,5px);grid-auto-rows:5px}.mascot-pixels i{width:5px;height:5px}}
-@media(prefers-reduced-motion:reduce){.agentic-mascot{transition:none}}
+.pixel-deep{background:#8A4B18}.pixel-amber{background:#F5A623}.pixel-gold{background:#FFD166}.pixel-light{background:#FFF0C2}.pixel-rust{background:#D97732}
+.agentic-mascot.is-reading .mascot-pixels{transform:translateY(-2px) scale(1.025);filter:drop-shadow(0 0 8px rgba(245,166,35,.42))}
+.agentic-mascot.is-thinking .mascot-pixels{animation:mascot-think 1.15s ease-in-out infinite}
+.agentic-mascot.is-speaking .mascot-pixels{animation:mascot-speak .22s ease-in-out 4}
+.agentic-mascot.mascot-blink .mascot-pixels{filter:brightness(1.14) drop-shadow(0 3px 5px rgba(245,166,35,.18))}
+.mascot-bubble{position:absolute;bottom:calc(100% + 10px);left:50%;transform:translateX(-50%);max-width:250px;min-width:42px;padding:8px 11px;border:1px solid #46515D;border-radius:11px;background:#1D2530;color:#E5E9F0;font:600 11px/1.35 "Cascadia Code",Consolas,monospace;white-space:normal;overflow-wrap:anywhere;text-align:center;box-shadow:0 5px 18px rgba(0,0,0,.28)}
+.mascot-bubble::after{content:"";position:absolute;left:calc(50% - 6px);top:100%;border:6px solid transparent;border-top-color:#46515D}
+.agentic-mascot.is-thinking .mascot-bubble,.agentic-mascot.is-waiting .mascot-bubble{min-width:68px;white-space:nowrap}
+.agentic-mascot.is-thinking .mascot-bubble::before{content:"";display:inline-block;width:5px;height:5px;margin-right:5px;border-radius:50%;background:#F5A623;box-shadow:9px 0 #FFD166,18px 0 #FFB84D;animation:thinking-dots .9s ease-in-out infinite alternate}
+.agentic-mascot.is-speaking .mascot-bubble{border-color:#F5A623;background:#27313D;color:#FFF0C2}
+.agentic-mascot.is-speaking .mascot-bubble::after{border-top-color:#F5A623}
+@keyframes mascot-think{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
+@keyframes mascot-speak{0%,100%{transform:scaleY(1)}50%{transform:scaleY(.94)}}
+@keyframes thinking-dots{from{opacity:.45;transform:translateY(0)}to{opacity:1;transform:translateY(-2px)}}
+@media(max-width:700px){.mascot-pixels{grid-template-columns:repeat(18,5px);grid-auto-rows:5px}.mascot-pixels i{width:5px;height:5px}.mascot-bubble{max-width:190px;font-size:10px}}
+@media(prefers-reduced-motion:reduce){.agentic-mascot,.mascot-pixels,.mascot-bubble{animation:none!important;transition:none!important}}
