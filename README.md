@@ -131,8 +131,26 @@ npm test
 npm run build
 ```
 
-The test command runs shared logic, vault failure-mode, project-executor path/symlink, web safety, and collaboration regression suites. Full HTTP server-route/provider integration coverage remains outstanding.
+The test command runs shared logic, vault failure-mode, project-executor path/symlink, web safety, collaboration, provider-adapter, and isolated local HTTP runtime integration suites. Real provider credentials and Windows Electron/PTY smoke testing remain separate validation steps.
 
+
+## Interactive Agentic Terminal
+
+Use these commands inside the custom Agentic Terminal:
+
+| Command | Purpose |
+|---|---|
+| \`/chat <agent-or-role> <message>\` | Message one configured agent using its assigned model |
+| \`/team <message>\` | Ask one available agent per core role |
+| \`/history <agent-id>\` | Read saved direct conversation history |
+| \`/inject <agent> <message>\` | Queue a directive for the agent's next model turn |
+| \`/pause-agent <agent>\` / \`/resume-agent <agent>\` | Control future task dispatch to one agent |
+| \`/cancel <task-id>\` | Request runtime-enforced task cancellation |
+| \`/artifacts [folder]\` | Browse the hidden \`.agentic/artifacts\` workspace |
+| \`/preview <file>\` | Preview supported text, source-code, Markdown and Mermaid source files |
+| \`/shell restart\` | Restart the primary shell after it exits |
+
+Direct terminal conversations use the agent's assigned model and are stored in a separate thread namespace. Artifact browsing is read-only and restricted to \`.agentic/artifacts\`. Agent writes to that directory emit live terminal notifications. Running task cancellation is confirmed only after the runtime has unwound its active provider/tool boundary.
 
 ## Model capability routing and runtime diagnostics
 
