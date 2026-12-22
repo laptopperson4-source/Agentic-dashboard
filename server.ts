@@ -1711,14 +1711,15 @@ async function startServer(): Promise<void> {
       }
 
       const task = agent.currentTaskId ? state.tasks.find((item) => item.id === agent.currentTaskId) : undefined;
+      const terminalThreadId = 'terminal:' + agent.id;
       const history = state.agentMessages
-        .filter((item) =>
+        .filter((item) => item.objectiveId === terminalThreadId && (
           (item.fromAgentId === 'terminal:user' && item.toAgentId === agent.id) ||
-          (item.fromAgentId === agent.id && item.toAgentId === 'terminal:user'))
+          (item.fromAgentId === agent.id && item.toAgentId === 'terminal:user')))
         .slice(0, 20)
         .reverse();
       store.recordAgentMessage({
-        objectiveId: task?.objectiveId ?? null, taskId: task?.id ?? null,
+        objectiveId: terminalThreadId, taskId: null,
         fromAgentId: 'terminal:user', toAgentId: agent.id, kind: 'question', content: parsed.data.message,
       });
       store.commit();
@@ -1756,7 +1757,7 @@ async function startServer(): Promise<void> {
       }
       store.recordUsage({
         provider: credential.provider, credentialId: credential.id, modelId: model.modelId,
-        agentId: agent.id, taskId: task?.id ?? null,
+        agentId: agent.id, taskId: null,
         inputTokens: result.inputTokens, outputTokens: result.outputTokens, cachedTokens: result.cachedTokens,
         totalTokens: result.inputTokens + result.outputTokens, costUsd,
         costSource: costUsd === null ? 'unpriced' : result.usageSource, usageSource: result.usageSource,
@@ -1774,7 +1775,7 @@ async function startServer(): Promise<void> {
         content: result.error ?? 'The assigned model returned no answer.',
       });
       store.recordAgentLog({
-        agentId: agent.id, taskId: task?.id ?? null, kind: result.ok ? 'message' : 'error',
+        agentId: agent.id, taskId: null, kind: result.ok ? 'message' : 'error',
         summary: result.ok ? 'Answered direct terminal message' : 'Direct terminal message failed',
         content: answer || result.error || null,
       });
@@ -1785,6 +1786,70 @@ async function startServer(): Promise<void> {
     }
     store.commit();
     res.json({ ok: answers.some((item) => item.ok), answers });
+  });
+
+  app.get('/api/terminal/chat/:agentId', (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Terminal history is restricted to local requests.' }); return; }
+    const agentId = req.params.agentId;
+    if (!store.getState().agents.some((agent) => agent.id === agentId)) { res.status(404).json({ error: 'Agent not found.' }); return; }
+    const messages = store.getState().agentMessages
+      .filter((item) => item.objectiveId === 'terminal:' + agentId && ((item.fromAgentId === 'terminal:user' && item.toAgentId === agentId) || (item.fromAgentId === agentId && item.toAgentId === 'terminal:user')))
+      .slice(0, 40).reverse()
+      .map((item) => ({ role: item.fromAgentId === 'terminal:user' ? 'user' : 'agent', content: item.content, createdAt: item.createdAt }));
+    res.json({ agentId, messages });
+  });
+
+  app.post('/api/terminal/cancel', (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ cancelled: false, error: 'Terminal controls are restricted to local requests.' }); return; }
+    const parsed = z.object({ taskId: z.string().trim().min(1).max(160) }).safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ cancelled: false, error: 'A valid task ID is required.' }); return; }
+    const task = store.getState().tasks.find((item) => item.id === parsed.data.taskId);
+    if (!task) { res.status(404).json({ cancelled: false, error: 'Task not found.' }); return; }
+    if (task.status !== 'queued') {
+      res.json({ cancelled: false, state: task.status, message: task.status === 'in-progress'
+        ? 'This task is already running. Its current provider/tool operation cannot yet be safely interrupted; no cancellation was reported.'
+        : 'Only queued tasks can be cancelled by this control.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    task.status = 'failed';
+    task.lastError = 'Cancelled by user before execution.';
+    task.completedAt = now;
+    task.updatedAt = now;
+    store.recordActivity({ type: 'task.updated', severity: 'warning', summary: 'Cancelled queued task: ' + task.title, detail: task.lastError, agentId: task.assignedAgentId, taskId: task.id });
+    if (task.assignedAgentId) store.recordAgentLog({ agentId: task.assignedAgentId, taskId: task.id, kind: 'system', summary: 'Queued task cancelled by user before execution.' });
+    store.commit();
+    res.json({ cancelled: true, state: task.status, taskId: task.id });
+  });
+
+  app.get('/api/terminal/artifacts', async (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Artifact browsing is restricted to local requests.' }); return; }
+    const requested = typeof req.query.path === 'string' ? req.query.path : '.agentic/artifacts';
+    const safePath = requested.replace(/\\/g, '/');
+    if (!/^\.agentic\/artifacts(?:\/[A-Za-z0-9._ -]+)*$/.test(safePath) || safePath.split('/').some((part) => part === '.' || part === '..')) {
+      res.status(400).json({ error: 'Artifact paths must stay inside .agentic/artifacts.' }); return;
+    }
+    try {
+      const entries = await listProjectFiles(safePath);
+      res.json({ path: safePath, entries });
+    } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Could not list artifacts.' }); }
+  });
+
+  app.post('/api/terminal/artifacts/read', async (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Artifact previews are restricted to local requests.' }); return; }
+    const parsed = z.object({ path: z.string().trim().min(1).max(500) }).safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: 'A valid artifact path is required.' }); return; }
+    const safePath = parsed.data.path.replace(/\\/g, '/');
+    if (!/^\.agentic\/artifacts\/[A-Za-z0-9._ -]+(?:\/[A-Za-z0-9._ -]+)*$/.test(safePath) || safePath.split('/').some((part) => part === '.' || part === '..')) {
+      res.status(400).json({ error: 'Only files inside .agentic/artifacts can be previewed.' }); return;
+    }
+    const extension = safePath.split('.').pop()?.toLowerCase() ?? '';
+    const previewable = new Set(['md','markdown','txt','json','ts','tsx','js','jsx','mjs','cjs','css','html','xml','yaml','yml','toml','py','sh','ps1','mmd','mermaid','log','sql']);
+    if (!previewable.has(extension)) { res.status(415).json({ error: 'Preview supports text, Markdown, source code and Mermaid files only.' }); return; }
+    try {
+      const file = await readProjectFile(safePath);
+      res.json({ path: file.path, content: file.content, size: file.size });
+    } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Could not preview artifact.' }); }
   });
 
   // Single-turn assistant requests for ask, review and debug workflows
