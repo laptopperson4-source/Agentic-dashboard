@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { collectTerminalBuildSources, isTerminalBuildStale } from './terminal-build.ts';
 
 const require = createRequire(import.meta.url);
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -92,6 +93,36 @@ async function ensureElectronBinary(): Promise<void> {
   }
 }
 
+function ensureTerminalBuild(): void {
+  const outputFiles = [
+    path.join(appRoot, 'out', 'main', 'index.js'),
+    path.join(appRoot, 'out', 'preload', 'index.cjs'),
+    path.join(appRoot, 'out', 'renderer', 'index.html'),
+  ];
+  const sourceFiles = collectTerminalBuildSources(appRoot);
+  if (!isTerminalBuildStale(sourceFiles, outputFiles)) return;
+
+  const viteCli = path.join(appRoot, 'node_modules', 'electron-vite', 'bin', 'electron-vite.js');
+  if (!fs.existsSync(viteCli)) {
+    throw new Error('The Agentic Terminal build is missing or out of date, and electron-vite is unavailable. Run npm install and try again.');
+  }
+
+  process.stdout.write('[Agentic] Terminal build is missing or out of date. Rebuilding the desktop interface...\n');
+  const result = spawnSync(process.execPath, [viteCli, 'build'], {
+    cwd: appRoot,
+    stdio: 'inherit',
+    windowsHide: true,
+    env: process.env,
+    timeout: 15 * 60 * 1000,
+  });
+  if (result.error || result.status !== 0) {
+    throw new Error('The Agentic Terminal build failed. Run npm run terminal:build to inspect the build error.');
+  }
+  if (isTerminalBuildStale(sourceFiles, outputFiles)) {
+    throw new Error('The Agentic Terminal build completed but required output files are still missing or stale.');
+  }
+}
+
 export async function launchDesktopTerminal(): Promise<void> {
   const workspace = process.cwd();
   const env = { ...process.env, AGENTIC_WORKDIR: workspace };
@@ -100,6 +131,7 @@ export async function launchDesktopTerminal(): Promise<void> {
   const builtMain = path.join(appRoot, 'out', 'main', 'index.js');
 
   await ensureElectronBinary();
+  ensureTerminalBuild();
 
   if (fs.existsSync(builtMain)) {
     const electronExecutable = require('electron') as string;
