@@ -397,9 +397,10 @@ async function runSlashCommand(raw: string): Promise<void> {
       case '/cancel':
       case '/stop': {
         if (!args) { printLine('Usage: /cancel <queued-task-id>. Running tasks are not force-stopped.'); break; }
-        const result = await bridge?.request('/api/terminal/cancel', 'POST', { taskId: args }) as { cancelled?: boolean; state?: string; message?: string; error?: string };
-        if (result?.cancelled) printLine('Runtime confirmed cancellation of queued task ' + args + '.');
-        else printLine('No cancellation reported: ' + (result?.message || result?.error || 'Runtime did not confirm the request.'));
+        const result = await bridge?.request('/api/terminal/cancel', 'POST', { taskId: args }) as { requested?: boolean; completed?: boolean; message?: string };
+        if (result?.requested && result.completed) printLine('Runtime confirmed cancellation of task ' + args + '.');
+        else if (result?.requested) printLine('Cancellation requested for ' + args + '. ' + (result.message || 'The runtime is stopping at its next safe boundary.'));
+        else printLine('No cancellation reported: ' + (result?.message || 'Runtime declined the request.'));
         break;
       }
       case '/artifacts': {
