@@ -15,6 +15,7 @@ export default defineConfig({
   },
   renderer: {
     root: resolve(root, 'src/renderer'),
+    base: './',
     build: { rollupOptions: { input: resolve(root, 'src/renderer/index.html') } },
   },
 });
