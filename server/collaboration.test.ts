@@ -7,6 +7,7 @@ import {
   dependencyResultContext,
   evaluateTaskDependencies,
   getRetryBudget,
+  getObjectiveStatus,
   getDispatchWaitReason,
   normalizeWorkspaceLockPath,
   isHelperCrossCheckTitle,
@@ -198,4 +199,13 @@ test('terminal conversation messages stay isolated from objective-scoped collabo
   ];
   assert.deepEqual(visibleAgentMessages(terminalMessages, null, 'agent-a'), []);
   assert.deepEqual(visibleAgentMessages(terminalMessages, 'objective-1', 'agent-a'), []);
+});
+
+
+test('objective status is evidence-based across every scoped task', () => {
+  assert.equal(getObjectiveStatus([]), 'active');
+  assert.equal(getObjectiveStatus([task('queued', [], 'obj-1') as TaskRecord & { status: 'queued' }]), 'active');
+  assert.equal(getObjectiveStatus([task('done'), task('done-2')]), 'completed');
+  assert.equal(getObjectiveStatus([task('done'), { ...task('failed'), status: 'failed' as const, lastError: 'provider failed' }]), 'failed');
+  assert.equal(getObjectiveStatus([{ ...task('blocked'), status: 'blocked' as const }]), 'failed');
 });
