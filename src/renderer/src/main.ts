@@ -8,12 +8,21 @@ if (!root) throw new Error('Terminal root element is missing.');
 
 root.innerHTML = `
 <main class="terminal-app">
-  <section class="terminal-stage">
-    <div id="terminal" aria-label="Interactive Agentic terminal"></div>
-  </section>
-</main>`;
+  <aside class="terminal-drawer" id="terminal-drawer" aria-hidden="true">
+    <header class="terminal-drawer-bar"><strong>SECOND TERMINAL</strong><span>Independent shell · shared workspace</span>
+      <button class="comms-close" id="drawer-close" type="button" aria-label="Close second terminal">×</button></header>
+    <div id="drawer-terminal" aria-label="Second independent terminal"></div>
+  </aside>
+  <section class="terminal-stage"><div id="terminal" aria-label="Primary Agentic terminal"></div></section>
+</main>
+<div class="terminal-context-menu" id="terminal-context-menu" hidden>
+  <button type="button" data-action="copy">Copy selection</button>
+  <button type="button" data-action="paste">Paste</button>
+</div>`;
 
 const terminalElement = document.querySelector<HTMLDivElement>('#terminal')!;
+const drawerElement = document.querySelector<HTMLDivElement>('#drawer-terminal')!;
+const drawerShell = document.querySelector<HTMLElement>('#terminal-drawer')!;
 const terminal = new Terminal({
   cursorBlink: true,
   convertEol: true,
@@ -23,7 +32,7 @@ const terminal = new Terminal({
   scrollback: 10000,
   theme: {
     background: '#11151C',
-    foreground: '#E5E9F0',
+    foreground: '#F5A623',
     cursor: '#F5A623',
     cursorAccent: '#11151C',
     selectionBackground: '#F5A62344',
@@ -46,7 +55,7 @@ const pixelCanvas = mascot.querySelector<HTMLDivElement>('.mascot-pixels')!;
 const bubble = mascot.querySelector<HTMLDivElement>('.mascot-bubble')!;
 const eyes = document.createElement('div');
 eyes.className = 'mascot-eyes';
-eyes.innerHTML = '<i></i><i></i>';
+eyes.innerHTML = '<i class="mascot-eye"></i><i class="mascot-eye"></i>';
 pixelCanvas.append(eyes);
 const eyeShapes = Array.from(eyes.querySelectorAll<HTMLElement>('.mascot-eye'));
 let pointerPosition: { x: number; y: number } | null = null;
@@ -89,10 +98,30 @@ const mascotTimer = mascotMotion.matches ? undefined : window.setInterval(() => 
   drawMascot(mascotFrame);
   mascot.classList.toggle('mascot-blink');
 }, 720);
+let idleGestureTimer: number | undefined;
+let idleGestureTimeout: number | undefined;
+let mascotHasActiveAgent = false;
+function schedulePipIdleGesture(): void {
+  if (mascotMotion.matches) return;
+  if (idleGestureTimer !== undefined) window.clearTimeout(idleGestureTimer);
+  idleGestureTimer = window.setTimeout(() => {
+    if (!mascotHasActiveAgent && !mascot.classList.contains('is-speaking') && !mascot.classList.contains('is-waiting')) {
+      const gesture = Math.random() > 0.48 ? 'mascot-idle-wave' : 'mascot-idle-jump';
+      mascot.classList.remove('mascot-idle-wave', 'mascot-idle-jump');
+      mascot.classList.add(gesture);
+      if (idleGestureTimeout !== undefined) window.clearTimeout(idleGestureTimeout);
+      idleGestureTimeout = window.setTimeout(() => mascot.classList.remove(gesture), gesture === 'mascot-idle-jump' ? 1050 : 1450);
+    }
+    schedulePipIdleGesture();
+  }, 5200 + Math.floor(Math.random() * 6200));
+}
+schedulePipIdleGesture();
 
 const fit = new FitAddon();
 terminal.loadAddon(fit);
 terminal.open(terminalElement);
+const drawerTerminal = new Terminal({cursorBlink:true,convertEol:true,fontFamily:'"Cascadia Code", "Cascadia Mono", Consolas, monospace',fontSize:13,lineHeight:1.3,scrollback:10000,theme:{background:'#11151C',foreground:'#F5A623',cursor:'#F5A623',cursorAccent:'#11151C',selectionBackground:'#F5A62355'}});
+const drawerFit = new FitAddon(); drawerTerminal.loadAddon(drawerFit); drawerTerminal.open(drawerElement);
 
 const bridge = window.agenticTerminal;
 type AgentActivitySnapshot = {
@@ -149,6 +178,8 @@ function renderAgentStatus(snapshot: AgentActivitySnapshot): void {
     agent.status === 'researching' || agent.status === 'testing',
   );
   const waiting = agents.find((agent) => agent.status === 'waiting');
+  mascotHasActiveAgent = Boolean(active);
+  mascot.classList.remove('mascot-idle-wave', 'mascot-idle-jump');
   if (Date.now() < speechUntil) return;
   if (active) {
     const task = snapshot.tasks?.find((item) => item.id === active.currentTaskId);
@@ -188,12 +219,18 @@ function consumeAgentActivity(value: unknown): void {
 
     for (const log of freshLogs) {
       const actor = byId.get(log.agentId) ?? 'Agent';
-      terminal.writeln('\x1b[38;2;137;148;163m· [' + actor + '] [' + log.kind + '] ' + cleanDialogue(log.summary) + '\x1b[0m');
+      if (log.summary === 'Context updated from chat') terminal.writeln('\x1b[38;2;245;166;35m↳ Context updated from chat · ' + actor + '\x1b[0m');
+      else terminal.writeln('\x1b[38;2;137;148;163m· [' + actor + '] [' + log.kind + '] ' + cleanDialogue(log.summary) + '\x1b[0m');
     }
     for (const approval of freshApprovals) {
       terminal.write('\x07');
       terminal.writeln('\x1b[38;2;245;166;35m[APPROVAL REQUIRED] ' + approval.id + ' · ' + cleanDialogue(approval.summary) + '\x1b[0m');
       terminal.writeln('  Review with /approvals, then use /approve <id> or /deny <id>.');
+    }
+    for (const message of freshMessages) {
+      if (message.kind === 'result' || message.kind === 'answer') {
+        terminal.writeln('\x1b[38;2;245;166;35m[' + (byId.get(message.fromAgentId) ?? 'AGENT').toUpperCase() + '] ' + cleanDialogue(message.content) + '\x1b[0m');
+      }
     }
     const spokenLog = freshLogs.find((log) => log.kind === 'message' || log.kind === 'output');
     const spokenMessage = freshMessages.find((message) => message.kind === 'answer' || message.kind === 'result' || message.kind === 'finding');
@@ -247,7 +284,7 @@ const welcome = [
 function fitTerminal(): void {
   try {
     fit.fit();
-    bridge?.resize(terminal.cols, terminal.rows);
+    bridge?.resize('main', terminal.cols, terminal.rows);
   } catch { /* Wait until the window has completed layout. */ }
 }
 
@@ -257,14 +294,14 @@ async function startShell(shellId: string): Promise<void> {
   try {
     disposeData?.();
     disposeExit?.();
-    bridge.kill();
+    bridge.kill('main');
     fitTerminal();
     // Subscribe before spawning so the shell's first prompt/output cannot be missed.
-    disposeData = bridge.onData((data) => terminal.write(data));
-    disposeExit = bridge.onExit(({ exitCode }) => {
+    disposeData = bridge.onData('main', (data) => terminal.write(data));
+    disposeExit = bridge.onExit('main', ({ exitCode }) => {
       terminal.write('\r\n\x1b[38;2;255;92;103m[Agentic] Shell exited with code ' + exitCode + '\x1b[0m\r\n');
     });
-    await bridge.start(shellId, terminal.cols || 100, terminal.rows || 30);
+    await bridge.start('main', shellId, terminal.cols || 100, terminal.rows || 30);
     terminal.focus();
   } catch (error) {
     terminal.write('\r\n\x1b[38;2;255;92;103m[Agentic] Could not start shell: ' + String(error) + '\x1b[0m\r\n');
@@ -369,7 +406,7 @@ function handleTerminalInput(data: string): void {
         const command = slashBuffer;
         slashBuffer = null;
         terminal.write('\r\n');
-        bridge?.write('\r');
+        bridge?.write('main', '\r');
         if (!commandBusy) {
           commandBusy = true;
           void runSlashCommand(command).finally(() => { commandBusy = false; terminal.focus(); });
@@ -377,7 +414,7 @@ function handleTerminalInput(data: string): void {
       } else if (char === '\x03') {
         slashBuffer = null;
         terminal.write('^C\r\n');
-        bridge?.write('\r');
+        bridge?.write('main', '\r');
       } else if (char === '\x7f' || char === '\b') {
         if (slashBuffer.length > 1) { slashBuffer = slashBuffer.slice(0, -1); terminal.write('\b \b'); }
       } else if (char >= ' ' && char <= '~') {
@@ -387,20 +424,65 @@ function handleTerminalInput(data: string): void {
       continue;
     }
     if (char === '/') { slashBuffer = '/'; terminal.write('/'); continue; }
-    bridge?.write(char);
+    bridge?.write('main', char);
     if (/[\x20-\x7E\b\t\r]/.test(char)) setReading(true);
   }
 }
-terminal.onData(handleTerminalInput);
+const contextMenu = document.querySelector<HTMLDivElement>('#terminal-context-menu')!;
+function hideTerminalContextMenu():void{contextMenu.hidden=true;}
+let drawerOpen=false,drawerStarted=false,drawerStarting=false,selectedShellId='';
+let focusedPane:'main'|'drawer'='main';
+let disposeDrawerData:(()=>void)|undefined,disposeDrawerExit:(()=>void)|undefined;
+function fitDrawer():void{if(!drawerOpen)return;try{drawerFit.fit();if(drawerStarted)bridge?.resize('drawer',drawerTerminal.cols,drawerTerminal.rows);}catch{/* layout pending */}}
+async function startDrawerShell():Promise<void>{
+ if(!bridge||drawerStarted||drawerStarting)return;drawerStarting=true;
+ try{
+  const shells=await bridge.getShells();
+  const shell=shells.find(x=>x.id===selectedShellId)??shells.find(x=>x.id==='pwsh')??shells.find(x=>x.id==='powershell')??shells.find(x=>x.id==='cmd')??shells[0];
+  if(!shell)throw new Error('No supported shell was detected.');
+  fitDrawer();disposeDrawerData=bridge.onData('drawer',data=>drawerTerminal.write(data));
+  disposeDrawerExit=bridge.onExit('drawer',({exitCode})=>drawerTerminal.write('\r\n\x1b[38;2;255;92;103m[Agentic] Second shell exited with code '+exitCode+'\x1b[0m\r\n'));
+  await bridge.start('drawer',shell.id,drawerTerminal.cols||80,drawerTerminal.rows||24);drawerStarted=true;drawerTerminal.focus();focusedPane='drawer';
+ }catch(error){drawerTerminal.write('\r\n\x1b[38;2;255;92;103m[Agentic] Could not start second shell: '+String(error)+'\x1b[0m\r\n');}
+ finally{drawerStarting=false;}
+}
+function setDrawerOpen(open:boolean):void{drawerOpen=open;drawerShell.classList.toggle('is-open',open);drawerShell.setAttribute('aria-hidden',String(!open));window.requestAnimationFrame(()=>{fitTerminal();fitDrawer();if(open){if(!drawerStarted)void startDrawerShell();else drawerTerminal.focus();focusedPane='drawer';}else{terminal.focus();focusedPane='main';}});}
+function toggleDrawer():void{setDrawerOpen(!drawerOpen);}
+document.querySelector('#drawer-close')?.addEventListener('click',()=>setDrawerOpen(false));
+function focusOtherPane():void{if(!drawerOpen){setDrawerOpen(true);return;}if(focusedPane==='main'){drawerTerminal.focus();focusedPane='drawer';}else{terminal.focus();focusedPane='main';}}
+function pasteIntoActiveTerminal():void{void bridge?.clipboardRead().then(value=>{if(value)bridge?.write(focusedPane,value);});}
+function attachPane(instance:Terminal,pane:'main'|'drawer',element:HTMLElement):void{
+ element.addEventListener('focusin',()=>{focusedPane=pane;});
+ element.addEventListener('contextmenu',event=>{event.preventDefault();contextMenu.style.left=Math.min(event.clientX,window.innerWidth-180)+'px';contextMenu.style.top=Math.min(event.clientY,window.innerHeight-90)+'px';contextMenu.hidden=false;});
+ instance.attachCustomKeyEventHandler(event=>{
+  if(event.type!=='keydown')return true;const key=event.key.toLowerCase();
+  if(event.ctrlKey&&event.shiftKey&&key==='c'){if(instance.hasSelection())void bridge?.clipboardWrite(instance.getSelection());else toggleDrawer();event.preventDefault();event.stopPropagation();return false;}
+  if(event.ctrlKey&&!event.shiftKey&&key==='b'){toggleDrawer();event.preventDefault();event.stopPropagation();return false;}
+  if(event.ctrlKey&&event.shiftKey&&key==='v'){pasteIntoActiveTerminal();event.preventDefault();return false;}
+  if(event.ctrlKey&&key==='c'&&instance.hasSelection()){void bridge?.clipboardWrite(instance.getSelection());event.preventDefault();return false;}
+  if(event.ctrlKey&&key==='w'&&drawerOpen){focusOtherPane();event.preventDefault();return false;}
+  if(event.key==='Tab'&&drawerOpen){focusOtherPane();event.preventDefault();return false;}
+  if(event.key==='Escape'&&drawerOpen){setDrawerOpen(false);event.preventDefault();return false;}
+  return true;
+ });
+ instance.onResize(({cols,rows})=>bridge?.resize(pane,cols,rows));
+}
+attachPane(terminal,'main',terminalElement);attachPane(drawerTerminal,'drawer',drawerElement);
+contextMenu.addEventListener('click',event=>{const action=(event.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]')?.dataset.action;if(action==='copy'){const selected=focusedPane==='drawer'?drawerTerminal.getSelection():terminal.getSelection();if(selected)void bridge?.clipboardWrite(selected);}if(action==='paste')pasteIntoActiveTerminal();hideTerminalContextMenu();});
+window.addEventListener('pointerdown',event=>{if(!contextMenu.contains(event.target as Node))hideTerminalContextMenu();});
+terminal.onData(handleTerminalInput);drawerTerminal.onData(data=>bridge?.write('drawer',data));
 const stageElement = terminalElement.parentElement!;
 const onPointerMove = (event: PointerEvent) => updatePipEyes(event.clientX, event.clientY);
 stageElement.addEventListener('pointermove', onPointerMove);
-disposeAgentActivity = bridge?.onAgentActivity((snapshot) => consumeAgentActivity(snapshot));
 void bridge?.getAgentActivity().then((snapshot) => { if (snapshot) consumeAgentActivity(snapshot); }).catch(() => {});
-terminal.onResize(({ cols, rows }) => { bridge?.resize(cols, rows); });
 
-const resizeObserver = new ResizeObserver(() => fitTerminal());
-resizeObserver.observe(terminalElement);
+
+disposeAgentActivity = bridge?.onAgentActivity((snapshot) => {
+  consumeAgentActivity(snapshot);
+});
+
+const resizeObserver = new ResizeObserver(() => { fitTerminal(); fitDrawer(); });
+resizeObserver.observe(terminalElement); resizeObserver.observe(drawerElement);
 window.addEventListener('beforeunload', () => {
   resizeObserver.disconnect();
   stageElement.removeEventListener('pointermove', onPointerMove);
@@ -408,9 +490,14 @@ window.addEventListener('beforeunload', () => {
   disposeAgentActivity?.();
   if (typingTimer !== undefined) window.clearTimeout(typingTimer);
   if (mascotTimer !== undefined) window.clearInterval(mascotTimer);
+  if (idleGestureTimer !== undefined) window.clearTimeout(idleGestureTimer);
+  if (idleGestureTimeout !== undefined) window.clearTimeout(idleGestureTimeout);
   disposeData?.();
   disposeExit?.();
-  bridge?.kill();
+  disposeDrawerData?.();
+  disposeDrawerExit?.();
+  bridge?.kill('main');
+  bridge?.kill('drawer');
 });
 
 terminal.write(welcome);
@@ -427,6 +514,7 @@ if (!bridge) {
       ?? shells.find((shell) => shell.id === 'powershell')
       ?? shells.find((shell) => shell.id === 'cmd')
       ?? shells[0];
+    selectedShellId = preferred.id;
     await startShell(preferred.id);
   }).catch((error) => {
     terminal.write('\x1b[38;2;255;92;103m[Agentic] Shell discovery failed: ' + String(error) + '\x1b[0m\r\n');

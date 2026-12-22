@@ -1667,6 +1667,19 @@ async function startServer(): Promise<void> {
     }
   });
 
+  // Local Agentic Terminal directives are queued for the selected agent's next model-turn boundary.
+  app.post('/api/terminal/comms', (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ queued: false, message: 'Terminal communications are restricted to local requests.' }); return; }
+    const parsed = z.object({
+      agentId: z.string().trim().min(1).max(160),
+      message: z.string().trim().min(1).max(12000),
+    }).safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ queued: false, message: parsed.error.issues[0]?.message || 'Invalid directive.' }); return; }
+    const result = agentRuntime.queueTerminalInstruction(parsed.data.agentId, parsed.data.message);
+    if (!result.queued) { res.json(result); return; }
+    res.json(result);
+  });
+
   // Single-turn assistant requests for ask, review and debug workflows
   app.post('/api/assistant/ask', async (req, res) => {
     const parsed = z.object({
