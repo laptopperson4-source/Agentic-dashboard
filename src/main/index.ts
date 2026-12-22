@@ -203,13 +203,13 @@ ipcMain.handle('terminal:clipboard:read', () => clipboard.readText());
 ipcMain.handle('terminal:clipboard:write', (_event, value: string) => { if (typeof value === 'string') clipboard.writeText(value); });
 ipcMain.handle('agentic:activity:get', () => latestAgentSnapshot);
 ipcMain.handle('agentic:request', async (_event, requestPath: string, method = 'GET', body?: unknown) => {
-  if (typeof requestPath !== 'string' || !/^\/api\/(state|runtime(?:\/(?:pause|resume))?|terminal\/comms|assistant\/ask|approvals(?:\/[A-Za-z0-9_-]+\/(?:approve|deny))?)$/.test(requestPath)) throw new Error('This Agentic terminal API route is not permitted.');
+  if (typeof requestPath !== 'string' || !/^\/api\/(state|runtime(?:\/(?:pause|resume))?|terminal\/(?:comms|chat(?:\/[A-Za-z0-9_-]+)?|cancel|artifacts(?:\/read)?)|assistant\/ask|approvals(?:\/[A-Za-z0-9_-]+\/(?:approve|deny))?)(?:\?.*)?$/.test(requestPath)) throw new Error('This Agentic terminal API route is not permitted.');
   if (method !== 'GET' && method !== 'POST') throw new Error('Unsupported Agentic terminal request method.');
   const headers: Record<string, string> = { Accept: 'application/json' };
   const token = process.env.AGENTIC_API_TOKEN?.trim();
   if (token) headers.Authorization = 'Bearer ' + token;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  const response = await fetch(new URL(requestPath, getAgentEventsUrl()), { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(10000) });
+  const response = await fetch(new URL(requestPath, getAgentEventsUrl()), { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(requestPath.startsWith('/api/terminal/chat') ? 360000 : 10000) });
   const payload = await response.json().catch(() => null) as unknown;
   if (!response.ok) {
     const message = payload && typeof payload === 'object' && 'error' in payload ? String((payload as { error: unknown }).error) : 'HTTP ' + response.status;
