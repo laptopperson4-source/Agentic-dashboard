@@ -146,7 +146,7 @@ function parseToolRequest(
       return { name: value.name, messageId: value.messageId.trim().slice(0, 100), usageNote: value.usageNote.trim().slice(0, 1000) };
     }
     if (value.name === 'handoff_task' && typeof value.toAgentId === 'string' && typeof value.toTaskId === 'string' && typeof value.content === 'string') {
-      return { name: value.name, toAgentId: value.toAgentId.trim().slice(0, 100), toTaskId: value.toTaskId.trim().slice(0, 100), content: value.content.trim().slice(0, 12000), messageKind: 'handoff' };
+      return { name: value.name, toAgentId: value.toAgentId.trim().slice(0, 100), toTaskId: value.toTaskId.trim().slice(0, 100), content: value.content.trim().slice(0, 12000) };
     }
     if (value.name === 'send_message' && typeof value.content === 'string') {
       const kinds = ['finding', 'question', 'answer', 'status'];
@@ -734,7 +734,7 @@ class AgentRuntime {
           toolResult = messages;
         } else if (request.name === 'ack_message') {
           const messageId = request.messageId ?? '';
-          if (!store.acknowledgeAgentMessage(messageId, params.agent.id, request.usageNote ?? '')) throw new Error('Message must have been delivered to this agent and acknowledgement must include a concrete usage note of at least 12 characters.');
+          if (!store.acknowledgeAgentMessage(messageId, params.agent.id, request.usageNote ?? '', params.task.id)) throw new Error('Message must have been delivered to this agent and acknowledgement must include a concrete usage note of at least 12 characters.');
           store.commit();
           toolResult = { acknowledged: true, messageId };
         } else if (request.name === 'list_skills') toolResult = await listAgentSkills();

@@ -44,8 +44,10 @@ export function visibleAgentMessages(
   messages: AgentMessageRecord[], objectiveId: string | null, recipientAgentId: string, limit = 30, recipientTaskId?: string | null,
 ): AgentMessageRecord[] {
   return messages.filter((message) => message.objectiveId === objectiveId && (
-    (!message.toAgentId && !message.toTaskId) || message.toAgentId === recipientAgentId ||
-    message.fromAgentId === recipientAgentId || Boolean(recipientTaskId && message.toTaskId === recipientTaskId)
+    message.fromAgentId === recipientAgentId ||
+    (message.toTaskId
+      ? message.toTaskId === recipientTaskId && message.toAgentId === recipientAgentId
+      : !message.toAgentId || message.toAgentId === recipientAgentId)
   )).slice(0, Math.max(0, Math.min(200, limit)));
 }
 
@@ -54,7 +56,9 @@ export function markAgentMessagesDelivered(messages: AgentMessageRecord[], recip
   if (!recipientAgentId) return [];
   const delivered: string[] = [];
   for (const message of messages) {
-    const addressed = message.toAgentId === recipientAgentId || Boolean(recipientTaskId && message.toTaskId === recipientTaskId);
+    const addressed = message.toTaskId
+      ? message.toTaskId === recipientTaskId && message.toAgentId === recipientAgentId
+      : message.toAgentId === recipientAgentId;
     if (!addressed || message.deliveryStatus === 'acknowledged') continue;
     message.deliveryStatus = 'delivered';
     message.deliveredAt ??= deliveredAt;
@@ -66,10 +70,11 @@ export function markAgentMessagesDelivered(messages: AgentMessageRecord[], recip
 }
 
 /** Acknowledgement requires a delivery receipt and a concrete recipient-supplied usage note. */
-export function acknowledgeAgentMessage(messages: AgentMessageRecord[], messageId: string, recipientAgentId: string, acknowledgedAt: string, usageNote: string): boolean {
+export function acknowledgeAgentMessage(messages: AgentMessageRecord[], messageId: string, recipientAgentId: string, acknowledgedAt: string, usageNote: string, recipientTaskId?: string | null): boolean {
   const message = messages.find((item) => item.id === messageId);
   const note = usageNote.trim();
-  if (!message || !recipientAgentId || message.toAgentId !== recipientAgentId || message.deliveryStatus !== 'delivered' || note.length < 12) return false;
+  const correctTask = !message?.toTaskId || message.toTaskId === recipientTaskId;
+  if (!message || !recipientAgentId || message.toAgentId !== recipientAgentId || !correctTask || message.deliveryStatus !== 'delivered' || note.length < 12) return false;
   message.deliveryStatus = 'acknowledged';
   message.acknowledgedAt = acknowledgedAt;
   message.acknowledgementNote = note.slice(0, 1000);

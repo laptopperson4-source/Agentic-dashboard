@@ -369,8 +369,8 @@ export class AgenticStore {
     return markAgentMessagesDelivered(selected, recipientAgentId, new Date().toISOString(), recipientTaskId).length;
   }
 
-  acknowledgeAgentMessage(messageId: string, recipientAgentId: string, usageNote: string): boolean {
-    return acknowledgeAgentMessage(this.state.agentMessages, messageId, recipientAgentId, new Date().toISOString(), usageNote);
+  acknowledgeAgentMessage(messageId: string, recipientAgentId: string, usageNote: string, recipientTaskId?: string | null): boolean {
+    return acknowledgeAgentMessage(this.state.agentMessages, messageId, recipientAgentId, new Date().toISOString(), usageNote, recipientTaskId);
   }
 
   acquireWorkspaceLock(entry: Omit<WorkspaceFileLock, 'acquiredAt'>): { acquired: boolean; lock: WorkspaceFileLock | null } {

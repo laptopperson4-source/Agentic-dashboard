@@ -254,6 +254,7 @@ test('task-scoped handoffs are visible only to the assigned recipient task and r
     { id: 'handoff-1', objectiveId: 'obj-1', taskId: 'source-task', toTaskId: 'target-task', fromAgentId: 'agent-a', toAgentId: 'agent-b', kind: 'handoff', content: 'The API contract is stable.', createdAt: '2026-01-01T00:00:00Z' },
   ];
   assert.deepEqual(visibleAgentMessages(messages, 'obj-1', 'agent-b', 30, 'target-task').map((m) => m.id), ['handoff-1']);
-  assert.deepEqual(visibleAgentMessages(messages, 'obj-1', 'agent-c', 30, 'other-task'), []);
+  assert.deepEqual(visibleAgentMessages(messages, 'obj-1', 'agent-b', 30, 'other-task'), [], 'same agent must not receive a task-scoped handoff in another task');
+  assert.deepEqual(visibleAgentMessages(messages, 'obj-1', 'agent-c', 30, 'target-task'), []);
   assert.deepEqual(visibleAgentMessages(messages, 'obj-2', 'agent-b', 30, 'target-task'), []);
 });
