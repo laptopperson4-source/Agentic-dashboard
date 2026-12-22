@@ -208,6 +208,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
       throw new Error('Provider-backed Agentic task did not reach a terminal state: ' + JSON.stringify({ task: stuckTask, agent: stuckAgent, models: latest.payload?.models, credentials: latest.payload?.credentials, approvals: latest.payload?.pendingApprovals, logs: latest.payload?.agentLogs?.slice(-12), serverOutput }));
     })();
     assert.equal(completed.task?.status, 'completed', completed.task?.lastError ?? 'Task did not complete.');
+    assert.equal(approvalWasRequired, true, 'The destructive file-write tool should exercise the approval workflow.');
     assert.equal(fs.readFileSync(path.join(root, 'runtime-integration-output.txt'), 'utf8'), 'written by the real Agentic runtime');
     assert.ok(completed.state?.agentLogs?.some((item: { taskId: string; kind: string }) => item.taskId === taskId && item.kind === 'tool'));
 
