@@ -241,7 +241,6 @@ function fitTerminal(): void {
     fit.fit();
     bridge?.resize(terminal.cols, terminal.rows);
     positionMascot();
-    positionMascot();
   } catch { /* Wait until the window has completed layout. */ }
 }
 
