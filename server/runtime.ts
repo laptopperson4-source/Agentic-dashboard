@@ -171,6 +171,7 @@ class AgentRuntime {
   private approvalWaiters = new Map<string, (decision: 'approved' | 'denied') => void>();
   private dispatchPaused = false;
   private pendingTerminalInstructions = new Map<string, Array<{ taskId: string; message: string }>>();
+  private activeControllers = new Map<string, AbortController>();
 
   queueTerminalInstruction(agentId: string, message: string): { queued: boolean; agentName?: string; message?: string } {
     const agent = store.getState().agents.find((item) => item.id === agentId);
@@ -217,6 +218,56 @@ class AgentRuntime {
   }
 
   isDispatchPaused(): boolean { return this.dispatchPaused; }
+
+  setAgentPaused(agentId: string, paused: boolean): { updated: boolean; agentName?: string; message?: string } {
+    const agent = store.getState().agents.find((item) => item.id === agentId || item.name.toLowerCase() === agentId.toLowerCase());
+    if (!agent) return { updated: false, message: 'Agent not found.' };
+    agent.paused = paused;
+    agent.updatedAt = new Date().toISOString();
+    agent.lastActivityAt = agent.updatedAt;
+    store.recordAgentLog({
+      agentId: agent.id, taskId: agent.currentTaskId, kind: 'system',
+      summary: paused ? 'Agent paused for future task dispatch' : 'Agent resumed for future task dispatch',
+      content: paused ? 'An already-running task is not interrupted by this control.' : null,
+    });
+    store.recordActivity({
+      type: 'agent.updated', summary: agent.name + (paused ? ' paused for new task dispatch' : ' resumed for new task dispatch'),
+      detail: agent.currentTaskId ? 'Current task continues; this setting affects future task assignment.' : 'Agent is available for future task assignment.',
+      agentId: agent.id, taskId: agent.currentTaskId,
+    });
+    store.commit();
+    return { updated: true, agentName: agent.name, message: paused ? 'Future task dispatch paused; any current task continues.' : 'Future task dispatch resumed.' };
+  }
+
+  cancelTask(taskId: string): { requested: boolean; completed?: boolean; message: string } {
+    const state = store.getState();
+    const task = state.tasks.find((item) => item.id === taskId);
+    if (!task) return { requested: false, message: 'Task not found.' };
+    if (task.status === 'queued') {
+      const now = new Date().toISOString();
+      task.status = 'failed'; task.lastError = 'Cancelled before dispatch.'; task.completedAt = now; task.updatedAt = now;
+      store.recordAgentLog({ agentId: task.assignedAgentId ?? 'system', taskId: task.id, kind: 'system', summary: 'Queued task cancelled before dispatch' });
+      store.recordActivity({ type: 'task.failed', severity: 'warning', summary: 'Cancelled queued task: ' + task.title, taskId: task.id });
+      store.commit();
+      return { requested: true, completed: true, message: 'Queued task cancelled.' };
+    }
+    if (task.status !== 'in-progress') return { requested: false, message: 'Task is not currently running or queued.' };
+    const controller = this.activeControllers.get(taskId);
+    if (!controller) return { requested: false, message: 'The runtime has not exposed a safe cancellation boundary for this task.' };
+    controller.abort();
+    const agent = state.agents.find((item) => item.id === task.assignedAgentId);
+    store.recordAgentLog({
+      agentId: agent?.id ?? 'system', taskId: task.id, kind: 'system',
+      summary: 'Task cancellation requested',
+      content: 'The active provider request will be aborted. A currently executing local tool may finish before the runtime stops the next turn.',
+    });
+    store.recordActivity({
+      type: 'task.updated', severity: 'warning', summary: 'Cancellation requested for ' + task.title,
+      detail: 'Waiting for the current provider/tool boundary to unwind.', agentId: agent?.id ?? null, taskId: task.id,
+    });
+    store.commit();
+    return { requested: true, completed: false, message: 'Cancellation requested. The runtime will confirm when the active turn has stopped.' };
+  }
 
   start() {
     if (this.timer) return;
@@ -295,20 +346,22 @@ class AgentRuntime {
     return true;
   }
 
-  private waitForApproval(approvalId: string, maxWaitMs = 600_000): Promise<'approved' | 'denied'> {
+  private waitForApproval(approvalId: string, maxWaitMs = 600_000, signal?: AbortSignal): Promise<'approved' | 'denied'> {
     return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        if (this.approvalWaiters.has(approvalId)) {
-          this.approvalWaiters.delete(approvalId);
-          this.resolveApproval(approvalId, 'denied');
-          resolve('denied');
-        }
-      }, maxWaitMs);
-
-      this.approvalWaiters.set(approvalId, (decision) => {
+      let settled = false;
+      const finish = (decision: 'approved' | 'denied') => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+        this.approvalWaiters.delete(approvalId);
         resolve(decision);
-      });
+      };
+      const timer = setTimeout(() => { this.resolveApproval(approvalId, 'denied'); finish('denied'); }, maxWaitMs);
+      const onAbort = () => { this.resolveApproval(approvalId, 'denied'); finish('denied'); };
+      if (signal?.aborted) { finish('denied'); return; }
+      signal?.addEventListener('abort', onAbort, { once: true });
+      this.approvalWaiters.set(approvalId, finish);
     });
   }
 
@@ -343,6 +396,7 @@ class AgentRuntime {
     task: TaskRecord;
     allowLoopback: boolean;
     timeoutMs: number;
+    signal?: AbortSignal;
   }): Promise<Awaited<ReturnType<typeof runAgentCompletionCall>>> {
     const canUseTools = ['developer', 'tester', 'debugger', 'reviewer'].includes(params.role);
     const canCoordinate = params.role === 'coordinator';
@@ -413,6 +467,7 @@ class AgentRuntime {
       messages,
       allowLoopback: params.allowLoopback,
       timeoutMs: params.timeoutMs,
+      signal: params.signal,
     });
     if (!last.ok || !last.text || (!canUseTools && !canInspectMedia && !canUseSkillTools)) return last;
     let inputTokens = last.inputTokens;
@@ -445,7 +500,7 @@ class AgentRuntime {
 
           last = await runAgentCompletionCall({
             provider: params.provider, apiKey: params.apiKey, baseUrl: params.baseUrl,
-            modelId: params.modelId, messages, allowLoopback: params.allowLoopback, timeoutMs: params.timeoutMs,
+            modelId: params.modelId, messages, allowLoopback: params.allowLoopback, timeoutMs: params.timeoutMs, signal: params.signal,
           });
           if (!last.ok || !last.text) {
             return { ...last, inputTokens: inputTokens + last.inputTokens, outputTokens: outputTokens + last.outputTokens, cachedTokens: cachedTokens + last.cachedTokens };
@@ -526,7 +581,7 @@ class AgentRuntime {
           });
           store.commit();
 
-          const decision = await this.waitForApproval(approval.id);
+          const decision = await this.waitForApproval(approval.id, 600_000, params.signal);
           if (decision !== 'approved') {
             throw new Error(`User approval was denied or timed out for: ${safety.summary}`);
           }
@@ -1471,7 +1526,10 @@ class AgentRuntime {
       : [];
     const nonRetryableModels = new Set<string>();
     const failedCredentials = new Set<string>();
+    const controller = new AbortController();
+    this.activeControllers.set(task.id, controller);
     for (const m of attemptModels) {
+      if (controller.signal.aborted) { error = 'Cancelled by user.'; break; }
       if (nonRetryableModels.has(m.id) || failedCredentials.has(m.credentialId)) continue;
       if ((this.modelCooldownUntil.get(m.id) ?? 0) > Date.now() || (this.credentialCooldownUntil.get(m.credentialId) ?? 0) > Date.now()) continue;
       const c = s.credentials.find((x) => x.id === m.credentialId && x.enabled);
@@ -1513,8 +1571,10 @@ class AgentRuntime {
         task,
         allowLoopback: s.settings.security.allowCustomLoopbackEndpoints,
         timeoutMs: s.settings.runtime.requestTimeoutSeconds * 1000,
+        signal: controller.signal,
       });
 
+      if (controller.signal.aborted) { error = 'Cancelled by user.'; break; }
       c.requestCount++;
       c.updatedAt = new Date().toISOString();
       const cost = calculateUsageCost(
@@ -1610,6 +1670,7 @@ class AgentRuntime {
           }
         }
         store.commit();
+        this.activeControllers.delete(task.id);
         return;
       }
 
@@ -1643,7 +1704,7 @@ class AgentRuntime {
       }
     }
 
-    const coordinatorFallback = this.createCoordinatorFallback(task, agent, error);
+    const coordinatorFallback = controller.signal.aborted ? null : this.createCoordinatorFallback(task, agent, error);
     if (coordinatorFallback) {
       const end = new Date().toISOString();
       store.releaseWorkspaceLocks(task.id);
@@ -1686,18 +1747,21 @@ class AgentRuntime {
         taskId: task.id,
       });
       store.commit();
+      this.activeControllers.delete(task.id);
       return;
     }
 
+    const cancelled = controller.signal.aborted;
+    if (cancelled) error = 'Cancelled by user.';
     const end = new Date().toISOString();
     store.releaseWorkspaceLocks(task.id);
     task.status = 'failed';
     task.lastError = error;
     task.updatedAt = end;
     task.completedAt = end;
-    agent.status = 'blocked';
+    agent.status = cancelled ? 'idle' : 'blocked';
     agent.currentTaskId = null;
-    agent.lastAction = 'Blocked: ' + task.title;
+    agent.lastAction = (cancelled ? 'Cancelled: ' : 'Blocked: ') + task.title;
     agent.lastActivityAt = end;
     agent.updatedAt = end;
     const h = agent.taskHistory.find((x) => x.taskId === task.id);
@@ -1708,14 +1772,14 @@ class AgentRuntime {
     store.recordAgentLog({
       agentId: agent.id,
       taskId: task.id,
-      kind: 'error',
-      summary: 'Task failed: ' + task.title,
+      kind: cancelled ? 'system' : 'error',
+      summary: cancelled ? 'Task cancellation confirmed: ' + task.title : 'Task failed: ' + task.title,
       content: error,
     });
     store.recordActivity({
       type: 'task.failed',
-      severity: 'error',
-      summary: agent.name + ' could not complete ' + task.title,
+      severity: cancelled ? 'warning' : 'error',
+      summary: cancelled ? agent.name + ' cancelled ' + task.title : agent.name + ' could not complete ' + task.title,
       detail: error,
       agentId: agent.id,
       taskId: task.id,
@@ -1728,6 +1792,7 @@ class AgentRuntime {
       }
     }
     store.commit();
+    this.activeControllers.delete(task.id);
   }
 }
 
