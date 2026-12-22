@@ -295,7 +295,7 @@ async function runSlashCommand(raw: string): Promise<void> {
         printLine('  /deny <id>           Deny a pending action');
         printLine('  /pause               Pause dispatch of queued tasks');
         printLine('  /resume              Resume queued-task dispatch');
-        printLine('  /stop                Explain current interruption limits');
+        printLine('  /cancel <task-id>    Cancel a task that is still queued');
         printLine('  /chat <agent|role|team> <message>  Message a specific agent or the team');
         printLine('  /team <message>      Ask one available agent per core role');
         printLine('  /inject <agent-id> <message> Queue a directive for an active agent');
@@ -350,7 +350,9 @@ async function runSlashCommand(raw: string): Promise<void> {
       case '/pause':
       case '/resume': {
         const result = await bridge?.request('/api/runtime/' + (command === '/pause' ? 'pause' : 'resume'), 'POST');
-        const paused = Boolean(result && typeof result === 'object' && (result as { dispatchPaused?: boolean }).dispatchPaused);
+        if (!result || typeof result !== 'object' || !('dispatchPaused' in result)) throw new Error('Runtime did not confirm the requested control state.');
+        const paused = Boolean((result as { dispatchPaused: boolean }).dispatchPaused);
+        if (paused !== (command === '/pause')) throw new Error('Runtime returned an unexpected dispatch state.');
         printLine(paused ? 'Queued-task dispatch paused. Already-running provider calls will finish.' : 'Queued-task dispatch resumed.');
         break;
       }
