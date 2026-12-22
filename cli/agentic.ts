@@ -377,7 +377,7 @@ async function main(): Promise<void> {
   }
   const terminalSession = process.env.AGENTIC_TERMINAL_SESSION === '1';
   if (shouldLaunchDesktopTerminal(cmd, terminalSession)) {
-    if (cmd) process.stdout.write('Agentic commands run inside Agentic Terminal. Opened the terminal; re-enter your command there. Use "agentic doctor" for system troubleshooting.\\n');
+    if (cmd) process.stdout.write('Agentic commands run inside Agentic Terminal. Opened the terminal; re-enter your command there. Use "agentic doctor" for system troubleshooting.\n');
     await launchDesktopTerminal();
     return;
   }
