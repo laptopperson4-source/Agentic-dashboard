@@ -1765,6 +1765,9 @@ async function startServer(): Promise<void> {
     if (!/^\.agentic\/artifacts\/[A-Za-z0-9._ -]+(?:\/[A-Za-z0-9._ -]+)*$/.test(safePath) || safePath.split('/').some((part) => part === '.' || part === '..')) {
       res.status(400).json({ error: 'Only files inside .agentic/artifacts can be previewed.' }); return;
     }
+    const extension = safePath.split('.').pop()?.toLowerCase() ?? '';
+    const previewable = new Set(['md','markdown','txt','json','ts','tsx','js','jsx','mjs','cjs','css','html','xml','yaml','yml','toml','py','sh','ps1','mmd','mermaid','log','sql']);
+    if (!previewable.has(extension)) { res.status(415).json({ error: 'Preview supports text, Markdown, source code and Mermaid files only.' }); return; }
     try {
       const file = await readProjectFile(safePath);
       res.json({ path: file.path, content: file.content, size: file.size });
