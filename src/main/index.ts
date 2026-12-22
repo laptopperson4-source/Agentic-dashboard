@@ -125,7 +125,7 @@ function ensureAgenticWorkspace(projectRoot: string): void {
     return rule === '.agentic';
   });
   if (!hasRule) {
-    const separator = current.length === 0 || current.endsWith('\n') ? '' : '\\n';
+    const separator = current.length === 0 || current.endsWith('\n') ? '' : '\n';
     fs.writeFileSync(gitignorePath, current + separator + '.agentic/\n', 'utf8');
   }
 }
