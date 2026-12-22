@@ -69,6 +69,12 @@ async function runAgentEventStream(): Promise<void> {
 
 function stopAgentEventStream(): void { agentEventsAbort?.abort(); agentEventsAbort = null; }
 
+function focusTerminalWindow(): void {
+  if (!windowRef || windowRef.isDestroyed()) return;
+  if (windowRef.isMinimized()) windowRef.restore();
+  windowRef.show();
+  windowRef.focus();
+}
 
 function isAvailable(executable: string): boolean {
   const lookup = spawnSync(process.platform === 'win32' ? 'where.exe' : 'which', [executable], {
@@ -239,10 +245,21 @@ ipcMain.on('terminal:resize', (_event, terminalId: string, cols: number, rows: n
 });
 ipcMain.on('terminal:kill', (_event, terminalId: string) => stopTerminal(terminalId));
 
-app.whenReady().then(() => {
-  createWindow();
-  void runAgentEventStream();
-  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
-});
-app.on('before-quit', () => { stopAgentEventStream(); stopAllTerminals(); });
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+// Prevent duplicate Agentic Terminal windows and duplicate PTY ownership when the
+// CLI is launched repeatedly. A second launch focuses the existing terminal.
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+if (!hasSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => focusTerminalWindow());
+  app.whenReady().then(() => {
+    createWindow();
+    void runAgentEventStream();
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      else focusTerminalWindow();
+    });
+  });
+  app.on('before-quit', () => { stopAgentEventStream(); stopAllTerminals(); });
+  app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+}
