@@ -1676,7 +1676,7 @@ async function startServer(): Promise<void> {
     }).safeParse(req.body);
     if (!parsed.success) { res.status(400).json({ queued: false, message: parsed.error.issues[0]?.message || 'Invalid directive.' }); return; }
     const result = agentRuntime.queueTerminalInstruction(parsed.data.agentId, parsed.data.message);
-    if (!result.queued) { res.status(409).json(result); return; }
+    if (!result.queued) { res.json(result); return; }
     res.json(result);
   });
 
