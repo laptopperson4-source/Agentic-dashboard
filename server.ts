@@ -1766,6 +1766,17 @@ async function startServer(): Promise<void> {
     res.json({ cancelled: true, state: task.status, taskId: task.id });
   });
 
+  app.get('/api/terminal/chat/:agentId', (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Terminal history is restricted to local requests.' }); return; }
+    const agentId = getParamId(req);
+    if (!store.getState().agents.some((agent) => agent.id === agentId)) { res.status(404).json({ error: 'Agent not found.' }); return; }
+    const messages = store.getState().agentMessages
+      .filter((item) => item.objectiveId === null && ((item.fromAgentId === 'terminal:user' && item.toAgentId === agentId) || (item.fromAgentId === agentId && item.toAgentId === 'terminal:user')))
+      .slice(0, 40).reverse()
+      .map((item) => ({ role: item.fromAgentId === 'terminal:user' ? 'user' : 'agent', content: item.content, createdAt: item.createdAt }));
+    res.json({ agentId, messages });
+  });
+
   // Read-only terminal access to the hidden Agentic artifact workspace.
   app.get('/api/terminal/artifacts', async (req, res) => {
     if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Artifact browsing is restricted to local requests.' }); return; }
