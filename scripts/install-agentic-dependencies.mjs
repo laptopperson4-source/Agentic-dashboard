@@ -1,15 +1,53 @@
 #!/usr/bin/env node
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const manifest = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'));
 const isCi = /^(1|true)$/i.test(process.env.CI ?? '');
+import fsSync from 'node:fs';
 
 function log(message) {
   console.log('[Agentic setup] ' + message);
+}
+
+
+function launchTerminalAfterInstall() {
+  const disabled = /^(1|true|yes)$/i.test(process.env.AGENTIC_NO_AUTOSTART ?? '');
+  if (isCi || disabled) {
+    log('Automatic terminal launch skipped (CI or AGENTIC_NO_AUTOSTART).');
+    return;
+  }
+  const tsxCli = path.join(root, 'node_modules', 'tsx', 'dist', 'cli.mjs');
+  const cliEntry = path.join(root, 'cli', 'agentic.ts');
+  if (!fsSyncExists(tsxCli) || !fsSyncExists(cliEntry)) {
+    log('Terminal launch skipped because the CLI runtime entry is unavailable.');
+    return;
+  }
+  const child = spawn(process.execPath, [tsxCli, cliEntry], {
+    cwd: root,
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: false,
+    env: { ...process.env, AGENTIC_INSTALL_COMPLETE: '1' },
+  });
+  child.once('error', (error) => log('Could not open Agentic Terminal after installation: ' + error.message));
+  child.unref();
+  log('Dependencies are ready. Opening Agentic Terminal...');
+}
+
+function fsSyncExists(filePath) {
+  try {
+    return requireFsSync().existsSync(filePath);
+  } catch {
+    return false;
+  }
+}
+
+function requireFsSync() {
+  return fsSync;
 }
 
 function findCommand(command) {
@@ -140,6 +178,7 @@ try {
   checkSystemTools();
   await installManagedTools();
   log('Dependency setup finished.');
+  launchTerminalAfterInstall();
 } catch (error) {
   console.error('[Agentic setup] ' + (error instanceof Error ? error.message : String(error)));
   process.exitCode = 1;
