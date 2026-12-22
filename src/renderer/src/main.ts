@@ -42,10 +42,26 @@ mascot.className = 'agentic-mascot';
 mascot.setAttribute('aria-label', 'Animated Agentic pixel crab mascot');
 mascot.setAttribute('aria-live', 'off');
 const crabFrames = [
-  '  .------.  \\n /  o  o  \\\\n|    \\__/   |\\n \\  /|\\  /\\n  \\_|||_/  ',
-  '  .------.  \\n /  o  o  \\\\n|   \\__/    |\\n  \\/ | \\ /\\n  _/|||\\_ ',
-  '  .------.  \\n /  -  -  \\\\n|    \\__/   |\\n \\  /|\\  /\\n  \\_|||_/  ',
-  '  .------.  \\n /  o  o  \\\\n|   \\__/    |\\n  \\/ | \\ /\\n  _/|||\\_ ',
+  String.raw`  .------.
+ /  o  o  \
+|    \\__/   |
+ \\  /|\\  /
+  \\_|||_/`,
+  String.raw`  .------.
+ /  o  o  \
+|   \\__/    |
+  \\/ | \\ /
+  _/|||\\_`,
+  String.raw`  .------.
+ /  -  -  \
+|    \\__/   |
+ \\  /|\\  /
+  \\_|||_/`,
+  String.raw`  .------.
+ /  o  o  \
+|   \\__/    |
+  \\/ | \\ /
+  _/|||\\_`,
 ];
 mascot.textContent = crabFrames[0];
 root.querySelector('.terminal-stage')?.append(mascot);
