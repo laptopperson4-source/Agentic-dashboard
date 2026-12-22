@@ -574,7 +574,7 @@ async function sendCommsMessage(): Promise<void> {
         terminal.writeln('\\r\\n\\x1b[38;2;245;166;35m↳ Context update queued for ' + targetAgent.name + '\\x1b[0m\\r\\n');
       } else if (!targetAgent.currentTaskId) {
         const history = agentCommsHistory.get(targetAgent.id) ?? [];
-        const snapshot = lastAgentSnapshot ?? {};
+        const snapshot: AgentActivitySnapshot = lastAgentSnapshot ?? {};
         const stateContext = JSON.stringify({ agents: snapshot.agents ?? [], tasks: snapshot.tasks ?? [], recentLogs: (snapshot.agentLogs ?? []).slice(0, 12), recentMessages: (snapshot.agentMessages ?? []).slice(0, 12) }).slice(0, 6500);
         const result = await bridge?.request('/api/assistant/ask', 'POST', {
           messages: [...history, { role: 'user' as const, content }],
@@ -591,7 +591,7 @@ async function sendCommsMessage(): Promise<void> {
         throw new Error(queuedData?.message || 'The instruction was not queued.');
       }
     } else {
-      const snapshot = lastAgentSnapshot ?? {};
+      const snapshot: AgentActivitySnapshot = lastAgentSnapshot ?? {};
       const stateContext = JSON.stringify({
         agents: snapshot.agents ?? [], tasks: snapshot.tasks ?? [],
         recentLogs: (snapshot.agentLogs ?? []).slice(0, 18),
