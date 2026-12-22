@@ -1766,11 +1766,11 @@ async function startServer(): Promise<void> {
       });
       const answer = result.ok ? (result.text ?? '').slice(0, 20000) : '';
       if (answer) store.recordAgentMessage({
-        objectiveId: task?.objectiveId ?? null, taskId: task?.id ?? null,
+        objectiveId: terminalThreadId, taskId: null,
         fromAgentId: agent.id, toAgentId: 'terminal:user', kind: 'answer', content: answer,
       });
       else store.recordAgentMessage({
-        objectiveId: task?.objectiveId ?? null, taskId: task?.id ?? null,
+        objectiveId: terminalThreadId, taskId: null,
         fromAgentId: agent.id, toAgentId: 'terminal:user', kind: 'system',
         content: result.error ?? 'The assigned model returned no answer.',
       });
