@@ -244,6 +244,7 @@ async function runSlashCommand(raw: string): Promise<void> {
     printLine,
     printCommandError,
     currentSnapshot,
+    consumeAgentActivity: (snapshot) => consumeAgentActivity(snapshot, terminal, updateStatusline),
     startShell,
     getMainShellId: () => mainShellId,
   });
