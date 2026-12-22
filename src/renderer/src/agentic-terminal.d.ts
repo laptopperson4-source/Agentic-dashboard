@@ -3,6 +3,8 @@ export {};
 declare global {
   interface Window {
     agenticTerminal: {
+      clipboardRead(): Promise<string>;
+      clipboardWrite(value: string): Promise<void>;
       getShells(): Promise<Array<{ id: string; label: string }>>;
       getAgentActivity(): Promise<unknown>;
       request(path: string, method?: string, body?: unknown): Promise<unknown>;
