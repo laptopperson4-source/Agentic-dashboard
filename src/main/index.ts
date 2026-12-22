@@ -101,6 +101,35 @@ function getInitialDirectory(): string {
   return fs.existsSync(candidate) && fs.statSync(candidate).isDirectory() ? candidate : os.homedir();
 }
 
+function getProjectRoot(startDirectory: string): string {
+  const result = spawnSync('git', ['-C', startDirectory, 'rev-parse', '--show-toplevel'], {
+    encoding: 'utf8', windowsHide: true,
+  });
+  const root = result.status === 0 ? result.stdout?.trim() : '';
+  return root && fs.existsSync(root) && fs.statSync(root).isDirectory() ? root : startDirectory;
+}
+
+function ensureAgenticWorkspace(projectRoot: string): void {
+  const agenticDirectory = path.join(projectRoot, '.agentic');
+  for (const child of ['artifacts', 'scratch', 'handoffs']) {
+    fs.mkdirSync(path.join(agenticDirectory, child), { recursive: true });
+  }
+  const gitignorePath = path.join(projectRoot, '.gitignore');
+  let current = '';
+  try { current = fs.readFileSync(gitignorePath, 'utf8'); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  const hasRule = current.split(/\r?\n/).some((line) => {
+    const rule = line.trim().replace(/\/$/, '');
+    return rule === '.agentic';
+  });
+  if (!hasRule) {
+    const separator = current.length === 0 || current.endsWith('\n') ? '' : '\n';
+    fs.writeFileSync(gitignorePath, current + separator + '.agentic/\n', 'utf8');
+  }
+}
+
 function stopTerminal(terminalId = 'main'): void {
   const child = terminalProcesses.get(terminalId);
   if (!child) return;
@@ -172,6 +201,7 @@ ipcMain.handle('terminal:start', (_event, terminalId: string, shellId: string, c
   if (!shell) throw new Error('The selected shell is not available on this device.');
   stopTerminal(terminalId);
   const cwd = getInitialDirectory();
+  ensureAgenticWorkspace(getProjectRoot(cwd));
   const child = pty.spawn(shell.executable, shell.args, {
     name: 'xterm-256color', cols: Math.max(20, Math.min(500, Math.floor(cols || 100))),
     rows: Math.max(5, Math.min(300, Math.floor(rows || 30))), cwd,

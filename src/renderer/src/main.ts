@@ -98,24 +98,6 @@ const mascotTimer = mascotMotion.matches ? undefined : window.setInterval(() => 
   drawMascot(mascotFrame);
   mascot.classList.toggle('mascot-blink');
 }, 720);
-let idleGestureTimer: number | undefined;
-let idleGestureTimeout: number | undefined;
-let mascotHasActiveAgent = false;
-function schedulePipIdleGesture(): void {
-  if (mascotMotion.matches) return;
-  if (idleGestureTimer !== undefined) window.clearTimeout(idleGestureTimer);
-  idleGestureTimer = window.setTimeout(() => {
-    if (!mascotHasActiveAgent && !mascot.classList.contains('is-speaking') && !mascot.classList.contains('is-waiting')) {
-      const gesture = Math.random() > 0.48 ? 'mascot-idle-wave' : 'mascot-idle-jump';
-      mascot.classList.remove('mascot-idle-wave', 'mascot-idle-jump');
-      mascot.classList.add(gesture);
-      if (idleGestureTimeout !== undefined) window.clearTimeout(idleGestureTimeout);
-      idleGestureTimeout = window.setTimeout(() => mascot.classList.remove(gesture), gesture === 'mascot-idle-jump' ? 1050 : 1450);
-    }
-    schedulePipIdleGesture();
-  }, 5200 + Math.floor(Math.random() * 6200));
-}
-schedulePipIdleGesture();
 
 const fit = new FitAddon();
 terminal.loadAddon(fit);
@@ -178,8 +160,6 @@ function renderAgentStatus(snapshot: AgentActivitySnapshot): void {
     agent.status === 'researching' || agent.status === 'testing',
   );
   const waiting = agents.find((agent) => agent.status === 'waiting');
-  mascotHasActiveAgent = Boolean(active);
-  mascot.classList.remove('mascot-idle-wave', 'mascot-idle-jump');
   if (Date.now() < speechUntil) return;
   if (active) {
     const task = snapshot.tasks?.find((item) => item.id === active.currentTaskId);
@@ -490,8 +470,6 @@ window.addEventListener('beforeunload', () => {
   disposeAgentActivity?.();
   if (typingTimer !== undefined) window.clearTimeout(typingTimer);
   if (mascotTimer !== undefined) window.clearInterval(mascotTimer);
-  if (idleGestureTimer !== undefined) window.clearTimeout(idleGestureTimer);
-  if (idleGestureTimeout !== undefined) window.clearTimeout(idleGestureTimeout);
   disposeData?.();
   disposeExit?.();
   disposeDrawerData?.();
