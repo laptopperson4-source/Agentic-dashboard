@@ -4,11 +4,6 @@ html,body,#app{width:100%;height:100%;margin:0;overflow:hidden}
 body{background:#11151C}
 .terminal-app{width:100%;height:100%;display:flex;background:#11151C;overflow:hidden}
 .terminal-stage{flex:1;min-width:0;min-height:0;padding:18px 30px 22px;background:#11151C;position:relative;display:flex;flex-direction:column;transition:flex-basis .2s ease,padding .2s ease}
-.dashboard-setup-bar{height:38px;min-height:38px;display:flex;align-items:center;gap:12px;margin:0 0 10px;padding:0 12px;border:1px solid #34404D;border-radius:6px;background:#1D2530;font:12px "Cascadia Code",Consolas,monospace}
-.dashboard-setup-label{color:#8994A3;font-size:10px;font-weight:700;letter-spacing:.08em}
-#dashboard-setup-link{color:#F5A623;font-weight:700;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
-#dashboard-setup-link:hover{color:#FFD166}
-.dashboard-setup-url{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#8994A3}
 #terminal{width:100%;height:auto;flex:1;min-height:0;overflow:hidden}
 .xterm{height:100%;padding:0}
 .xterm-viewport{overflow-y:auto!important}
@@ -17,12 +12,12 @@ body{background:#11151C}
 .xterm-selection div{background:#F5A62344!important}
 @media(max-width:700px){.terminal-stage{padding:18px 14px}}
 
-/* Pip is a static pixel companion with simple eye whites and no limbs. */
+/* Pip is a static amber pixel octopus with eight tentacles and pupil-free eyes. */
 .agentic-mascot{position:absolute;right:30px;top:28px;z-index:8;display:flex;align-items:center;justify-content:center;padding:0;margin:0;background:transparent;border:0;pointer-events:none;user-select:none}
-.mascot-pixels{display:grid;grid-template-columns:repeat(18,7px);grid-auto-rows:7px;gap:0;image-rendering:pixelated;filter:drop-shadow(0 3px 5px rgba(245,166,35,.18))}
+.mascot-pixels{display:grid;grid-template-columns:repeat(25,7px);grid-auto-rows:7px;gap:0;image-rendering:pixelated;filter:drop-shadow(0 3px 5px rgba(245,166,35,.18))}
 .mascot-pixels i{display:block;width:7px;height:7px}
 .pixel-deep{background:#8A4B18}.pixel-amber{background:#F5A623}.pixel-gold{background:#FFD166}.pixel-light{background:#FFF0C2}.pixel-rust{background:#D97732}
-@media(max-width:700px){.mascot-pixels{grid-template-columns:repeat(18,5px);grid-auto-rows:5px}.mascot-pixels i{width:5px;height:5px}}
+@media(max-width:700px){.mascot-pixels{grid-template-columns:repeat(25,5px);grid-auto-rows:5px}.mascot-pixels i{width:5px;height:5px}}
 .terminal-drawer{width:0;flex:0 0 0;min-width:0;display:flex;flex-direction:column;overflow:hidden;background:#151B24;border-right:1px solid transparent;transition:flex-basis .2s ease,width .2s ease,border-color .2s ease}
 .terminal-drawer.is-open{width:34%;flex:0 0 34%;border-right-color:#34404D;padding:14px 12px 12px}
 .terminal-drawer-bar{height:32px;flex:0 0 32px;display:flex;align-items:center;gap:9px;padding:0 2px 10px;border-bottom:1px solid #34404D;color:#F5A623;font:700 10px "Cascadia Code",Consolas,monospace;letter-spacing:.06em}
