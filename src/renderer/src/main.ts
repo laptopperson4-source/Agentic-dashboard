@@ -164,6 +164,7 @@ function consumeAgentActivity(value: unknown): void {
 }
 
 let starting = false;
+let mainShellId = '';
 let disposeData: (() => void) | undefined;
 let disposeExit: (() => void) | undefined;
 
@@ -195,6 +196,7 @@ function fitTerminal(): void {
 
 async function startShell(shellId: string): Promise<void> {
   if (!bridge || starting) return;
+  mainShellId = shellId;
   starting = true;
   try {
     disposeData?.();
@@ -300,6 +302,7 @@ async function runSlashCommand(raw: string): Promise<void> {
         printLine('  /team <message>      Ask one available agent per core role');
         printLine('  /inject <agent-id> <message> Queue a directive for an active agent');
         printLine('  /history <agent-id>  Show saved direct conversation history');
+        printLine('  /shell restart       Restart the primary PTY shell after it exits');
         printLine('  /cancel <task-id>    Cancel a task that is still queued');
         printLine('  /artifacts [folder]  Browse .agentic/artifacts');
         printLine('  /preview <file>      Preview an artifact file');
@@ -372,6 +375,12 @@ async function runSlashCommand(raw: string): Promise<void> {
           if (answer.ok) printLine(answer.answer);
           else printLine('\\x1b[38;2;255;92;103m' + (answer.error || 'Agent could not answer.') + '\\x1b[0m');
         }
+        break;
+      }
+      case '/shell': {
+        if (args !== 'restart') { printLine('Usage: /shell restart'); break; }
+        if (!mainShellId) { printLine('No primary shell has been selected yet.'); break; }
+        await startShell(mainShellId);
         break;
       }
       case '/history': {
