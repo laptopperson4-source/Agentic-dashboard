@@ -219,3 +219,11 @@ export function recoverInterruptedWork(
   }
   return changed;
 }
+
+
+/** Derive objective state from all of its tasks; an empty objective is never complete. */
+export function getObjectiveStatus(tasks: TaskRecord[]): 'active' | 'completed' | 'failed' {
+  if (tasks.length === 0) return 'active';
+  if (tasks.some((task) => task.status === 'failed' || task.status === 'blocked')) return 'failed';
+  return tasks.every((task) => task.status === 'completed') ? 'completed' : 'active';
+}
