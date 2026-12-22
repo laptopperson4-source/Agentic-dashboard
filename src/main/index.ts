@@ -138,10 +138,14 @@ function stopTerminal(terminalId = 'main'): void {
 function stopAllTerminals(): void { for (const id of [...terminalProcesses.keys()]) stopTerminal(id); }
 
 function createWindow(): void {
-  const builtIconPath = path.join(__dirname, '../renderer/favicon.svg');
-  const sourceIconPath = path.join(app.getAppPath(), 'src', 'renderer', 'favicon.svg');
-  const iconPath = fs.existsSync(builtIconPath) ? builtIconPath : sourceIconPath;
-  const appIcon = nativeImage.createFromPath(iconPath);
+  const iconDataPath = path.join(app.getAppPath(), 'src', 'renderer', 'favicon.png.b64');
+  let appIcon = nativeImage.createEmpty();
+  try {
+    const iconBase64 = fs.readFileSync(iconDataPath, 'utf8').trim();
+    if (iconBase64) appIcon = nativeImage.createFromBuffer(Buffer.from(iconBase64, 'base64'));
+  } catch (error) {
+    console.warn('[Agentic Terminal] Could not load the Agentic Site window icon:', error);
+  }
   windowRef = new BrowserWindow({
     width: 1360, height: 860, minWidth: 820, minHeight: 560,
     title: 'Agentic Terminal', backgroundColor: '#101116', autoHideMenuBar: true,
