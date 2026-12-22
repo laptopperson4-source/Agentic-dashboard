@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { canAcquireWorkspaceMutationLease, canWriteWithWorkspaceLease, dependencyResultContext, evaluateTaskDependencies, getDispatchWaitReason, getRetryBudget, normalizeWorkspaceLockPath, isHelperCrossCheckTitle, isCoordinatorSynthesisTitle, normalizeCoordinatorPlan, recoverInterruptedWork, validateCoordinatorDelegation, validateTaskDependencies, visibleAgentMessages } from './collaboration.ts';
+import { canAcquireWorkspaceMutationLease, canWriteWithWorkspaceLease, dependencyResultContext, evaluateTaskDependencies, getDispatchWaitReason, getRetryBudget, getObjectiveStatus, normalizeWorkspaceLockPath, isHelperCrossCheckTitle, isCoordinatorSynthesisTitle, normalizeCoordinatorPlan, recoverInterruptedWork, validateCoordinatorDelegation, validateTaskDependencies, visibleAgentMessages } from './collaboration.ts';
 import { store } from './store.ts';
 import { getSecret } from './vault.ts';
 import { runAgentCompletionCall, runAudioTranscriptionCall, type ProviderMessagePart } from './providers.ts';
@@ -1693,8 +1693,8 @@ class AgentRuntime {
         });
         if (task.objectiveId) {
           const o = s.objectives.find((x) => x.id === task.objectiveId);
-          if (o && s.tasks.filter((x) => x.objectiveId === o.id).every((x) => x.status === 'completed')) {
-            o.status = 'completed';
+          if (o) {
+            o.status = getObjectiveStatus(s.tasks.filter((x) => x.objectiveId === o.id));
             o.updatedAt = end;
           }
         }
@@ -1805,6 +1805,13 @@ class AgentRuntime {
       summary: cancelled ? 'Task cancellation confirmed: ' + task.title : 'Task failed: ' + task.title,
       content: error,
     });
+    if (task.objectiveId) {
+      const objective = s.objectives.find((item) => item.id === task.objectiveId);
+      if (objective) {
+        objective.status = getObjectiveStatus(s.tasks.filter((item) => item.objectiveId === objective.id));
+        objective.updatedAt = end;
+      }
+    }
     store.recordActivity({
       type: 'task.failed',
       severity: cancelled ? 'warning' : 'error',
