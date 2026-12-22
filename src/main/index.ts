@@ -203,7 +203,7 @@ ipcMain.handle('agentic:request', async (_event, requestPath: string, method = '
   const token = process.env.AGENTIC_API_TOKEN?.trim();
   if (token) headers.Authorization = 'Bearer ' + token;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  const response = await fetch(new URL(requestPath, getAgentEventsUrl()), { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(10000) });
+  const response = await fetch(new URL(requestPath, getAgentEventsUrl()), { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(requestPath.startsWith('/api/terminal/chat') ? 360000 : 10000) });
   const payload = await response.json().catch(() => null) as unknown;
   if (!response.ok) {
     const message = payload && typeof payload === 'object' && 'error' in payload ? String((payload as { error: unknown }).error) : 'HTTP ' + response.status;
