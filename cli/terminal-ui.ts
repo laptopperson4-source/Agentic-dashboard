@@ -4,7 +4,6 @@ const RESET = '\x1b[0m';
 const DIM = '\x1b[2m';
 const BOLD = '\x1b[1m';
 const CYAN = '\x1b[36m';
-const GREEN = '\x1b[32m';
 const YELLOW = '\x1b[33m';
 const WHITE = '\x1b[37m';
 
@@ -31,7 +30,7 @@ function renderWelcome(): void {
   process.stdout.write(`${BOLD}ACTIVITY STREAM${RESET}  ${DIM}Live agent events will appear here${RESET}\n\n');
   process.stdout.write(`${DIM}No activity yet. The command interface is being reviewed before execution features are connected.${RESET}\n\n`);
   process.stdout.write(line('·') + '\n');
-  process.stdout.write(`${DIM}Type /help to preview available command groups, /clear to reset this view, or /exit to close.\${RESET}\n\n`);
+  process.stdout.write(`${DIM}Type /help to preview available command groups, /clear to reset this view, or /exit to close.${RESET}\n\n`);
 }
 
 function renderHelp(): void {
