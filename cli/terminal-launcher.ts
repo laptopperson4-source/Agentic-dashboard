@@ -11,42 +11,59 @@ function buildChildCommand(): string {
     quote(process.execPath) + ' --import tsx ' + quote(entry);
 }
 
-function startDetachedConsole(command: string, cwd: string): void {
-  const result = spawnSync(
-    process.env.ComSpec || 'cmd.exe',
-    ['/d', '/c', 'start', '"Agentic Systems"', 'cmd.exe', '/d', '/k', command],
-    { cwd, encoding: 'utf8', windowsHide: true, env: process.env },
-  );
+function spawnDetached(
+  executable: string,
+  args: string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const child = spawn(executable, args, {
+      cwd,
+      env,
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: false,
+    });
 
-  if (result.error) throw result.error;
-  if (result.status !== 0) {
-    throw new Error(
-      'Windows could not create the Agentic Systems console window.' +
-      (result.stderr ? ' ' + result.stderr.trim() : ''),
-    );
-  }
+    child.once('error', (error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    });
+
+    child.once('spawn', () => {
+      if (settled) return;
+      settled = true;
+      child.unref();
+      resolve();
+    });
+  });
 }
 
-function startWindowsTerminal(command: string, cwd: string): void {
-  const result = spawnSync(
+async function startClassicConsole(command: string, cwd: string): Promise<void> {
+  await spawnDetached(
     process.env.ComSpec || 'cmd.exe',
+    ['/d', '/k', command],
+    cwd,
+    process.env,
+  );
+}
+
+async function startWindowsTerminal(command: string, cwd: string): Promise<void> {
+  await spawnDetached(
+    'wt.exe',
     [
-      '/d', '/c', 'start', '"Agentic Systems"',
-      'wt.exe', '-w', 'new',
-      'new-tab', '--title', 'Agentic Systems',
+      '-w', 'new',
+      'new-tab',
+      '--title', 'Agentic Systems',
       '--startingDirectory', cwd,
       'cmd.exe', '/d', '/k', command,
     ],
-    { cwd, encoding: 'utf8', windowsHide: true, env: process.env },
+    cwd,
+    process.env,
   );
-
-  if (result.error) throw result.error;
-  if (result.status !== 0) {
-    throw new Error(
-      'Windows Terminal could not be launched.' +
-      (result.stderr ? ' ' + result.stderr.trim() : ''),
-    );
-  }
 }
 
 export async function launchExternalTerminal(): Promise<void> {
@@ -57,19 +74,27 @@ export async function launchExternalTerminal(): Promise<void> {
   const cwd = process.cwd();
   const command = buildChildCommand();
 
-  // Resolve the executable before attempting the launch. Directly spawning
-  // wt.exe can report success even when it only forwards a request or exits.
   const lookup = spawnSync('where.exe', ['wt.exe'], {
     encoding: 'utf8',
     windowsHide: true,
   });
 
   if (!lookup.error && lookup.status === 0 && lookup.stdout.trim()) {
-    startWindowsTerminal(command, cwd);
-    return;
+    try {
+      await startWindowsTerminal(command, cwd);
+      return;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      process.stderr.write('Windows Terminal could not be started (' + reason + '). Falling back to a classic console window.\n');
+    }
+  } else {
+    process.stderr.write('Windows Terminal was not found. Opening a classic console window instead.\n');
   }
 
-  // Windows Terminal is not installed or its app execution alias is disabled.
-  // Open a genuine standalone classic console rather than drawing a fake UI.
-  startDetachedConsole(command, cwd);
+  try {
+    await startClassicConsole(command, cwd);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error('Could not open an external Agentic terminal window: ' + reason);
+  }
 }
