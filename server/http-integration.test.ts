@@ -50,8 +50,6 @@ async function waitForHealth(baseUrl: string, child: ChildProcess, timeoutMs = 2
 test('local HTTP runtime, provider execution, tool writes and terminal controls work end to end', { timeout: 60_000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agentic-http-integration-'));
   const artifactDirectory = path.join(root, '.agentic', 'artifacts');
-  fs.mkdirSync(artifactDirectory, { recursive: true });
-  fs.writeFileSync(path.join(artifactDirectory, 'integration-note.md'), '# Artifact preview\nCreated by the HTTP integration test.\n', 'utf8');
   const port = await reservePort();
   const baseUrl = 'http://127.0.0.1:' + port;
   const repositoryRoot = process.cwd();
@@ -136,7 +134,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     assert.equal(fs.statSync(artifactDirectory).isDirectory(), true);
     for (const child of ['scratch', 'handoffs']) assert.equal(fs.statSync(path.join(root, '.agentic', child)).isDirectory(), true);
     assert.match(fs.readFileSync(path.join(root, '.gitignore'), 'utf8'), /^\.agentic\/$/m);
-    fs.writeFileSync(path.join(artifactDirectory, 'integration-note.md'), '# Artifact preview\\nCreated by the HTTP integration test.\\n', 'utf8');
+    fs.writeFileSync(path.join(artifactDirectory, 'integration-note.md'), '# Artifact preview\nCreated by the HTTP integration test.\n', 'utf8');
     const artifactList = await request('/api/terminal/artifacts?path=.agentic%2Fartifacts');
     assert.equal(artifactList.response.status, 200);
     assert.ok(artifactList.payload?.entries?.some((item: { path: string }) => item.path.endsWith('integration-note.md')));
