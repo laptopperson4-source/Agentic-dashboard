@@ -14,7 +14,7 @@ root.innerHTML = `
       <button class="comms-close" id="drawer-close" type="button" aria-label="Close second terminal">×</button></header>
     <div id="drawer-terminal" aria-label="Second independent terminal"></div>
   </aside>
-  <section class="terminal-stage"><header class="dashboard-setup-bar"><span class="dashboard-setup-label">DASHBOARD</span><a id="dashboard-setup-link" href="#" aria-label="Open Agentic dashboard setup">Setup your dashboard</a><span id="dashboard-setup-url" class="dashboard-setup-url"></span></header><div id="terminal" aria-label="Primary Agentic terminal"></div></section>
+  <section class="terminal-stage"><div id="terminal" aria-label="Primary Agentic terminal"></div></section>
 </main>
 <div class="terminal-context-menu" id="terminal-context-menu" hidden>
   <button type="button" data-action="copy">Copy selection</button>
@@ -45,37 +45,39 @@ const terminal = new Terminal({
   },
   allowProposedApi: false,
 });
-// Pip is a static pixel mascot: two plain eye shapes, no pupils, limbs or gestures.
+// Pip is a static pixel octopus mascot: two pupil-free eyes and eight tentacle tips.
 const mascot = document.createElement('div');
 mascot.className = 'agentic-mascot';
 mascot.setAttribute('role', 'img');
-mascot.setAttribute('aria-label', 'Pip, the Agentic pixel companion');
+mascot.setAttribute('aria-label', 'Pip, the Agentic pixel octopus');
 mascot.innerHTML = '<div class="mascot-pixels"></div>';
 root.querySelector('.terminal-stage')?.append(mascot);
 const pixelCanvas = mascot.querySelector<HTMLDivElement>('.mascot-pixels')!;
 const pipSprite = [
-  '......D.....D.....',
-  '.....DDD...DDD....',
-  '....DAAAAAAAAD....',
-  '...DAAAAAAAAAAD...',
-  '..DAAGGWWGGWWGAA..',
-  '..DAAGGWWGGWWGAA..',
-  '..DAAGGGGGGGGGAA..',
-  '...DAAAAAAAAAD....',
-  '....DAAAAAAAD.....',
-  '....DAAGGGGAA.....',
-  '....DAAGGGGAA.....',
-  '....DAAGGGGAA.....',
-  '.....DAAAAAAD.....',
-  '......DD..DD......',
-  '......DD..DD......',
-  '......DD..DD......',
+  '.......DDDDDDDDD.......',
+  '.....DDAAAAAAAAADD.....',
+  '....DAAAAAAAAAAAAAD....',
+  '...DAAAAAAAAAAAAAAAD...',
+  '...DAAGGWWGGWWGGAAAD...',
+  '...DAAAAAAAAAAAAAAAD...',
+  '....DAAAAAAAAAAAAAD....',
+  '.....DDDDDDDDDDDDD.....',
+  '....DD..DD..DD..DD......',
+  '...DD....DD....DD.......',
+  '..DD......DD....DD......',
+  '.DD........DD....DD.....',
+  'DD..........DD....DD....',
+  '............DD....DD....',
+  '.............DD...DD.....',
+  '..............DD.DD......',
+  '...............DDD.......',
+  '................DD.......',
 ];
 const pixelColours: Record<string, string> = {
-  D: 'pixel-deep', A: 'pixel-amber', G: 'pixel-gold', W: 'pixel-light', R: 'pixel-rust',
+  D: 'pixel-deep', A: 'pixel-amber', G: 'pixel-gold', W: 'pixel-light',
 };
 for (const row of pipSprite) {
-  for (const pixel of row.padEnd(18, '.').slice(0, 18)) {
+  for (const pixel of row.padEnd(25, '.').slice(0, 25)) {
     const cell = document.createElement('i');
     if (pixel !== '.') cell.className = pixelColours[pixel] ?? '';
     pixelCanvas.append(cell);
@@ -197,6 +199,61 @@ async function startShell(shellId: string): Promise<void> {
     terminal.write('\r\n\x1b[38;2;255;92;103m[Agentic] Could not start shell: ' + String(error) + '\x1b[0m\r\n');
   } finally {
     starting = false;
+  }
+}
+
+let setupCompletionTimer: number | undefined;
+
+function registerDashboardSetupLink(dashboardUrl: string): void {
+  if (!bridge) return;
+  terminal.registerLinkProvider({
+    provideLinks(y, callback) {
+      const line = terminal.buffer.active.getLine(y - 1);
+      const value = line?.translateToString(true) ?? '';
+      const label = 'Setup your dashboard';
+      const start = value.indexOf(label);
+      if (start < 0) {
+        callback(undefined);
+        return;
+      }
+      callback([{
+        range: { start: { x: start + 1, y }, end: { x: start + label.length, y } },
+        text: label,
+        activate: () => { void bridge.openExternal(dashboardUrl); },
+      }]);
+    },
+  });
+}
+
+async function showDashboardSetupIfNeeded(): Promise<void> {
+  if (!bridge) return;
+  try {
+    const initial = await bridge.request('/api/state') as { onboardingCompleted?: boolean };
+    if (initial?.onboardingCompleted === true) return;
+
+    terminal.writeln('');
+    terminal.writeln('  \x1b[38;2;245;166;35mComplete your Agentic setup to get started.\x1b[0m');
+    terminal.writeln('  \x1b[1;38;2;245;166;35mSetup your dashboard\x1b[0m');
+    terminal.writeln('');
+
+    setupCompletionTimer = window.setInterval(async () => {
+      try {
+        const latest = await bridge.request('/api/state') as { onboardingCompleted?: boolean };
+        if (latest?.onboardingCompleted === true && setupCompletionTimer !== undefined) {
+          window.clearInterval(setupCompletionTimer);
+          setupCompletionTimer = undefined;
+          terminal.writeln('');
+          terminal.writeln('  \x1b[38;2;54;211;153mAgentic setup completed. You can now use the terminal.\x1b[0m');
+          terminal.writeln('');
+        }
+      } catch {
+        // Keep the setup prompt available while the dashboard API is temporarily unreachable.
+      }
+    }, 2000);
+  } catch (error) {
+    terminal.writeln('');
+    terminal.writeln('\x1b[38;2;137;148;163m[Agentic] Could not verify setup status. Open the dashboard to check setup.\x1b[0m');
+    terminal.writeln('');
   }
 }
 
@@ -371,6 +428,7 @@ const resizeObserver = new ResizeObserver(() => { fitTerminal(); fitDrawer(); })
 resizeObserver.observe(terminalElement); resizeObserver.observe(drawerElement);
 window.addEventListener('beforeunload', () => {
   resizeObserver.disconnect();
+  if (setupCompletionTimer !== undefined) window.clearInterval(setupCompletionTimer);
   disposeAgentActivity?.();
   disposeData?.();
   disposeExit?.();
@@ -396,17 +454,9 @@ if (!bridge) {
       ?? shells[0];
     selectedShellId = preferred.id;
     const dashboardUrl = await bridge.getDashboardUrl();
-    const dashboardLink = document.querySelector<HTMLAnchorElement>('#dashboard-setup-link');
-    const dashboardUrlLabel = document.querySelector<HTMLSpanElement>('#dashboard-setup-url');
-    if (dashboardLink) {
-      dashboardLink.href = dashboardUrl;
-      dashboardLink.addEventListener('click', (event) => {
-        event.preventDefault();
-        void bridge.openExternal(dashboardUrl);
-      });
-    }
-    if (dashboardUrlLabel) dashboardUrlLabel.textContent = dashboardUrl;
+    registerDashboardSetupLink(dashboardUrl);
     await startShell(preferred.id);
+    await showDashboardSetupIfNeeded();
   }).catch((error) => {
     terminal.write('\x1b[38;2;255;92;103m[Agentic] Shell discovery failed: ' + String(error) + '\x1b[0m\r\n');
   });
