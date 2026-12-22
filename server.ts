@@ -51,7 +51,7 @@ import {
 } from './server/skills.ts';
 import { listProjectFiles, readProjectFile, runProjectCommand, writeProjectFile } from './server/project-executor.ts';
 import { searchWeb, openWeb, downloadWeb } from './server/web.ts';
-import { getRetryBudget, validatePlanDependencyIndexes, validateTaskDependencies } from './server/collaboration.ts';
+import { getObjectiveStatus, getRetryBudget, validatePlanDependencyIndexes, validateTaskDependencies } from './server/collaboration.ts';
 import { isModelEligibleForRole, normalizeModelRoleAssignments } from './server/model-routing.ts';
 
 const providerKindSchema = z.enum([
@@ -1508,13 +1508,7 @@ async function startServer(): Promise<void> {
       const objective = state.objectives.find((o) => o.id === task.objectiveId);
       if (objective) {
         const scoped = state.tasks.filter((t) => t.objectiveId === objective.id);
-        if (scoped.length > 0 && scoped.every((t) => t.status === 'completed')) {
-          objective.status = 'completed';
-        } else if (scoped.some((t) => t.status === 'failed')) {
-          objective.status = 'failed';
-        } else {
-          objective.status = 'active';
-        }
+        objective.status = getObjectiveStatus(scoped);
         objective.updatedAt = now;
       }
     }
