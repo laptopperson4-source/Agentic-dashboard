@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import './terminal-build.test.ts';
 import { shouldLaunchDesktopTerminal } from './command-routing.ts';
 
 test('normal Agentic commands are routed into the custom terminal', () => {
