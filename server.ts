@@ -1701,24 +1701,36 @@ async function startServer(): Promise<void> {
     if (!targets.length) { res.status(404).json({ ok: false, error: requested === 'team' ? 'No available agents have assigned models.' : 'No matching agent was found.' }); return; }
 
     const answers: Array<{ agentId: string; agentName: string; role: string; model: string; answer: string; ok: boolean; error?: string }> = [];
-    for (const agent of targets) {
+    await Promise.all(targets.map(async (agent) => {
       const model = state.models.find((item) => item.id === agent.assignedModelId && item.enabled && item.available);
       const credential = model ? state.credentials.find((item) => item.id === model.credentialId && item.enabled) : undefined;
       const apiKey = credential ? getSecret(credential.id) : null;
       if (!model || !credential || !apiKey) {
         answers.push({ agentId: agent.id, agentName: agent.name, role: agent.role, model: model?.displayName ?? 'unassigned', answer: '', ok: false, error: 'This agent does not have a usable explicitly assigned model and credential.' });
-        continue;
+        return;
       }
 
       const task = agent.currentTaskId ? state.tasks.find((item) => item.id === agent.currentTaskId) : undefined;
+      const terminalThreadId = 'terminal:' + agent.id;
+      let migratedHistory = false;
+      for (const item of state.agentMessages) {
+        const isTerminalMessage = (item.fromAgentId === 'terminal:user' && item.toAgentId === agent.id)
+          || (item.fromAgentId === agent.id && item.toAgentId === 'terminal:user');
+        if (isTerminalMessage && item.objectiveId !== terminalThreadId) {
+          item.objectiveId = terminalThreadId;
+          item.taskId = null;
+          migratedHistory = true;
+        }
+      }
+      if (migratedHistory) store.commit();
       const history = state.agentMessages
-        .filter((item) =>
+        .filter((item) => item.objectiveId === terminalThreadId && (
           (item.fromAgentId === 'terminal:user' && item.toAgentId === agent.id) ||
-          (item.fromAgentId === agent.id && item.toAgentId === 'terminal:user'))
+          (item.fromAgentId === agent.id && item.toAgentId === 'terminal:user')))
         .slice(0, 20)
         .reverse();
       store.recordAgentMessage({
-        objectiveId: task?.objectiveId ?? null, taskId: task?.id ?? null,
+        objectiveId: terminalThreadId, taskId: null,
         fromAgentId: 'terminal:user', toAgentId: agent.id, kind: 'question', content: parsed.data.message,
       });
       store.commit();
@@ -1749,40 +1761,40 @@ async function startServer(): Promise<void> {
         provider: credential.provider, modelId: model.modelId,
         inputTokens: result.inputTokens, outputTokens: result.outputTokens, cachedTokens: result.cachedTokens,
       }, state.pricing);
-      if (result.ok) {
+      if (result.ok && result.text?.trim()) {
         credential.status = 'connected'; credential.lastSuccessAt = new Date().toISOString(); credential.lastError = null;
       } else {
         credential.failedRequests += 1; credential.status = result.rateLimited ? 'rate-limited' : 'error'; credential.lastError = result.error;
       }
       store.recordUsage({
         provider: credential.provider, credentialId: credential.id, modelId: model.modelId,
-        agentId: agent.id, taskId: task?.id ?? null,
+        agentId: agent.id, taskId: null,
         inputTokens: result.inputTokens, outputTokens: result.outputTokens, cachedTokens: result.cachedTokens,
         totalTokens: result.inputTokens + result.outputTokens, costUsd,
         costSource: costUsd === null ? 'unpriced' : result.usageSource, usageSource: result.usageSource,
         latencyMs: result.latencyMs, status: result.ok ? 'ok' : result.rateLimited ? 'rate-limited' : 'error',
         errorMessage: result.error,
       });
-      const answer = result.ok ? (result.text ?? '').slice(0, 20000) : '';
+      const answer = result.ok && result.text?.trim() ? result.text.slice(0, 20000) : '';
       if (answer) store.recordAgentMessage({
-        objectiveId: task?.objectiveId ?? null, taskId: task?.id ?? null,
+        objectiveId: terminalThreadId, taskId: null,
         fromAgentId: agent.id, toAgentId: 'terminal:user', kind: 'answer', content: answer,
       });
       else store.recordAgentMessage({
-        objectiveId: task?.objectiveId ?? null, taskId: task?.id ?? null,
+        objectiveId: terminalThreadId, taskId: null,
         fromAgentId: agent.id, toAgentId: 'terminal:user', kind: 'system',
         content: result.error ?? 'The assigned model returned no answer.',
       });
       store.recordAgentLog({
-        agentId: agent.id, taskId: task?.id ?? null, kind: result.ok ? 'message' : 'error',
-        summary: result.ok ? 'Answered direct terminal message' : 'Direct terminal message failed',
-        content: answer || result.error || null,
+        agentId: agent.id, taskId: null, kind: answer ? 'message' : 'error',
+        summary: answer ? 'Answered direct terminal message' : 'Direct terminal message failed',
+        content: answer || result.error || 'The assigned model returned no answer.',
       });
       answers.push({
         agentId: agent.id, agentName: agent.name, role: agent.role, model: model.displayName,
-        answer, ok: result.ok, ...(result.error ? { error: result.error } : {}),
+        answer, ok: Boolean(answer), ...(!answer ? { error: result.error ?? 'The assigned model returned no answer.' } : {}),
       });
-    }
+    }));
     store.commit();
     res.json({ ok: answers.some((item) => item.ok), answers });
   });
@@ -1812,6 +1824,47 @@ async function startServer(): Promise<void> {
     if (!value.agentId || !value.message) { res.status(400).json({ ok: false, message: 'An agent and directive message are required.' }); return; }
     const result = agentRuntime.queueTerminalInstruction(value.agentId, value.message);
     res.status(result.queued ? 200 : 409).json({ ok: result.queued, ...result });
+  });
+
+  app.get('/api/terminal/chat/:agentId', (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Terminal history is restricted to local requests.' }); return; }
+    const agentId = req.params.agentId;
+    if (!store.getState().agents.some((agent) => agent.id === agentId)) { res.status(404).json({ error: 'Agent not found.' }); return; }
+    const messages = store.getState().agentMessages
+      .filter((item) => item.objectiveId === 'terminal:' + agentId && ((item.fromAgentId === 'terminal:user' && item.toAgentId === agentId) || (item.fromAgentId === agentId && item.toAgentId === 'terminal:user')))
+      .slice(0, 40).reverse()
+      .map((item) => ({ role: item.fromAgentId === 'terminal:user' ? 'user' : 'agent', content: item.content, createdAt: item.createdAt }));
+    res.json({ agentId, messages });
+  });
+
+  app.get('/api/terminal/artifacts', async (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Artifact browsing is restricted to local requests.' }); return; }
+    const requested = typeof req.query.path === 'string' ? req.query.path : '.agentic/artifacts';
+    const safePath = requested.replace(/\\/g, '/');
+    if (!/^\.agentic\/artifacts(?:\/[A-Za-z0-9._ -]+)*$/.test(safePath) || safePath.split('/').some((part) => part === '.' || part === '..')) {
+      res.status(400).json({ error: 'Artifact paths must stay inside .agentic/artifacts.' }); return;
+    }
+    try {
+      const entries = await listProjectFiles(safePath);
+      res.json({ path: safePath, entries });
+    } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Could not list artifacts.' }); }
+  });
+
+  app.post('/api/terminal/artifacts/read', async (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Artifact previews are restricted to local requests.' }); return; }
+    const parsed = z.object({ path: z.string().trim().min(1).max(500) }).safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: 'A valid artifact path is required.' }); return; }
+    const safePath = parsed.data.path.replace(/\\/g, '/');
+    if (!/^\.agentic\/artifacts\/[A-Za-z0-9._ -]+(?:\/[A-Za-z0-9._ -]+)*$/.test(safePath) || safePath.split('/').some((part) => part === '.' || part === '..')) {
+      res.status(400).json({ error: 'Only files inside .agentic/artifacts can be previewed.' }); return;
+    }
+    const extension = safePath.split('.').pop()?.toLowerCase() ?? '';
+    const previewable = new Set(['md','markdown','txt','json','ts','tsx','js','jsx','mjs','cjs','css','html','xml','yaml','yml','toml','py','sh','ps1','mmd','mermaid','log','sql']);
+    if (!previewable.has(extension)) { res.status(415).json({ error: 'Preview supports text, Markdown, source code and Mermaid source files only.' }); return; }
+    try {
+      const file = await readProjectFile(safePath);
+      res.json({ path: file.path, content: file.content, size: file.size });
+    } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : 'Could not preview artifact.' }); }
   });
 
   // Single-turn assistant requests for ask, review and debug workflows

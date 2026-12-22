@@ -59,7 +59,8 @@ type AgentActivitySnapshot = {
   models?: Array<{ id: string; displayName: string; modelId: string; provider: string }>;
   tasks?: Array<{ id: string; title: string; status: string; dispatchReason?: string | null; attemptCount?: number; maxAttempts?: number; lastError?: string | null }>;
   agentLogs?: Array<{ id: string; agentId: string; taskId?: string | null; kind: string; summary: string; content?: string | null; metadata?: Record<string, string | number | boolean | null> | null }>;
-  agentMessages?: Array<{ id: string; fromAgentId: string; kind: string; content: string }>;
+  agentMessages?: Array<{ id: string; objectiveId?: string | null; fromAgentId: string; kind: string; content: string }>;
+  activity?: Array<{ id: string; type: string; summary: string; detail?: string | null }>;
 };
 let activityInitialized = false;
 let lastAgentSnapshot: AgentActivitySnapshot | null = null;
@@ -67,6 +68,7 @@ let disposeAgentActivity: (() => void) | undefined;
 const seenLogIds = new Set<string>();
 const seenMessageIds = new Set<string>();
 const seenApprovalIds = new Set<string>();
+const seenActivityIds = new Set<string>();
 const lastAgentStates = new Map<string, string>();
 const lastTaskStates = new Map<string, string>();
 
@@ -98,10 +100,13 @@ function consumeAgentActivity(value: unknown): void {
   const logs = Array.isArray(snapshot.agentLogs) ? snapshot.agentLogs : [];
   const messages = Array.isArray(snapshot.agentMessages) ? snapshot.agentMessages : [];
   const approvals = Array.isArray(snapshot.pendingApprovals) ? snapshot.pendingApprovals : [];
+  const activities = Array.isArray(snapshot.activity) ? snapshot.activity : [];
   if (!activityInitialized) {
     for (const log of logs) seenLogIds.add(log.id);
     for (const message of messages) seenMessageIds.add(message.id);
     for (const approval of approvals) seenApprovalIds.add(approval.id);
+  for (const activity of activities) seenActivityIds.add(activity.id);
+    for (const activity of activities) seenActivityIds.add(activity.id);
     for (const agent of agents) lastAgentStates.set(agent.id, agent.status);
     for (const task of tasks) lastTaskStates.set(task.id, task.status);
     activityInitialized = true;
@@ -110,9 +115,15 @@ function consumeAgentActivity(value: unknown): void {
   const freshLogs = logs.filter((log) => !seenLogIds.has(log.id));
   const freshMessages = messages.filter((message) => !seenMessageIds.has(message.id));
   const freshApprovals = approvals.filter((approval) => approval.status === 'pending' && !seenApprovalIds.has(approval.id));
+  const freshActivities = activities.filter((activity) => !seenActivityIds.has(activity.id));
   for (const log of logs) seenLogIds.add(log.id);
   for (const message of messages) seenMessageIds.add(message.id);
   for (const approval of approvals) seenApprovalIds.add(approval.id);
+  for (const activity of freshActivities) {
+    if (activity.summary.startsWith('Artifact written: ')) {
+      terminal.writeln('\x1b[38;2;245;166;35m[ARTIFACT] ' + cleanDialogue(activity.summary, 220) + '\x1b[0m');
+    }
+  }
   for (const agent of agents) {
     const previous = lastAgentStates.get(agent.id);
     if (previous !== undefined && previous !== agent.status) {
@@ -156,7 +167,7 @@ function consumeAgentActivity(value: unknown): void {
     terminal.writeln('  Review with /approvals, then use /approve <id> or /deny <id>.');
   }
   for (const message of freshMessages) {
-    if (message.fromAgentId === 'terminal:user') continue;
+    if (message.fromAgentId === 'terminal:user' || message.objectiveId?.startsWith('terminal:')) continue;
     if (['result', 'answer', 'finding', 'question', 'delegation', 'status'].includes(message.kind)) {
       terminal.writeln('\x1b[38;2;245;166;35m[' + (byId.get(message.fromAgentId) ?? 'AGENT').toUpperCase() + ' · ' + message.kind.toUpperCase() + '] ' + cleanDialogue(message.content) + '\x1b[0m');
     }
@@ -164,6 +175,7 @@ function consumeAgentActivity(value: unknown): void {
 }
 
 let starting = false;
+let mainShellId = '';
 let disposeData: (() => void) | undefined;
 let disposeExit: (() => void) | undefined;
 
@@ -195,6 +207,7 @@ function fitTerminal(): void {
 
 async function startShell(shellId: string): Promise<void> {
   if (!bridge || starting) return;
+  mainShellId = shellId;
   starting = true;
   try {
     disposeData?.();
@@ -273,8 +286,14 @@ async function showDashboardSetupIfNeeded(): Promise<void> {
 let slashBuffer: string | null = null;
 let commandBusy = false;
 function printLine(value = ''): void { terminal.writeln(value); }
+function safeTerminalLine(value: string): string {
+  return value
+    .replace(/\x1B(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1B\\))/g, '')
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
+}
+
 function printCommandError(error: unknown): void {
-  printLine('\x1b[38;2;255;92;103m[Agentic] ' + (error instanceof Error ? error.message : String(error)) + '\x1b[0m');
+  printLine('\x1b[38;2;255;92;103m[Agentic] ' + safeTerminalLine(error instanceof Error ? error.message : String(error)) + '\x1b[0m');
 }
 function currentSnapshot(): AgentActivitySnapshot { return lastAgentSnapshot ?? {}; }
 async function runSlashCommand(raw: string): Promise<void> {
@@ -302,12 +321,16 @@ async function runSlashCommand(raw: string): Promise<void> {
         printLine('  /pause-agent <agent>      Pause future task dispatch to an agent');
         printLine('  /resume-agent <agent>     Resume future task dispatch to an agent');
         printLine('  /cancel <task-id>         Request safe task cancellation');
+        printLine('  /history <agent-id>       Show saved direct conversation history');
+        printLine('  /artifacts [folder]       Browse .agentic/artifacts');
+        printLine('  /preview <file>           Preview a supported artifact file');
+        printLine('  /shell restart            Restart the primary shell after it exits');
         printLine('  Other input is sent to the real system shell.');
         break;
       case '/agents':
         if (!agents.length) { printLine('No agents are currently registered.'); break; }
         printLine('\x1b[38;2;245;166;35mAGENTS\x1b[0m');
-        for (const agent of agents) { const model = snapshot.models?.find((item) => item.id === agent.assignedModelId); const currentTask = agent.taskHistory?.find((item) => item.taskId === agent.currentTaskId); printLine('  ' + agent.name + ' [' + (agent.role || 'unassigned') + ']  ' + agent.status + (model ? ' · ' + model.displayName : '') + (currentTask ? ' · ' + currentTask.title + ' · ' + formatElapsed(currentTask.startedAt) : '') + (agent.lastAction ? ' · ' + agent.lastAction : '')); }
+        for (const agent of agents) { const model = snapshot.models?.find((item) => item.id === agent.assignedModelId); const currentTask = agent.taskHistory?.find((item) => item.taskId === agent.currentTaskId); printLine('  ' + agent.name + ' (' + agent.id + ') [' + (agent.role || 'unassigned') + ']  ' + agent.status + (model ? ' · ' + model.displayName : '') + (currentTask ? ' · ' + currentTask.title + ' · ' + formatElapsed(currentTask.startedAt) : '') + (agent.lastAction ? ' · ' + agent.lastAction : '')); }
         break;
       case '/status': {
         const activeAgents = agents.filter((agent) => !['idle','offline','retiring'].includes(agent.status)).length;
@@ -366,9 +389,41 @@ async function runSlashCommand(raw: string): Promise<void> {
         for (const answer of answers) {
           printLine('');
           printLine('\\x1b[1;38;2;245;166;35m[' + answer.agentName + ' · ' + answer.role + ']\\x1b[0m  ' + answer.model);
-          if (answer.ok) printLine(answer.answer);
-          else printLine('\\x1b[38;2;255;92;103m' + (answer.error || 'Agent could not answer.') + '\\x1b[0m');
+          if (answer.ok) for (const line of answer.answer.split(/\r?\n/)) printLine(safeTerminalLine(line));
+          else printLine('\\x1b[38;2;255;92;103m' + safeTerminalLine(answer.error || 'Agent could not answer.') + '\\x1b[0m');
         }
+        break;
+      }
+      case '/shell': {
+        if (args !== 'restart') { printLine('Usage: /shell restart'); break; }
+        if (!mainShellId) { printLine('No primary shell has been selected yet.'); break; }
+        await startShell(mainShellId);
+        break;
+      }
+      case '/history': {
+        if (!args) { printLine('Usage: /history <agent-id>'); break; }
+        const result = await bridge?.request('/api/terminal/chat/' + encodeURIComponent(args)) as { messages?: Array<{ role: string; content: string; createdAt: string }> };
+        const messages = result?.messages ?? [];
+        if (!messages.length) { printLine('No saved terminal conversation for ' + args + '.'); break; }
+        printLine('\x1b[38;2;245;166;35mSAVED CONVERSATION · ' + args + '\x1b[0m');
+        for (const item of messages) printLine('[' + new Date(item.createdAt).toLocaleString() + '] ' + (item.role === 'user' ? 'YOU' : 'AGENT') + ': ' + safeTerminalLine(item.content));
+        break;
+      }
+      case '/artifacts': {
+        const relative = args ? args.replace(/\\/g, '/') : '';
+        const path = '.agentic/artifacts' + (relative ? '/' + relative.replace(/^\/+/, '') : '');
+        const result = await bridge?.request('/api/terminal/artifacts?path=' + encodeURIComponent(path)) as { path?: string; entries?: Array<{ path: string; type: string; size: number | null }> };
+        printLine('\x1b[38;2;245;166;35mARTIFACTS · ' + (result?.path || path) + '\x1b[0m');
+        if (!result?.entries?.length) printLine('  No artifacts in this folder.');
+        for (const entry of result?.entries ?? []) printLine('  ' + (entry.type === 'directory' ? '[DIR] ' : '[FILE] ') + entry.path + (entry.size === null ? '' : ' · ' + entry.size + ' bytes'));
+        break;
+      }
+      case '/preview': {
+        if (!args) { printLine('Usage: /preview <path-inside-.agentic/artifacts>'); break; }
+        const path = args.startsWith('.agentic/artifacts/') ? args : '.agentic/artifacts/' + args.replace(/^\/+/, '');
+        const result = await bridge?.request('/api/terminal/artifacts/read', 'POST', { path }) as { path?: string; content?: string; size?: number };
+        printLine('\x1b[38;2;245;166;35mPREVIEW · ' + (result?.path || path) + ' · ' + (result?.size ?? 0) + ' bytes\x1b[0m');
+        for (const line of (result?.content ?? '').split(/\r?\n/)) printLine(safeTerminalLine(line));
         break;
       }
       case '/inject':
@@ -389,15 +444,11 @@ async function runSlashCommand(raw: string): Promise<void> {
         if (!args) { printLine('Usage: ' + command + ' <task-id>'); break; }
         const result = await bridge?.request('/api/terminal/control', 'POST', { action: 'cancel-task', taskId: args });
         const payload = result && typeof result === 'object' ? result as { ok?: boolean; requested?: boolean; completed?: boolean; message?: string } : {};
-        printLine(payload.ok ? (payload.message || 'Cancellation request accepted.') : (payload.message || 'Task cancellation was not accepted.'));
+        if (payload.ok && payload.completed) printLine('Runtime confirmed cancellation of task ' + args + '.');
+        else if (payload.ok && payload.requested) printLine('Cancellation requested for ' + args + '. ' + (payload.message || 'Waiting for the runtime to unwind.'));
+        else printLine(payload.message || 'Task cancellation was not accepted.');
         break;
       }
-      case '/stop':
-        printLine('Use /cancel <task-id> to request cancellation of a running task. A currently executing local tool may finish before the next turn is stopped.');
-        break;
-      case '/inject':
-        printLine('Live instruction injection is not implemented yet; no message was sent.');
-        break;
       default:
         printLine('Unknown Agentic command: ' + command + '. Type /help. Shell commands do not begin with /.');
     }

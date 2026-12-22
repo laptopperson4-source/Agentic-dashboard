@@ -29,3 +29,21 @@ jobs:
         run: npm run build
       - name: Build Electron terminal
         run: npm run terminal:build
+
+  windows-terminal:
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Type-check
+        run: npm run lint
+      - name: Run tests
+        run: npm test
+      - name: Build Electron terminal
+        run: npm run terminal:build
