@@ -11,6 +11,7 @@ export function collectTerminalBuildSources(appRoot: string): string[] {
     path.join(appRoot, 'src', 'main'),
     path.join(appRoot, 'src', 'preload'),
     path.join(appRoot, 'src', 'renderer'),
+    path.join(appRoot, 'src', 'shared'),
   ];
   if (!sourceRoots.some((directory) => {
     try { return fs.statSync(directory).isDirectory(); } catch { return false; }
