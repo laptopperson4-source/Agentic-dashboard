@@ -11,7 +11,6 @@ function buildChildCommand(): string {
     process.execPath,
     ...process.execArgv,
     entry,
-    '--terminal-child',
   ];
   return args.map(quoteWindowsArgument).join(' ');
 }
@@ -19,8 +18,8 @@ function buildChildCommand(): string {
 function launchClassicConsole(command: string): void {
   const child = spawn(
     'cmd.exe',
-    ['/d', '/c', 'start', 'Agentic Systems', 'cmd.exe', '/d', '/k', command],
-    { cwd: process.cwd(), detached: true, stdio: 'ignore', windowsHide: true },
+    ['/d', '/c', 'start', '', 'cmd.exe', '/d', '/k', command],
+    { cwd: process.cwd(), detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, AGENTIC_TERMINAL_CHILD: '1' } },
   );
   child.unref();
 }
@@ -43,7 +42,7 @@ export async function launchExternalTerminal(): Promise<void> {
         '--startingDirectory', cwd,
         'cmd.exe', '/d', '/k', command,
       ],
-      { cwd, detached: true, stdio: 'ignore', windowsHide: true },
+      { cwd, detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, AGENTIC_TERMINAL_CHILD: '1' } },
     );
 
     terminal.once('spawn', () => {
