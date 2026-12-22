@@ -143,9 +143,9 @@ export async function runSlashCommand(raw: string, deps: SlashDeps): Promise<voi
         if (!answers.length) { printLine('No agent response was returned.'); break; }
         for (const answer of answers) {
           printLine('');
-          printLine('\\x1b[1;38;2;245;166;35m[' + answer.agentName + ' · ' + answer.role + ']\\x1b[0m  ' + answer.model);
+          printLine('\x1b[1;38;2;245;166;35m[' + answer.agentName + ' · ' + answer.role + ']\x1b[0m  ' + answer.model);
           if (answer.ok) for (const line of answer.answer.split(/\r?\n/)) printLine(safeTerminalLine(line));
-          else printLine('\\x1b[38;2;255;92;103m' + safeTerminalLine(answer.error || 'Agent could not answer.') + '\\x1b[0m');
+          else printLine('\x1b[38;2;255;92;103m' + safeTerminalLine(answer.error || 'Agent could not answer.') + '\x1b[0m');
         }
         break;
       }
