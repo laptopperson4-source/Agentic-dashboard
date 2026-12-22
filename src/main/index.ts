@@ -3,7 +3,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import pty, { type IPty } from 'node-pty';
+import * as pty from '@seydx/node-pty';
+import type { IPty } from '@seydx/node-pty';
 
 type ShellDefinition = { id: string; label: string; executable: string; args: string[] };
 let windowRef: BrowserWindow | null = null;
