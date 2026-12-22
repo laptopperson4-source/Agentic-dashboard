@@ -11,3 +11,9 @@ body{background:#11151C}
 .xterm-cursor-layer .xterm-cursor{background:#F5A623!important;color:#11151C!important}
 .xterm-selection div{background:#F5A62344!important}
 @media(max-width:700px){.terminal-stage{padding:18px 14px}}
+
+/* Floating 8-bit crab mascot: stays outside the PTY stream. */
+.terminal-stage{position:relative}
+.agentic-mascot{position:absolute;top:24px;right:34px;z-index:5;margin:0;padding:10px 14px;color:#F5A623;background:rgba(29,37,48,.78);border:1px solid #34404D;border-radius:8px;font:700 13px/1.18 "Cascadia Mono",Consolas,monospace;white-space:pre;letter-spacing:.02em;text-shadow:0 0 10px rgba(245,166,35,.28);pointer-events:none;user-select:none;min-width:116px;text-align:center}
+@media(max-width:700px){.agentic-mascot{top:12px;right:14px;padding:7px 9px;font-size:11px;opacity:.88}}
+@media(prefers-reduced-motion:reduce){.agentic-mascot{animation:none}}
