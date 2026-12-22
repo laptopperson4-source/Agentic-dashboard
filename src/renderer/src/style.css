@@ -34,12 +34,12 @@ body{background:#11151C}
 @media(max-width:700px){.mascot-pixels{grid-template-columns:repeat(18,5px);grid-auto-rows:5px}.mascot-pixels i{width:5px;height:5px}.mascot-bubble{max-width:190px;font-size:10px}}
 @media(prefers-reduced-motion:reduce){.agentic-mascot,.mascot-pixels,.mascot-bubble{animation:none!important;transition:none!important}}
 
-/* Independent pupils let the mascot visibly look toward the real mouse pointer. */
+/* Pip's complete cream eye shapes track the pointer. */
 .mascot-pixels{position:relative}
 .mascot-eyes{position:absolute;inset:0;pointer-events:none}
-.mascot-eyes i{position:absolute;left:48px;top:43px;width:2px;height:2px;background:#8A4B18;transform:translate(0,0);will-change:transform}
-.mascot-eyes i+ i{left:83px}
+.mascot-eye{position:absolute;left:42px;top:35px;width:14px;height:14px;background:#FFF0C2;image-rendering:pixelated;transform:translate(0,0);will-change:transform}
+.mascot-eye+.mascot-eye{left:77px}
 @media(max-width:700px){
-  .mascot-eyes i{left:34px;top:31px;width:2px;height:2px}
-  .mascot-eyes i+i{left:59px}
+  .mascot-eye{left:30px;top:25px;width:10px;height:10px}
+  .mascot-eye+.mascot-eye{left:55px}
 }
