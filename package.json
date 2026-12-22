@@ -11,7 +11,7 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "agentic": "tsx cli/agentic.ts",
-    "postinstall": "node scripts/install-video-tools.mjs",
+    "postinstall": "node scripts/install-agentic-dependencies.mjs",
     "test": "node --check scripts/install-video-tools.mjs && tsx --test src/shared/logic.test.ts server/project-executor.test.ts server/vault.test.ts server/web.test.ts server/media-perception.test.ts server/video-source.test.ts server/video-toolchain.test.ts server/providers.test.ts server/collaboration.test.ts server/model-routing.test.ts",
     "terminal:dev": "electron-vite dev",
     "terminal:build": "electron-vite build",
