@@ -79,7 +79,16 @@ prompt.addEventListener('keydown', (event) => {
 send.addEventListener('click', () => {
   // The conversation/runtime bridge is intentionally not wired in this UI milestone.
 });
-void window.agenticTerminal.getShells().then((shells) => {
+const terminalBridge = window.agenticTerminal;
+if (!terminalBridge || typeof terminalBridge.getShells !== 'function') {
+  workspaceLabel.textContent = 'Terminal bridge unavailable';
+  footerWorkspace.textContent = 'Preload failed to initialize · rebuild Agentic Terminal';
+  const warning = document.createElement('div');
+  warning.style.cssText = 'margin:16px auto;padding:12px 16px;max-width:590px;border:1px solid #704747;border-radius:8px;background:#291b1d;color:#ffb8b8;font:12px/1.5 "Segoe UI",sans-serif';
+  warning.textContent = 'The Agentic preload bridge did not initialize. The terminal interface loaded, but secure communication with the desktop process is unavailable.';
+  document.querySelector('#conversation')?.append(warning);
+} else {
+  void terminalBridge.getShells().then((shells) => {
   const preferred = shells.find((shell) => shell.id === 'pwsh')
     ?? shells.find((shell) => shell.id === 'powershell')
     ?? shells[0];
@@ -93,4 +102,5 @@ void window.agenticTerminal.getShells().then((shells) => {
 }).catch(() => {
   workspaceLabel.textContent = 'Workspace session';
   footerWorkspace.textContent = 'Agentic terminal';
-});
+  });
+}
