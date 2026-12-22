@@ -200,7 +200,7 @@ export default function App() {
           onOpenSetup={() => setBypassSetupPreview(false)}
         />
       )}
-      {activeSection === 'donate' && <DonateView />}
+      {activeSection === 'donate' && <DonateView snapshot={snapshot} />}
     </AppShell>
   );
 }
