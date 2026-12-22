@@ -42,7 +42,7 @@ function ensureDirectory(directory: string): void {
 function ensureGitIgnored(projectRoot: string): void {
   const ignorePath = path.join(projectRoot, '.gitignore');
   const existing = fs.existsSync(ignorePath) ? fs.readFileSync(ignorePath, 'utf8') : '';
-  if (/^\\.agentic\\/?\\s*$/m.test(existing)) return;
+  if (/^\.agentic\/?\s*$/m.test(existing)) return;
   const prefix = existing.length === 0 || existing.endsWith('\n') ? '' : '\n';
   fs.writeFileSync(ignorePath, prefix + '.agentic/\n', 'utf8');
 }
