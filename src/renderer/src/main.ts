@@ -1,6 +1,7 @@
 import './style.css';
 import '@xterm/xterm/css/xterm.css';
 import { Terminal } from '@xterm/xterm';
+import { parseAddressedChatInput } from '../../shared/terminal-chat.ts';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 
@@ -307,9 +308,9 @@ function printCommandError(error: unknown): void {
 }
 function currentSnapshot(): AgentActivitySnapshot { return lastAgentSnapshot ?? {}; }
 async function runSlashCommand(raw: string): Promise<void> {
-  const addressed = raw.trim().match(/^@([^\s]+)\s+([\s\S]+)$/);
+  const addressed = parseAddressedChatInput(raw);
   if (addressed) {
-    await runSlashCommand('/chat ' + addressed[1] + ' ' + addressed[2].trim());
+    await runSlashCommand('/chat ' + addressed.agentId + ' ' + addressed.message);
     return;
   }
   if (raw.trim().startsWith('@')) {
@@ -493,6 +494,7 @@ function handleTerminalInput(data: string): void {
         bridge?.write('main', '\r');
       } else if (char === '\x7f' || char === '\b') {
         if (slashBuffer.length > 1) { slashBuffer = slashBuffer.slice(0, -1); terminal.write('\b \b'); }
+        else { slashBuffer = null; terminal.write('\b \b'); }
       } else if (char >= ' ' && char !== '\x7f') {
         slashBuffer += char;
         terminal.write(char);
