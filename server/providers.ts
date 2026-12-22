@@ -408,6 +408,7 @@ export async function runAudioTranscriptionCall(params: {
   mimeType: string;
   allowLoopback: boolean;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }): Promise<ProviderCompletionResult> {
   const checked = validateProviderBaseUrl(params.baseUrl, { allowLoopback: params.allowLoopback });
   if (!checked.valid) {
