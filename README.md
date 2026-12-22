@@ -4,7 +4,7 @@ Agentic Systems is a local-first multi-agent development workspace with a browse
 
 ## Requirements
 
-- Node.js 22 or later
+- Node.js 22.12+ or later
 - npm
 - Git (required for Git-backed skill imports and Git project commands)
 - Video tools are installed automatically with the CLI; no separate Python, FFmpeg, FFprobe or yt-dlp installation is required
@@ -84,7 +84,7 @@ For higher-relevance agent research, set `TAVILY_API_KEY` in the project-root `.
 
 Agent tasks can use the same research pipeline directly: search the public web, open public HTTPS source pages, and watch online videos. For `watch_video`, Agentic uses the local `yt-dlp` executable to retrieve a supported public video, then FFmpeg/FFprobe extract up to 12 timestamped frames across the full clip and up to 20 minutes of mono audio. A configured vision-capable model analyzes the frames; a configured transcription model such as Whisper transcribes the audio. Gemini is not required.
 
-The initial source allowlist includes YouTube, Vimeo, Dailymotion, Twitch, TikTok, Instagram, Facebook, X, Reddit, Streamable and Bilibili. Processing is bounded to videos up to 20 minutes and 150 MB. Videos requiring sign-in, DRM, or access-control circumvention are not supported. The downloaded yt-dlp standalone binaries include the EJS challenge scripts and Agentic configures them to use its existing Node.js 22 runtime; Python is not required. FFmpeg/FFprobe are LGPL-only builds, and their license and build-provenance files are retained alongside the installed binaries. The Linux builds are static to avoid additional system package requirements. Only retrieve and process videos where you have the right and the platform permits it; Agentic does not bypass access controls.
+The initial source allowlist includes YouTube, Vimeo, Dailymotion, Twitch, TikTok, Instagram, Facebook, X, Reddit, Streamable and Bilibili. Processing is bounded to videos up to 20 minutes and 150 MB. Videos requiring sign-in, DRM, or access-control circumvention are not supported. The downloaded yt-dlp standalone binaries include the EJS challenge scripts and Agentic configures them to use its existing Node.js 22.12+ runtime; Python is not required. FFmpeg/FFprobe are LGPL-only builds, and their license and build-provenance files are retained alongside the installed binaries. The Linux builds are static to avoid additional system package requirements. Only retrieve and process videos where you have the right and the platform permits it; Agentic does not bypass access controls.
 
 ### Automatically installed video tools and notices
 
