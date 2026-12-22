@@ -167,8 +167,10 @@ export function normalizeCoordinatorPlan(items: CoordinatorPlanEntry[]): Normali
 
 export function validateCoordinatorDelegation(tasks: TaskRecord[], coordinatorTaskId: string): string | null {
   const delegated = tasks.filter((task) => task.parentTaskId === coordinatorTaskId && !isCoordinatorSynthesisTitle(task.title));
-  if (delegated.length === 0) return 'Coordinator must delegate at least one specialist task before finalizing.';
-  if (delegated.length >= 2 && !delegated.some((task) => task.useHelperPool === true)) {
+  const specialistTasks = delegated.filter((task) => task.useHelperPool !== true);
+  const helperTasks = delegated.filter((task) => task.useHelperPool === true);
+  if (specialistTasks.length === 0) return 'Coordinator must delegate at least one specialist task before finalizing.';
+  if (specialistTasks.length >= 2 && helperTasks.length === 0) {
     return 'Coordinator must delegate an independent Helper-pool cross-check for a multi-workstream objective before finalizing.';
   }
   return null;
