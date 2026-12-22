@@ -88,12 +88,15 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     res.end(JSON.stringify({ error: 'Mock provider route not found.' }));
   });
   const providerPort = await listen(provider);
+  let serverOutput = '';
   const child = spawn(process.execPath, [tsxCli, serverEntry], {
     cwd: root,
     env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', NODE_ENV: 'development', AGENTIC_NO_AUTOSTART: '1' },
-    stdio: 'ignore',
+    stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
+  child.stdout?.on('data', (chunk) => { serverOutput = (serverOutput + String(chunk)).slice(-8000); });
+  child.stderr?.on('data', (chunk) => { serverOutput = (serverOutput + String(chunk)).slice(-8000); });
 
   const request = async (route: string, method = 'GET', body?: unknown) => {
     const response = await fetch(baseUrl + route, {
@@ -192,7 +195,10 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
         if (task?.status === 'completed' || task?.status === 'failed') return { task, state: latest.payload };
         await new Promise((resolve) => setTimeout(resolve, 200));
       }
-      throw new Error('Provider-backed Agentic task did not reach a terminal state.');
+      const latest = await request('/api/state');
+      const stuckTask = latest.payload?.tasks?.find((item: { id: string }) => item.id === taskId);
+      const stuckAgent = latest.payload?.agents?.find((item: { id: string }) => item.id === agentId);
+      throw new Error('Provider-backed Agentic task did not reach a terminal state: ' + JSON.stringify({ task: stuckTask, agent: stuckAgent, models: latest.payload?.models, credentials: latest.payload?.credentials, logs: latest.payload?.agentLogs?.slice(-12), serverOutput }));
     })();
     assert.equal(completed.task?.status, 'completed', completed.task?.lastError ?? 'Task did not complete.');
     assert.equal(fs.readFileSync(path.join(root, 'runtime-integration-output.txt'), 'utf8'), 'written by the real Agentic runtime');
