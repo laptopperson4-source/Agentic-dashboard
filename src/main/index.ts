@@ -6,6 +6,8 @@ import os from 'node:os';
 import * as pty from '@seydx/node-pty';
 import type { IPty } from '@seydx/node-pty';
 
+process.env.AGENTIC_TERMINAL_SESSION = '1';
+
 type ShellDefinition = { id: string; label: string; executable: string; args: string[] };
 let windowRef: BrowserWindow | null = null;
 const terminalProcesses = new Map<string, IPty>();
