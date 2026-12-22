@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  acknowledgeAgentMessage,
   canAcquireWorkspaceLock,
   canAcquireWorkspaceMutationLease,
   canWriteWithWorkspaceLease,
@@ -8,6 +9,7 @@ import {
   evaluateTaskDependencies,
   getRetryBudget,
   getDispatchWaitReason,
+  markAgentMessagesDelivered,
   normalizeWorkspaceLockPath,
   isHelperCrossCheckTitle,
   isCoordinatorSynthesisTitle,
@@ -198,4 +200,32 @@ test('terminal conversation messages stay isolated from objective-scoped collabo
   ];
   assert.deepEqual(visibleAgentMessages(terminalMessages, null, 'agent-a'), []);
   assert.deepEqual(visibleAgentMessages(terminalMessages, 'objective-1', 'agent-a'), []);
+});
+
+
+test('direct messages move from pending to delivered only for their intended recipient', () => {
+  const messages: AgentMessageRecord[] = [
+    { id: 'direct-1', objectiveId: 'obj-1', taskId: 'task-a', fromAgentId: 'agent-a', toAgentId: 'agent-b', kind: 'finding', content: 'Use the shared API contract.', createdAt: '2026-01-01T00:00:00Z' },
+    { id: 'direct-2', objectiveId: 'obj-1', taskId: 'task-a', fromAgentId: 'agent-a', toAgentId: 'agent-c', kind: 'finding', content: 'Private to C.', createdAt: '2026-01-01T00:00:01Z' },
+    { id: 'broadcast', objectiveId: 'obj-1', taskId: 'task-a', fromAgentId: 'agent-a', toAgentId: null, kind: 'status', content: 'Shared status.', createdAt: '2026-01-01T00:00:02Z' },
+  ];
+  assert.deepEqual(markAgentMessagesDelivered(messages, 'agent-b', '2026-01-01T00:00:03Z'), ['direct-1']);
+  assert.equal(messages[0].deliveryStatus, 'delivered');
+  assert.equal(messages[0].deliveredAt, '2026-01-01T00:00:03Z');
+  assert.equal(messages[1].deliveryStatus, undefined);
+  assert.deepEqual(markAgentMessagesDelivered(messages, 'agent-b', '2026-01-01T00:00:04Z'), []);
+});
+
+test('only the addressed agent can acknowledge a direct message and acknowledgement is idempotent', () => {
+  const messages: AgentMessageRecord[] = [
+    { id: 'direct-1', objectiveId: 'obj-1', taskId: 'task-a', fromAgentId: 'agent-a', toAgentId: 'agent-b', kind: 'finding', content: 'Use the shared API contract.', createdAt: '2026-01-01T00:00:00Z' },
+  ];
+  assert.equal(acknowledgeAgentMessage(messages, 'direct-1', 'agent-c', '2026-01-01T00:00:02Z'), false);
+  assert.equal(acknowledgeAgentMessage(messages, 'missing', 'agent-b', '2026-01-01T00:00:02Z'), false);
+  assert.equal(acknowledgeAgentMessage(messages, 'direct-1', 'agent-b', '2026-01-01T00:00:02Z'), true);
+  assert.equal(messages[0].deliveryStatus, 'acknowledged');
+  assert.equal(messages[0].deliveredAt, '2026-01-01T00:00:02Z');
+  assert.equal(messages[0].acknowledgedAt, '2026-01-01T00:00:02Z');
+  assert.equal(acknowledgeAgentMessage(messages, 'direct-1', 'agent-b', '2026-01-01T00:00:03Z'), true);
+  assert.equal(messages[0].acknowledgedAt, '2026-01-01T00:00:02Z');
 });

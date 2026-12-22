@@ -347,6 +347,10 @@ export interface AgentMessageRecord {
   kind: 'finding' | 'delegation' | 'question' | 'answer' | 'result' | 'status' | 'system';
   content: string;
   createdAt: string;
+  /** Direct-message delivery state; legacy persisted records default to pending. */
+  deliveryStatus?: 'pending' | 'delivered' | 'acknowledged';
+  deliveredAt?: string | null;
+  acknowledgedAt?: string | null;
 }
 
 export interface WorkspaceFileLock {

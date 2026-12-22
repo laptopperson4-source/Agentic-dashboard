@@ -54,6 +54,31 @@ export function visibleAgentMessages(
     .slice(0, Math.max(0, Math.min(200, limit)));
 }
 
+/** Mark direct messages delivered only when their intended recipient receives them. */
+export function markAgentMessagesDelivered(messages: AgentMessageRecord[], recipientAgentId: string, deliveredAt: string): string[] {
+  if (!recipientAgentId) return [];
+  const delivered: string[] = [];
+  for (const message of messages) {
+    if (message.toAgentId !== recipientAgentId || (message.deliveryStatus ?? 'pending') !== 'pending') continue;
+    message.deliveryStatus = 'delivered';
+    message.deliveredAt = deliveredAt;
+    delivered.push(message.id);
+  }
+  return delivered;
+}
+
+/** Only the addressed recipient may acknowledge a direct message. */
+export function acknowledgeAgentMessage(messages: AgentMessageRecord[], messageId: string, recipientAgentId: string, acknowledgedAt: string): boolean {
+  const message = messages.find((item) => item.id === messageId);
+  if (!message || !recipientAgentId || message.toAgentId !== recipientAgentId) return false;
+  if (message.deliveryStatus !== 'acknowledged') {
+    message.deliveryStatus = 'acknowledged';
+    message.deliveredAt ??= acknowledgedAt;
+    message.acknowledgedAt = acknowledgedAt;
+  }
+  return true;
+}
+
 export function evaluateTaskDependencies(
   task: TaskRecord,
   tasks: TaskRecord[],
