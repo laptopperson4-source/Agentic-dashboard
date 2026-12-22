@@ -96,7 +96,7 @@ export async function launchDesktopTerminal(): Promise<void> {
   const workspace = process.cwd();
   const env = { ...process.env, AGENTIC_WORKDIR: workspace };
   const dashboardUrl = await ensureDashboardServer(env);
-  const launchEnv = { ...env, AGENTIC_DASHBOARD_URL: dashboardUrl };
+  const launchEnv = { ...env, AGENTIC_DASHBOARD_URL: dashboardUrl, AGENTIC_TERMINAL_SESSION: '1' };
   const builtMain = path.join(appRoot, 'out', 'main', 'index.js');
 
   await ensureElectronBinary();
