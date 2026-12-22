@@ -194,34 +194,16 @@ function consumeAgentActivity(value: unknown): void {
   renderAgentStatus(snapshot);
 }
 
-function positionMascot(clientX?: number, clientY?: number): void {
-  const stage = terminalElement.parentElement;
-  if (!stage) return;
-  const rect = stage.getBoundingClientRect();
-  const pointerX = clientX ?? pointerPosition?.x ?? rect.left + rect.width * 0.72;
-  const pointerY = clientY ?? pointerPosition?.y ?? rect.top + rect.height * 0.55;
-  pointerPosition = { x: pointerX, y: pointerY };
-
-  const mascotWidth = mascot.offsetWidth || 126;
-  const mascotHeight = mascot.offsetHeight || 112;
-  // Keep the character just down/right of the pointer so it never sits directly under it.
-  let left = pointerX - rect.left + 22;
-  let top = pointerY - rect.top + 18;
-  if (left + mascotWidth > rect.width - 8) left = pointerX - rect.left - mascotWidth - 18;
-  if (top + mascotHeight > rect.height - 8) top = pointerY - rect.top - mascotHeight - 18;
-  left = Math.max(4, Math.min(left, rect.width - mascotWidth - 4));
-  top = Math.max(4, Math.min(top, rect.height - mascotHeight - 4));
-  mascot.style.left = left + 'px';
-  mascot.style.top = top + 'px';
-
-  // The pupils look toward the real pointer, including when the mascot is clamped at an edge.
-  const mascotCenterX = rect.left + left + mascotWidth / 2;
-  const mascotCenterY = rect.top + top + 43;
-  const dx = pointerX - mascotCenterX;
-  const dy = pointerY - mascotCenterY;
+function updatePipEyes(clientX: number, clientY: number): void {
+  const face = pixelCanvas.getBoundingClientRect();
+  const eyeCenterX = face.left + face.width * (65.5 / 126);
+  const eyeCenterY = face.top + face.height * (43.5 / 112);
+  const dx = clientX - eyeCenterX;
+  const dy = clientY - eyeCenterY;
   const length = Math.max(1, Math.hypot(dx, dy));
-  const pupilX = Math.max(-2.5, Math.min(2.5, (dx / length) * 3.2));
-  const pupilY = Math.max(-2, Math.min(2, (dy / length) * 2.8));
+  // Keep the tiny pixel pupils inside the cream eye pixels; Pip himself stays still.
+  const pupilX = Math.max(-1.2, Math.min(1.2, (dx / length) * 1.6));
+  const pupilY = Math.max(-1.0, Math.min(1.0, (dy / length) * 1.3));
   for (const pupil of pupils) {
     pupil.style.transform = `translate(${pupilX}px, ${pupilY}px)`;
   }
@@ -260,7 +242,6 @@ function fitTerminal(): void {
   try {
     fit.fit();
     bridge?.resize(terminal.cols, terminal.rows);
-    positionMascot();
   } catch { /* Wait until the window has completed layout. */ }
 }
 
@@ -291,20 +272,17 @@ terminal.onData((data) => {
   if (/[\x20-\x7E\b\t\r]/.test(data)) setReading(true);
 });
 const stageElement = terminalElement.parentElement!;
-const onPointerMove = (event: PointerEvent) => positionMascot(event.clientX, event.clientY);
-const onWindowResize = () => positionMascot();
+const onPointerMove = (event: PointerEvent) => updatePipEyes(event.clientX, event.clientY);
 stageElement.addEventListener('pointermove', onPointerMove);
-window.addEventListener('resize', onWindowResize);
-disposeAgentActivity = bridge?.onAgentActivity((snapshot) => { consumeAgentActivity(snapshot); positionMascot(); });
-void bridge?.getAgentActivity().then((snapshot) => { if (snapshot) consumeAgentActivity(snapshot); positionMascot(); }).catch(() => {});
-terminal.onResize(({ cols, rows }) => { bridge?.resize(cols, rows); positionMascot(); });
+disposeAgentActivity = bridge?.onAgentActivity((snapshot) => consumeAgentActivity(snapshot));
+void bridge?.getAgentActivity().then((snapshot) => { if (snapshot) consumeAgentActivity(snapshot); }).catch(() => {});
+terminal.onResize(({ cols, rows }) => { bridge?.resize(cols, rows); });
 
 const resizeObserver = new ResizeObserver(() => fitTerminal());
 resizeObserver.observe(terminalElement);
 window.addEventListener('beforeunload', () => {
   resizeObserver.disconnect();
   stageElement.removeEventListener('pointermove', onPointerMove);
-  window.removeEventListener('resize', onWindowResize);
   if (speechTimer !== undefined) window.clearTimeout(speechTimer);
   disposeAgentActivity?.();
   if (typingTimer !== undefined) window.clearTimeout(typingTimer);
