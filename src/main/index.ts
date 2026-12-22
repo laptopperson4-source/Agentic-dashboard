@@ -1,0 +1,97 @@
+import { app, BrowserWindow, ipcMain } from 'electron';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import pty, { type IPty } from 'node-pty';
+
+type ShellDefinition = { id: string; label: string; executable: string; args: string[] };
+let windowRef: BrowserWindow | null = null;
+let terminalProcess: IPty | null = null;
+
+function isAvailable(executable: string): boolean {
+  const lookup = spawnSync(process.platform === 'win32' ? 'where.exe' : 'which', [executable], {
+    encoding: 'utf8', windowsHide: true,
+  });
+  return lookup.status === 0 && Boolean(lookup.stdout?.trim());
+}
+
+function getShells(): ShellDefinition[] {
+  const candidates: ShellDefinition[] = process.platform === 'win32'
+    ? [
+        { id: 'pwsh', label: 'PowerShell 7', executable: 'pwsh.exe', args: ['-NoLogo'] },
+        { id: 'powershell', label: 'Windows PowerShell', executable: 'powershell.exe', args: ['-NoLogo'] },
+        { id: 'cmd', label: 'Command Prompt', executable: 'cmd.exe', args: [] },
+        { id: 'git-bash', label: 'Git Bash', executable: 'bash.exe', args: ['--login', '-i'] },
+        { id: 'wsl', label: 'Windows Subsystem for Linux', executable: 'wsl.exe', args: [] },
+      ]
+    : [
+        { id: 'bash', label: 'Bash', executable: 'bash', args: ['--login', '-i'] },
+        { id: 'zsh', label: 'Zsh', executable: 'zsh', args: ['-l'] },
+        { id: 'fish', label: 'Fish', executable: 'fish', args: ['-l'] },
+        { id: 'sh', label: 'POSIX shell', executable: 'sh', args: [] },
+      ];
+  return candidates.filter((shell) => isAvailable(shell.executable));
+}
+
+function getInitialDirectory(): string {
+  const requested = process.env.AGENTIC_WORKDIR;
+  const candidate = requested ? path.resolve(requested) : app.getPath('home');
+  return fs.existsSync(candidate) && fs.statSync(candidate).isDirectory() ? candidate : os.homedir();
+}
+
+function stopTerminal(): void {
+  if (!terminalProcess) return;
+  try { terminalProcess.kill(); } finally { terminalProcess = null; }
+}
+
+function createWindow(): void {
+  windowRef = new BrowserWindow({
+    width: 1360, height: 860, minWidth: 820, minHeight: 560,
+    title: 'Agentic Terminal', backgroundColor: '#101116', autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.js'),
+      contextIsolation: true, nodeIntegration: false, sandbox: true,
+    },
+  });
+  if (process.env.ELECTRON_RENDERER_URL) void windowRef.loadURL(process.env.ELECTRON_RENDERER_URL);
+  else void windowRef.loadFile(path.join(__dirname, '../renderer/index.html'));
+  windowRef.on('closed', () => { stopTerminal(); windowRef = null; });
+}
+
+ipcMain.handle('terminal:shells', () => getShells());
+ipcMain.handle('terminal:start', (_event, shellId: string, cols: number, rows: number) => {
+  const shell = getShells().find((item) => item.id === shellId);
+  if (!shell) throw new Error('The selected shell is not available on this device.');
+  stopTerminal();
+  const cwd = getInitialDirectory();
+  terminalProcess = pty.spawn(shell.executable, shell.args, {
+    name: 'xterm-256color',
+    cols: Math.max(20, Math.min(500, Math.floor(cols || 100))),
+    rows: Math.max(5, Math.min(300, Math.floor(rows || 30))),
+    cwd,
+    env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' } as Record<string, string>,
+    useConpty: process.platform === 'win32',
+  });
+  terminalProcess.onData((data) => windowRef?.webContents.send('terminal:data', data));
+  terminalProcess.onExit(({ exitCode, signal }) => {
+    windowRef?.webContents.send('terminal:exit', { exitCode, signal });
+    terminalProcess = null;
+  });
+  return { shell: shell.id, cwd };
+});
+ipcMain.on('terminal:write', (_event, data: string) => {
+  if (typeof data === 'string' && terminalProcess) terminalProcess.write(data);
+});
+ipcMain.on('terminal:resize', (_event, cols: number, rows: number) => {
+  if (!terminalProcess) return;
+  terminalProcess.resize(Math.max(20, Math.min(500, Math.floor(cols || 100))), Math.max(5, Math.min(300, Math.floor(rows || 30))));
+});
+ipcMain.on('terminal:kill', () => stopTerminal());
+
+app.whenReady().then(() => {
+  createWindow();
+  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+});
+app.on('before-quit', stopTerminal);
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
