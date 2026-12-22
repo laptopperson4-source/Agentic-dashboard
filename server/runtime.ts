@@ -170,7 +170,7 @@ class AgentRuntime {
   private lastTick = 0;
   private approvalWaiters = new Map<string, (decision: 'approved' | 'denied') => void>();
   private dispatchPaused = false;
-  private pendingTerminalInstructions = new Map<string, string[]>();
+  private pendingTerminalInstructions = new Map<string, Array<{ taskId: string; message: string }>>();
 
   queueTerminalInstruction(agentId: string, message: string): { queued: boolean; agentName?: string; message?: string } {
     const agent = store.getState().agents.find((item) => item.id === agentId);
@@ -180,7 +180,7 @@ class AgentRuntime {
     }
     const queue = this.pendingTerminalInstructions.get(agentId) ?? [];
     if (queue.length >= 8) return { queued: false, message: 'This agent already has eight queued terminal directives. Wait for its next step before adding more.' };
-    queue.push(message.slice(0, 12000));
+    queue.push({ taskId: agent.currentTaskId, message: message.slice(0, 12000) });
     this.pendingTerminalInstructions.set(agentId, queue);
     store.recordAgentLog({ agentId, taskId: agent.currentTaskId, kind: 'system', summary: 'Terminal directive queued for next model turn', content: message.slice(0, 2000) });
     store.recordActivity({ type: 'agent.updated', summary: 'Terminal directive queued for ' + agent.name, detail: 'Will be applied at the next model-turn boundary.', agentId, taskId: agent.currentTaskId });
@@ -192,8 +192,11 @@ class AgentRuntime {
     const queue = this.pendingTerminalInstructions.get(agentId);
     if (!queue?.length) return;
     this.pendingTerminalInstructions.delete(agentId);
-    messages.push({ role: 'user', content: 'USER DIRECTIVE(S) FROM AGENTIC COMMS — incorporate these into your next actions while preserving your assigned role, safety rules and project permissions:\n' + queue.map((item, index) => (index + 1) + '. ' + item).join('\n') + '\nAcknowledge the context update in your next concise status/tool step.' });
     const agent = store.getState().agents.find((item) => item.id === agentId);
+    const currentTaskId = agent?.currentTaskId;
+    const applicable = queue.filter((item) => item.taskId === currentTaskId);
+    if (!applicable.length) return;
+    messages.push({ role: 'user', content: 'USER DIRECTIVE(S) FROM AGENTIC COMMS — incorporate these into your next actions while preserving your assigned role, safety rules and project permissions:\n' + applicable.map((item, index) => (index + 1) + '. ' + item.message).join('\n') + '\nAcknowledge the context update in your next concise status/tool step.' });
     if (agent) {
       store.recordAgentLog({ agentId, taskId: agent.currentTaskId, kind: 'system', summary: 'Context updated from chat' });
       store.commit();
