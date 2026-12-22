@@ -48,7 +48,7 @@ const eyes = document.createElement('div');
 eyes.className = 'mascot-eyes';
 eyes.innerHTML = '<i></i><i></i>';
 pixelCanvas.append(eyes);
-const pupils = Array.from(eyes.querySelectorAll<HTMLElement>('i'));
+const eyeShapes = Array.from(eyes.querySelectorAll<HTMLElement>('.mascot-eye'));
 let pointerPosition: { x: number; y: number } | null = null;
 const spriteFrames = [
   [
@@ -74,7 +74,7 @@ function drawMascot(frame: number): void {
   for (const row of spriteFrames[frame]) {
     for (const pixel of row.padEnd(18, '.').slice(0, 18)) {
       const cell = document.createElement('i');
-      if (pixel !== '.') cell.className = pixelColours[pixel] ?? '';
+      if (pixel !== '.' && pixel !== 'W') cell.className = pixelColours[pixel] ?? '';
       pixelCanvas.append(cell);
     }
   }
@@ -96,6 +96,7 @@ terminal.open(terminalElement);
 
 const bridge = window.agenticTerminal;
 type AgentActivitySnapshot = {
+  pendingApprovals?: Array<{ id: string; summary: string; target?: string; reason?: string; agentName?: string; status: string }>;
   agents?: Array<{ id: string; name: string; status: string; lastAction?: string; currentTaskId?: string | null }>;
   tasks?: Array<{ id: string; title: string; status: string }>;
   agentLogs?: Array<{ id: string; agentId: string; kind: string; summary: string; content?: string | null }>;
@@ -197,16 +198,13 @@ function consumeAgentActivity(value: unknown): void {
 function updatePipEyes(clientX: number, clientY: number): void {
   const face = pixelCanvas.getBoundingClientRect();
   const eyeCenterX = face.left + face.width * (65.5 / 126);
-  const eyeCenterY = face.top + face.height * (43.5 / 112);
+  const eyeCenterY = face.top + face.height * (42 / 112);
   const dx = clientX - eyeCenterX;
   const dy = clientY - eyeCenterY;
   const length = Math.max(1, Math.hypot(dx, dy));
-  // Keep the tiny pixel pupils inside the cream eye pixels; Pip himself stays still.
-  const pupilX = Math.max(-1.2, Math.min(1.2, (dx / length) * 1.6));
-  const pupilY = Math.max(-1.0, Math.min(1.0, (dy / length) * 1.3));
-  for (const pupil of pupils) {
-    pupil.style.transform = `translate(${pupilX}px, ${pupilY}px)`;
-  }
+  const eyeX = Math.max(-2.2, Math.min(2.2, (dx / length) * 2.6));
+  const eyeY = Math.max(-1.8, Math.min(1.8, (dy / length) * 2.1));
+  for (const eye of eyeShapes) eye.style.transform = `translate(${eyeX}px, ${eyeY}px)`;
 }
 
 function setReading(active: boolean): void {
@@ -267,10 +265,125 @@ async function startShell(shellId: string): Promise<void> {
   }
 }
 
-terminal.onData((data) => {
-  bridge?.write(data);
-  if (/[\x20-\x7E\b\t\r]/.test(data)) setReading(true);
-});
+let slashBuffer: string | null = null;
+let commandBusy = false;
+function printLine(value = ''): void { terminal.writeln(value); }
+function printCommandError(error: unknown): void {
+  printLine('\x1b[38;2;255;92;103m[Agentic] ' + (error instanceof Error ? error.message : String(error)) + '\x1b[0m');
+}
+function currentSnapshot(): AgentActivitySnapshot { return lastAgentSnapshot ?? {}; }
+async function runSlashCommand(raw: string): Promise<void> {
+  const [command, ...parts] = raw.trim().split(/\s+/);
+  const args = parts.join(' ').trim();
+  const snapshot = currentSnapshot();
+  const agents = Array.isArray(snapshot.agents) ? snapshot.agents : [];
+  const tasks = Array.isArray(snapshot.tasks) ? snapshot.tasks : [];
+  try {
+    switch ((command || '').toLowerCase()) {
+      case '/help':
+        printLine('\x1b[38;2;245;166;35mAgentic terminal commands\x1b[0m');
+        printLine('  /agents              List agents, roles and live states');
+        printLine('  /status              Show task and agent status');
+        printLine('  /logs [count]        Show recent agent activity');
+        printLine('  /approvals           List pending safety approvals');
+        printLine('  /approve <id>        Approve a pending action');
+        printLine('  /deny <id>           Deny a pending action');
+        printLine('  /pause               Pause dispatch of queued tasks');
+        printLine('  /resume              Resume queued-task dispatch');
+        printLine('  /stop                Explain current interruption limits');
+        printLine('  /inject <message>    Not available until live-turn injection is implemented');
+        printLine('  Other input is sent to the real system shell.');
+        break;
+      case '/agents':
+        if (!agents.length) { printLine('No agents are currently registered.'); break; }
+        printLine('\x1b[38;2;245;166;35mAGENTS\x1b[0m');
+        for (const agent of agents) printLine('  ' + agent.name + ' [' + agent.role + ']  ' + agent.status + (agent.lastAction ? ' · ' + agent.lastAction : ''));
+        break;
+      case '/status': {
+        const activeAgents = agents.filter((agent) => !['idle','offline','retiring'].includes(agent.status)).length;
+        const activeTasks = tasks.filter((task) => task.status === 'in-progress').length;
+        const queuedTasks = tasks.filter((task) => task.status === 'queued').length;
+        printLine('\x1b[38;2;245;166;35mSESSION STATUS\x1b[0m');
+        printLine('  Agents: ' + activeAgents + ' active / ' + agents.length + ' registered');
+        printLine('  Tasks:  ' + activeTasks + ' running · ' + queuedTasks + ' queued · ' + tasks.filter((task) => task.status === 'completed').length + ' completed · ' + tasks.filter((task) => task.status === 'failed').length + ' failed');
+        const runtime = await bridge?.request('/api/runtime');
+        if (runtime && typeof runtime === 'object') printLine('  Dispatch: ' + ((runtime as { dispatchPaused?: boolean }).dispatchPaused ? 'paused' : 'running'));
+        break;
+      }
+      case '/logs': {
+        const count = Math.max(1, Math.min(40, Number(args) || 12));
+        const logs = Array.isArray(snapshot.agentLogs) ? snapshot.agentLogs.slice(-count) : [];
+        if (!logs.length) { printLine('No agent logs are available yet.'); break; }
+        for (const log of logs) printLine('  [' + log.kind + '] ' + log.summary);
+        break;
+      }
+      case '/approvals': {
+        const result = await bridge?.request('/api/approvals');
+        const approvals = result && typeof result === 'object' && Array.isArray((result as { approvals?: unknown[] }).approvals)
+          ? (result as { approvals: Array<{ id: string; summary: string; agentName?: string; target?: string; status: string }> }).approvals : [];
+        const pending = approvals.filter((item) => item.status === 'pending');
+        if (!pending.length) { printLine('No pending approvals.'); break; }
+        printLine('\x1b[38;2;245;166;35mPENDING APPROVALS\x1b[0m');
+        for (const item of pending) printLine('  ' + item.id + ' · ' + (item.agentName || 'Agent') + ' · ' + item.summary + (item.target ? ' · ' + item.target : ''));
+        printLine('Use /approve <id> or /deny <id>.');
+        break;
+      }
+      case '/approve':
+      case '/deny': {
+        if (!args) { printLine('Usage: ' + command + ' <approval-id>'); break; }
+        const result = await bridge?.request('/api/approvals/' + encodeURIComponent(args) + (command === '/approve' ? '/approve' : '/deny'), 'POST');
+        printLine(command === '/approve' ? 'Approval granted: ' + args : 'Approval denied: ' + args);
+        if (result && typeof result === 'object' && 'snapshot' in result) consumeAgentActivity((result as { snapshot: unknown }).snapshot);
+        break;
+      }
+      case '/pause':
+      case '/resume': {
+        const result = await bridge?.request('/api/runtime/' + (command === '/pause' ? 'pause' : 'resume'), 'POST');
+        const paused = Boolean(result && typeof result === 'object' && (result as { dispatchPaused?: boolean }).dispatchPaused);
+        printLine(paused ? 'Queued-task dispatch paused. Already-running provider calls will finish.' : 'Queued-task dispatch resumed.');
+        break;
+      }
+      case '/stop':
+        printLine('Agentic cannot safely interrupt an in-flight provider request yet. Use /pause to prevent new queued tasks from starting.');
+        break;
+      case '/inject':
+        printLine('Live instruction injection is not implemented yet; no message was sent.');
+        break;
+      default:
+        printLine('Unknown Agentic command: ' + command + '. Type /help. Shell commands do not begin with /.');
+    }
+  } catch (error) { printCommandError(error); }
+}
+function handleTerminalInput(data: string): void {
+  for (const char of data) {
+    if (slashBuffer !== null) {
+      if (char === '\r' || char === '\n') {
+        const command = slashBuffer;
+        slashBuffer = null;
+        terminal.write('\r\n');
+        bridge?.write('\r');
+        if (!commandBusy) {
+          commandBusy = true;
+          void runSlashCommand(command).finally(() => { commandBusy = false; terminal.focus(); });
+        } else printLine('[Agentic] Wait for the current Agentic command to finish.');
+      } else if (char === '\x03') {
+        slashBuffer = null;
+        terminal.write('^C\r\n');
+        bridge?.write('\r');
+      } else if (char === '\x7f' || char === '\b') {
+        if (slashBuffer.length > 1) { slashBuffer = slashBuffer.slice(0, -1); terminal.write('\b \b'); }
+      } else if (char >= ' ' && char <= '~') {
+        slashBuffer += char;
+        terminal.write(char);
+      }
+      continue;
+    }
+    if (char === '/') { slashBuffer = '/'; terminal.write('/'); continue; }
+    bridge?.write(char);
+    if (/[\x20-\x7E\b\t\r]/.test(char)) setReading(true);
+  }
+}
+terminal.onData(handleTerminalInput);
 const stageElement = terminalElement.parentElement!;
 const onPointerMove = (event: PointerEvent) => updatePipEyes(event.clientX, event.clientY);
 stageElement.addEventListener('pointermove', onPointerMove);
