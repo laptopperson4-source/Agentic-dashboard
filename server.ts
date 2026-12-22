@@ -1772,7 +1772,7 @@ async function startServer(): Promise<void> {
 
   app.get('/api/terminal/chat/:agentId', (req, res) => {
     if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Terminal history is restricted to local requests.' }); return; }
-    const agentId = getParamId(req);
+    const agentId = req.params.agentId;
     if (!store.getState().agents.some((agent) => agent.id === agentId)) { res.status(404).json({ error: 'Agent not found.' }); return; }
     const messages = store.getState().agentMessages
       .filter((item) => item.objectiveId === null && ((item.fromAgentId === 'terminal:user' && item.toAgentId === agentId) || (item.fromAgentId === agentId && item.toAgentId === 'terminal:user')))
