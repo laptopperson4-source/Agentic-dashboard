@@ -58,7 +58,7 @@ const pipSprite = [
   '.....DDAAAAAAAAADD.....',
   '....DAAAAAAAAAAAAAD....',
   '...DAAAAAAAAAAAAAAAD...',
-  '...DAAGGWWGGWWGGAAAD...',
+  '...DAAGGWWGGGGGGGAAAD...',
   '...DAAAAAAAAAAAAAAAD...',
   '....DAAAAAAAAAAAAAD....',
   '.....DDDDDDDDDDDDD.....',
