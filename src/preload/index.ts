@@ -2,6 +2,12 @@ import { contextBridge, ipcRenderer } from 'electron';
 
 contextBridge.exposeInMainWorld('agenticTerminal', {
   getShells: () => ipcRenderer.invoke('terminal:shells'),
+  getAgentActivity: () => ipcRenderer.invoke('agentic:activity:get'),
+  onAgentActivity: (callback: (snapshot: unknown) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, snapshot: unknown) => callback(snapshot);
+    ipcRenderer.on('agentic:activity', listener);
+    return () => ipcRenderer.removeListener('agentic:activity', listener);
+  },
   start: (shellId: string, cols: number, rows: number) => ipcRenderer.invoke('terminal:start', shellId, cols, rows),
   write: (data: string) => ipcRenderer.send('terminal:write', data),
   resize: (cols: number, rows: number) => ipcRenderer.send('terminal:resize', cols, rows),
@@ -19,6 +25,8 @@ contextBridge.exposeInMainWorld('agenticTerminal', {
 });
 
 export type AgenticTerminalApi = {
+  getAgentActivity(): Promise<unknown>;
+  onAgentActivity(callback: (snapshot: unknown) => void): () => void;
   getShells(): Promise<Array<{ id: string; label: string }>>;
   start(shellId: string, cols: number, rows: number): Promise<{ shell: string; cwd: string }>;
   write(data: string): void;
