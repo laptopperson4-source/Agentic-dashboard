@@ -12,9 +12,9 @@ body{background:#11151C}
 .xterm-selection div{background:#F5A62344!important}
 @media(max-width:700px){.terminal-stage{padding:18px 14px}}
 
-/* Cursor-following pixel companion. No enclosing card or fixed mascot panel. */
+/* Pip stays anchored in the terminal's upper-right corner. */
 .terminal-stage{position:relative}
-.agentic-mascot{position:absolute;left:30px;top:30px;z-index:8;display:flex;flex-direction:column;align-items:center;gap:0;padding:0;margin:0;background:transparent;border:0;border-radius:0;box-shadow:none;pointer-events:none;user-select:none;will-change:left,top;transition:left .07s linear,top .07s linear}
+.agentic-mascot{position:absolute;right:30px;top:28px;z-index:8;display:flex;flex-direction:column;align-items:center;gap:0;padding:0;margin:0;background:transparent;border:0;border-radius:0;box-shadow:none;pointer-events:none;user-select:none;will-change:transform}
 .mascot-pixels{display:grid;grid-template-columns:repeat(18,7px);grid-auto-rows:7px;gap:0;image-rendering:pixelated;filter:drop-shadow(0 3px 5px rgba(245,166,35,.18));}
 .mascot-pixels i{display:block;width:7px;height:7px}
 .pixel-deep{background:#8A4B18}.pixel-amber{background:#F5A623}.pixel-gold{background:#FFD166}.pixel-light{background:#FFF0C2}.pixel-rust{background:#D97732}
@@ -22,12 +22,12 @@ body{background:#11151C}
 .agentic-mascot.is-thinking .mascot-pixels{animation:mascot-think 1.15s ease-in-out infinite}
 .agentic-mascot.is-speaking .mascot-pixels{animation:mascot-speak .22s ease-in-out 4}
 .agentic-mascot.mascot-blink .mascot-pixels{filter:brightness(1.14) drop-shadow(0 3px 5px rgba(245,166,35,.18))}
-.mascot-bubble{position:absolute;bottom:calc(100% + 10px);left:50%;transform:translateX(-50%);max-width:250px;min-width:42px;padding:8px 11px;border:1px solid #46515D;border-radius:11px;background:#1D2530;color:#E5E9F0;font:600 11px/1.35 "Cascadia Code",Consolas,monospace;white-space:normal;overflow-wrap:anywhere;text-align:center;box-shadow:0 5px 18px rgba(0,0,0,.28)}
-.mascot-bubble::after{content:"";position:absolute;left:calc(50% - 6px);top:100%;border:6px solid transparent;border-top-color:#46515D}
+.mascot-bubble{position:absolute;top:calc(100% + 10px);left:50%;transform:translateX(-50%);max-width:250px;min-width:42px;padding:8px 11px;border:1px solid #46515D;border-radius:11px;background:#1D2530;color:#E5E9F0;font:600 11px/1.35 "Cascadia Code",Consolas,monospace;white-space:normal;overflow-wrap:anywhere;text-align:center;box-shadow:0 5px 18px rgba(0,0,0,.28)}
+.mascot-bubble::after{content:"";position:absolute;left:calc(50% - 6px);bottom:100%;border:6px solid transparent;border-bottom-color:#46515D}
 .agentic-mascot.is-thinking .mascot-bubble,.agentic-mascot.is-waiting .mascot-bubble{min-width:68px;white-space:nowrap}
 .agentic-mascot.is-thinking .mascot-bubble::before{content:"";display:inline-block;width:5px;height:5px;margin-right:5px;border-radius:50%;background:#F5A623;box-shadow:9px 0 #FFD166,18px 0 #FFB84D;animation:thinking-dots .9s ease-in-out infinite alternate}
 .agentic-mascot.is-speaking .mascot-bubble{border-color:#F5A623;background:#27313D;color:#FFF0C2}
-.agentic-mascot.is-speaking .mascot-bubble::after{border-top-color:#F5A623}
+.agentic-mascot.is-speaking .mascot-bubble::after{border-bottom-color:#F5A623}
 @keyframes mascot-think{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
 @keyframes mascot-speak{0%,100%{transform:scaleY(1)}50%{transform:scaleY(.94)}}
 @keyframes thinking-dots{from{opacity:.45;transform:translateY(0)}to{opacity:1;transform:translateY(-2px)}}
@@ -37,9 +37,9 @@ body{background:#11151C}
 /* Independent pupils let the mascot visibly look toward the real mouse pointer. */
 .mascot-pixels{position:relative}
 .mascot-eyes{position:absolute;inset:0;pointer-events:none}
-.mascot-eyes i{position:absolute;left:47px;top:39px;width:4px;height:5px;background:#5B3218;border-radius:1px;transform:translate(0,0);will-change:transform}
-.mascot-eyes i+ i{left:75px}
+.mascot-eyes i{position:absolute;left:48px;top:43px;width:2px;height:2px;background:#8A4B18;transform:translate(0,0);will-change:transform}
+.mascot-eyes i+ i{left:83px}
 @media(max-width:700px){
-  .mascot-eyes i{left:34px;top:28px;width:3px;height:4px}
-  .mascot-eyes i+i{left:53px}
+  .mascot-eyes i{left:34px;top:31px;width:2px;height:2px}
+  .mascot-eyes i+i{left:59px}
 }
