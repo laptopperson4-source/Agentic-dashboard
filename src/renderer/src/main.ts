@@ -298,13 +298,17 @@ async function runSlashCommand(raw: string): Promise<void> {
         printLine('  /stop                Explain current interruption limits');
         printLine('  /chat <agent|role|team> <message>  Message a specific agent or the team');
         printLine('  /team <message>      Ask one available agent per core role');
-        printLine('  /inject <message>    Queue a directive for an agent on its next turn');
+        printLine('  /inject <agent-id> <message> Queue a directive for an active agent');
+        printLine('  /history <agent-id>  Show saved direct conversation history');
+        printLine('  /cancel <task-id>    Cancel a task that is still queued');
+        printLine('  /artifacts [folder]  Browse .agentic/artifacts');
+        printLine('  /preview <file>      Preview an artifact file');
         printLine('  Other input is sent to the real system shell.');
         break;
       case '/agents':
         if (!agents.length) { printLine('No agents are currently registered.'); break; }
         printLine('\x1b[38;2;245;166;35mAGENTS\x1b[0m');
-        for (const agent of agents) { const model = snapshot.models?.find((item) => item.id === agent.assignedModelId); const currentTask = agent.taskHistory?.find((item) => item.taskId === agent.currentTaskId); printLine('  ' + agent.name + ' [' + (agent.role || 'unassigned') + ']  ' + agent.status + (model ? ' · ' + model.displayName : '') + (currentTask ? ' · ' + currentTask.title + ' · ' + formatElapsed(currentTask.startedAt) : '') + (agent.lastAction ? ' · ' + agent.lastAction : '')); }
+        for (const agent of agents) { const model = snapshot.models?.find((item) => item.id === agent.assignedModelId); const currentTask = agent.taskHistory?.find((item) => item.taskId === agent.currentTaskId); printLine('  ' + agent.name + ' (' + agent.id + ') [' + (agent.role || 'unassigned') + ']  ' + agent.status + (model ? ' · ' + model.displayName : '') + (currentTask ? ' · ' + currentTask.title + ' · ' + formatElapsed(currentTask.startedAt) : '') + (agent.lastAction ? ' · ' + agent.lastAction : '')); }
         break;
       case '/status': {
         const activeAgents = agents.filter((agent) => !['idle','offline','retiring'].includes(agent.status)).length;
@@ -368,12 +372,50 @@ async function runSlashCommand(raw: string): Promise<void> {
         }
         break;
       }
-      case '/stop':
-        printLine('Agentic cannot safely interrupt an in-flight provider request yet. Use /pause to prevent new queued tasks from starting.');
+      case '/history': {
+        if (!args) { printLine('Usage: /history <agent-id>'); break; }
+        const result = await bridge?.request('/api/terminal/chat/' + encodeURIComponent(args)) as { messages?: Array<{ role: string; content: string; createdAt: string }> };
+        const messages = result?.messages ?? [];
+        if (!messages.length) { printLine('No saved terminal conversation for ' + args + '.'); break; }
+        printLine('\x1b[38;2;245;166;35mSAVED CONVERSATION · ' + args + '\x1b[0m');
+        for (const item of messages) {
+          printLine('[' + new Date(item.createdAt).toLocaleString() + '] ' + (item.role === 'user' ? 'YOU' : 'AGENT') + ': ' + item.content);
+        }
         break;
-      case '/inject':
-        printLine('Live instruction injection is not implemented yet; no message was sent.');
+      }
+      case '/cancel':
+      case '/stop': {
+        if (!args) { printLine('Usage: /cancel <queued-task-id>. Running tasks are not force-stopped.'); break; }
+        const result = await bridge?.request('/api/terminal/cancel', 'POST', { taskId: args }) as { cancelled?: boolean; state?: string; message?: string; error?: string };
+        if (result?.cancelled) printLine('Runtime confirmed cancellation of queued task ' + args + '.');
+        else printLine('No cancellation reported: ' + (result?.message || result?.error || 'Runtime did not confirm the request.'));
         break;
+      }
+      case '/artifacts': {
+        const relative = args ? args.replace(/\\/g, '/') : '';
+        const path = '.agentic/artifacts' + (relative ? '/' + relative.replace(/^\/+/, '') : '');
+        const result = await bridge?.request('/api/terminal/artifacts?path=' + encodeURIComponent(path)) as { path?: string; entries?: Array<{ name: string; path: string; type: string; size: number | null }> };
+        printLine('\x1b[38;2;245;166;35mARTIFACTS · ' + (result?.path || path) + '\x1b[0m');
+        if (!result?.entries?.length) printLine('  No artifacts in this folder.');
+        for (const entry of result?.entries ?? []) printLine('  ' + (entry.type === 'directory' ? '[DIR] ' : '[FILE] ') + entry.path + (entry.size === null ? '' : ' · ' + entry.size + ' bytes'));
+        printLine('Use /artifacts <subfolder> or /preview <relative-file-path>.');
+        break;
+      }
+      case '/preview': {
+        if (!args) { printLine('Usage: /preview <path-inside-.agentic/artifacts>'); break; }
+        const path = args.startsWith('.agentic/artifacts/') ? args : '.agentic/artifacts/' + args.replace(/^\/+/, '');
+        const result = await bridge?.request('/api/terminal/artifacts/read', 'POST', { path }) as { path?: string; content?: string; size?: number };
+        printLine('\x1b[38;2;245;166;35mPREVIEW · ' + (result?.path || path) + ' · ' + (result?.size ?? 0) + ' bytes\x1b[0m');
+        for (const line of (result?.content ?? '').split(/\r?\n/)) printLine(line);
+        break;
+      }
+      case '/inject': {
+        const match = /^([^\s]+)\s+([\s\S]+)$/.exec(args);
+        if (!match) { printLine('Usage: /inject <agent-id> <message>'); break; }
+        const result = await bridge?.request('/api/terminal/comms', 'POST', { agentId: match[1], message: match[2] }) as { queued?: boolean; message?: string; agentName?: string };
+        printLine(result?.queued ? 'Directive queued for ' + (result.agentName || match[1]) + ' at its next model-turn boundary.' : 'Directive not queued: ' + (result?.message || 'Runtime declined the directive.'));
+        break;
+      }
       default:
         printLine('Unknown Agentic command: ' + command + '. Type /help. Shell commands do not begin with /.');
     }
