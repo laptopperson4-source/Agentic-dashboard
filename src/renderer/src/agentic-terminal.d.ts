@@ -4,6 +4,8 @@ declare global {
   interface Window {
     agenticTerminal: {
       getShells(): Promise<Array<{ id: string; label: string }>>;
+      getAgentActivity(): Promise<unknown>;
+      onAgentActivity(callback: (snapshot: unknown) => void): () => void;
       start(shellId: string, cols: number, rows: number): Promise<{ shell: string; cwd: string }>;
       write(data: string): void;
       resize(cols: number, rows: number): void;
