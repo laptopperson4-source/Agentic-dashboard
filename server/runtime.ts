@@ -169,6 +169,22 @@ class AgentRuntime {
   private credentialCooldownUntil = new Map<string, number>();
   private lastTick = 0;
   private approvalWaiters = new Map<string, (decision: 'approved' | 'denied') => void>();
+  private dispatchPaused = false;
+
+  pauseDispatch(): void {
+    this.dispatchPaused = true;
+    store.recordActivity({ type: 'config.updated', summary: 'Queued-task dispatch paused from Agentic Terminal' });
+    store.commit();
+  }
+
+  resumeDispatch(): void {
+    this.dispatchPaused = false;
+    store.recordActivity({ type: 'config.updated', summary: 'Queued-task dispatch resumed from Agentic Terminal' });
+    store.commit();
+    void this.tick();
+  }
+
+  isDispatchPaused(): boolean { return this.dispatchPaused; }
 
   start() {
     if (this.timer) return;
@@ -1240,6 +1256,7 @@ class AgentRuntime {
   private async tick() {
     if (Date.now() - this.lastTick < 400) return;
     this.lastTick = Date.now();
+    if (this.dispatchPaused) return;
     const s = store.getState();
     for (const t of s.tasks
       .filter((x) => x.status === 'queued')
