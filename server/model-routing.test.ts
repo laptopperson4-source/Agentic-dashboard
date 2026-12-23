@@ -30,6 +30,7 @@ test('role-aware eligibility excludes task-specific non-chat endpoints for every
     assert.equal(isModelEligibleForRole(model('text-embedding-3-large'), role), false);
   }
   assert.equal(isModelEligibleForRole(model('meta-llama/prompt-guard-2-86m'), 'coordinator'), false);
+  assert.equal(isModelEligibleForRole(model('audio-input-only', ['audio-input']), 'developer'), false);
   assert.equal(isModelEligibleForRole(model('openai/gpt-oss-20b'), 'developer'), true);
   assert.equal(isModelEligibleForRole(model('custom-chat', ['general-text'], 'provider-reported'), 'researcher'), true);
   assert.equal(getModelRoleIncompatibility(model('whisper-large-v3'), 'developer'), 'This is a speech-transcription model, not a conversational agent model.');
