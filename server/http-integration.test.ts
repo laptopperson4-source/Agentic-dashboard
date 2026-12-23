@@ -57,10 +57,12 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
   const repositoryRoot = process.cwd();
   const tsxCli = path.join(repositoryRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs');
   const serverEntry = path.join(repositoryRoot, 'server.ts');
-  let mode: 'answer' | 'tool' | 'hang' | 'tool-then-hang' | 'coordinator' = 'answer';
+  let mode: 'answer' | 'tool' | 'hang' | 'tool-then-hang' | 'coordinator' | 'coordinator-fallback' = 'answer';
   let toolCalls = 0;
   let coordinatorCalls = 0;
   let synthesisSawDelegatedEvidence = false;
+  let fallbackCoordinatorCalls = 0;
+  let fallbackSynthesisSawEvidence = false;
   let hangingStarted = false;
   let observedAbort = false;
   let directiveWasApplied = false;
@@ -84,7 +86,21 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
         }
         let content: string;
         const conversation = (request.messages ?? []).map((item) => item.content ?? '').join('\\n');
-        if (mode === 'coordinator' && conversation.includes('Task: Coordinate objective:')) {
+        if (mode === 'coordinator-fallback' && conversation.includes('Task: Coordinate objective:')) {
+          fallbackCoordinatorCalls++;
+          content = 'I have prepared a plan, but I am deliberately not invoking orchestration tools.';
+        } else if (mode === 'coordinator-fallback' && conversation.includes('Task: Synthesize objective results:')) {
+          fallbackSynthesisSawEvidence = conversation.includes('Fallback backend specialist result:') &&
+            conversation.includes('Fallback architecture specialist result:') &&
+            conversation.includes('Fallback Helper cross-check result:');
+          content = 'Fallback synthesis: all fallback specialist and Helper results were reviewed and integrated.';
+        } else if (mode === 'coordinator-fallback' && conversation.includes('Task: Fallback backend specialist work')) {
+          content = 'Fallback backend specialist result: the backend workstream completed.';
+        } else if (mode === 'coordinator-fallback' && conversation.includes('Task: Fallback architecture specialist work')) {
+          content = 'Fallback architecture specialist result: the architecture workstream completed.';
+        } else if (mode === 'coordinator-fallback' && conversation.includes('Task: Independent Helper cross-check')) {
+          content = 'Fallback Helper cross-check result: both specialist workstreams were independently checked.';
+        } else if (mode === 'coordinator' && conversation.includes('Task: Coordinate objective:')) {
           const callIndex = coordinatorCalls++;
           if (callIndex === 0) {
             content = JSON.stringify({ type: 'tool', name: 'delegate_task', title: 'Backend specialist integration work', description: 'Produce a backend specialist result for the integration objective.', requiredRole: 'developer' });
@@ -418,6 +434,51 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     assert.equal(synthesisSawDelegatedEvidence, true, 'Final synthesis must receive the completed specialist and Helper results in its dependency context.');
     assert.match(synthesisTask.result ?? '', /Integrated synthesis/);
     assert.equal(coordinatorCalls, 5, 'Coordinator must make four orchestration tool calls and one final response.');
+
+    mode = 'coordinator-fallback';
+    fallbackCoordinatorCalls = 0;
+    fallbackSynthesisSawEvidence = false;
+    const fallbackObjectiveCreated = await request('/api/objectives', 'POST', {
+      title: 'Coordinator deterministic fallback integration objective',
+      description: 'Verify server-side fallback delegation when the Coordinator repeatedly returns prose instead of using orchestration tools.',
+      manualTasks: [
+        { title: 'Fallback backend specialist work', description: 'Complete the backend workstream.', requiredRole: 'developer' },
+        { title: 'Fallback architecture specialist work', description: 'Complete the architecture workstream.', requiredRole: 'architect' },
+      ],
+    });
+    assert.equal(fallbackObjectiveCreated.response.status, 201);
+    const fallbackObjectiveId = fallbackObjectiveCreated.payload?.objective?.id as string;
+    assert.ok(fallbackObjectiveId);
+    const fallbackCompleted = await (async () => {
+      const started = Date.now();
+      while (Date.now() - started < 30_000) {
+        const latest = await request('/api/state');
+        const objective = latest.payload?.objectives?.find((item: { id: string }) => item.id === fallbackObjectiveId);
+        const tasks = (latest.payload?.tasks ?? []).filter((item: { objectiveId: string }) => item.objectiveId === fallbackObjectiveId);
+        if (objective?.status === 'completed' || objective?.status === 'failed') return { objective, tasks, state: latest.payload };
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+      const latest = await request('/api/state');
+      const tasks = (latest.payload?.tasks ?? []).filter((item: { objectiveId: string }) => item.objectiveId === fallbackObjectiveId);
+      throw new Error('Coordinator fallback lifecycle did not reach a terminal objective state: ' + JSON.stringify({ tasks, agents: latest.payload?.agents, logs: latest.payload?.agentLogs?.slice(-20), serverOutput }));
+    })();
+    assert.equal(fallbackCompleted.objective?.status, 'completed', JSON.stringify(fallbackCompleted.tasks));
+    const fallbackTasks = fallbackCompleted.tasks as Array<{ id: string; title: string; status: string; result: string | null; assignedAgentId: string | null; dependsOnTaskIds: string[]; useHelperPool?: boolean }>;
+    const fallbackCoordinator = fallbackTasks.find((item) => item.title.startsWith('Coordinate objective:'));
+    const fallbackBackend = fallbackTasks.find((item) => item.title === 'Fallback backend specialist work');
+    const fallbackArchitecture = fallbackTasks.find((item) => item.title === 'Fallback architecture specialist work');
+    const fallbackHelper = fallbackTasks.find((item) => item.title === 'Independent Helper cross-check');
+    const fallbackSynthesis = fallbackTasks.find((item) => item.title.startsWith('Synthesize objective results:'));
+    assert.ok(fallbackCoordinator && fallbackBackend && fallbackArchitecture && fallbackHelper?.useHelperPool && fallbackSynthesis);
+    assert.match(fallbackCoordinator.result ?? '', /fallback activated/);
+    assert.ok(fallbackHelper.dependsOnTaskIds.includes(fallbackBackend.id) && fallbackHelper.dependsOnTaskIds.includes(fallbackArchitecture.id), 'Fallback Helper must depend on every specialist workstream.');
+    for (const task of [fallbackCoordinator, fallbackBackend, fallbackArchitecture, fallbackHelper, fallbackSynthesis]) {
+      assert.equal(task.status, 'completed', task.title + ' did not complete: ' + task.result);
+    }
+    const fallbackHelperAgent = fallbackCompleted.state?.agents?.find((item: { id: string }) => item.id === fallbackHelper.assignedAgentId);
+    assert.equal(fallbackHelperAgent?.assignedModelId, helperModelId, 'Fallback Helper work must use the dedicated Helper-pool model.');
+    assert.equal(fallbackSynthesisSawEvidence, true, 'Fallback synthesis must receive the completed specialist and Helper results.');
+    assert.equal(fallbackCoordinatorCalls, 2, 'A prose-only Coordinator must be nudged once before deterministic fallback takes over.');
 
     const pausedRuntime = await request('/api/runtime/pause', 'POST');
     assert.equal(pausedRuntime.response.status, 200);
