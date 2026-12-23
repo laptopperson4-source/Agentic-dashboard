@@ -919,7 +919,7 @@ async function startServer(): Promise<void> {
     }
     const nextCapabilities = parsed.data.capabilities ?? model.capabilities;
     const nextRole = parsed.data.assignedRole !== undefined ? parsed.data.assignedRole : model.assignedRole;
-    if (nextRole && nextRole !== 'helper' && !isModelEligibleForRole({ ...model, capabilities: nextCapabilities }, nextRole)) {
+    if (nextRole && !isModelEligibleForRole({ ...model, capabilities: nextCapabilities }, nextRole)) {
       res.status(400).json({ error: 'This model is not compatible with agent roles. Keep it unassigned or choose an enabled chat model for the role.' });
       return;
     }
