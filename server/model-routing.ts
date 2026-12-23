@@ -29,7 +29,7 @@ export function inferModelCapabilities(modelId: string, reported: ModelCapabilit
 }
 
 
-const SPECIALIST_CAPABILITIES: ModelCapability[] = ['audio-output', 'transcription', 'classification', 'embeddings'];
+const SPECIALIST_CAPABILITIES: ModelCapability[] = ['audio-input', 'audio-output', 'transcription', 'classification', 'embeddings'];
 const AGENT_CAPABILITIES: ModelCapability[] = ['coding', 'reasoning', 'tool-calling'];
 
 export function isModelEligibleForRole(model: Pick<ModelRecord, 'modelId' | 'capabilities' | 'capabilitiesSource'>, _role: AgentRole): boolean {
