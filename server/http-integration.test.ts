@@ -194,6 +194,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     assert.equal(createdAgent.response.status, 201);
     const agentId = createdAgent.payload?.agent?.id as string;
     assert.ok(agentId);
+    assert.equal(createdAgent.payload?.agent?.status, 'idle');
 
     const mismatchedRoleTask = await request('/api/tasks', 'POST', {
       title: 'Reject mismatched agent role',
