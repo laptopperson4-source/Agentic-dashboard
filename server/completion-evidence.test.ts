@@ -27,6 +27,15 @@ test('developer needs a real project file change', () => {
   assert.equal(evaluateCompletion('developer', evidence, 'Done.'), null);
 });
 
+test('new-file requests require create_file rather than write_file', () => {
+  const evidence = createEvidence();
+  recordFileWrite(evidence, 'agentic.txt', null, 'sha256');
+  const task = { title: 'Create agentic.txt', description: 'Create a new file called agentic.txt' };
+  assert.match(evaluateCompletion('developer', evidence, 'Done.', [], false, task)!.reason, /create_file/);
+  recordFileCreation(evidence, 'agentic.txt', 'C:/project/agentic.txt', 23, 'sha256');
+  assert.equal(evaluateCompletion('developer', evidence, 'Created C:/project/agentic.txt.', [], false, task), null);
+});
+
 test('verified creation evidence is included in completion summary', () => {
   const evidence = createEvidence();
   recordFileWrite(evidence, 'agentic.txt', null, 'sha256');
