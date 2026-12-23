@@ -1434,8 +1434,18 @@ async function startServer(): Promise<void> {
       res.status(400).json({ error: 'Task role "' + parsed.data.requiredRole + '" does not match the assigned agent role "' + assignedAgent.role + '".' });
       return;
     }
-    if (assignedAgent && (assignedAgent.status !== 'idle' || assignedAgent.paused)) {
-      res.status(409).json({ error: 'The selected agent is not available. Choose an idle, unpaused agent.' });
+    const existingAssignedTask = assignedAgent
+      ? state.tasks.find((task) =>
+          task.assignedAgentId === assignedAgent.id &&
+          (task.status === 'queued' || task.status === 'in-progress'),
+        )
+      : undefined;
+    if (assignedAgent && (assignedAgent.status !== 'idle' || assignedAgent.paused || existingAssignedTask)) {
+      res.status(409).json({
+        error: existingAssignedTask
+          ? 'The selected agent already has a queued or running task. Wait for it to finish before assigning another task.'
+          : 'The selected agent is not available. Choose an idle, unpaused agent.',
+      });
       return;
     }
     const dependencyValidation = validateTaskDependencies(state.tasks, parsed.data.objectiveId, null, parsed.data.dependsOnTaskIds);
