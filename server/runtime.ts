@@ -566,7 +566,7 @@ class AgentRuntime {
         if (initialCoordinator && (!synthesisQueued || delegationError)) {
           return { ...last, ok: false, text: null, error: delegationError ?? 'Coordinator returned without queuing final synthesis.', inputTokens, outputTokens, cachedTokens };
         }
-        const failure = evaluateCompletion(completionRole, evidence, last.text, filesUnderReview(store.getState().tasks, params.task), verificationNudgeSent);
+        const failure = evaluateCompletion(completionRole, evidence, last.text, filesUnderReview(store.getState().tasks, params.task), verificationNudgeSent, params.task);
         if (!failure) return { ...last, inputTokens, outputTokens, cachedTokens };
         if (failure.kind === 'rejected' || verificationNudgeSent) {
           return { ...last, verificationFailure: failure, inputTokens, outputTokens, cachedTokens };
