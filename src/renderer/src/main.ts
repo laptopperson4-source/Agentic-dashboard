@@ -75,11 +75,13 @@ async function submit(raw: string): Promise<void> {
         await bridge.request('/api/objectives', 'POST', { title: description.slice(0, 180), description: description.slice(0, 3000) });
         print('Objective created. The Coordinator will plan and delegate the work.');
       } else {
-        const agent = agentList().find((item) =>
+        const candidates = agentList().filter((item) =>
           item.id.toLowerCase() === target ||
           item.name.toLowerCase() === target ||
           item.role === target
         );
+        const exactAgent = candidates.find((item) => item.id.toLowerCase() === target || item.name.toLowerCase() === target);
+        const agent = exactAgent ?? candidates.find((item) => item.status === 'idle' && !item.paused) ?? candidates[0];
         if (!agent) {
           print('No matching agent was found. Use /agents to inspect available agent names and roles.', 'error');
         } else if (agent.role === 'coordinator') {
