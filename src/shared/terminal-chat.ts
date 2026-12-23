@@ -25,9 +25,9 @@ export interface AddressedTaskInput {
 export function parseAddressedTaskInput(input: string): AddressedTaskInput | null {
   const match = input.trim().match(/^@([^\s]+)\s+([\s\S]+)$/);
   if (!match) return null;
-  const target = match[1].trim();
+  const target = match[1].trim().toLowerCase();
   const task = match[2].trim();
-  return target && task ? { target, task } : null;
+  return ROLE_TARGETS.has(target) && task ? { target, task } : null;
 }
 
 export function parseDirectChatInput(input: string): AddressedChatInput | null {
