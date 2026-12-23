@@ -9,7 +9,7 @@ import type { AgentActivitySnapshot } from './terminal-activity.ts';
 import { FOX, sprite, logo } from './pixels.ts';
 
 type Line = { at: number; kind: string; text: string; agent?: string; model?: string; name?: string };
-type Agent = NonNullable<AgentActivitySnapshot['agents']>[number] & { assignedModelId?: string | null; inputTokens?: number; outputTokens?: number };
+type Agent = NonNullable<AgentActivitySnapshot['agents']>[number] & { assignedModelId?: string | null; paused?: boolean; inputTokens?: number; outputTokens?: number };
 
 const bridge = window.agenticTerminal;
 const root = document.querySelector<HTMLDivElement>('#app')!;
