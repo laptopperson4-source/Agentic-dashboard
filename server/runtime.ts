@@ -64,6 +64,9 @@ function parseToolRequest(
   useHelperPool?: boolean;
   messageKind?: 'finding' | 'question' | 'answer' | 'status';
   toAgentId?: string | null;
+  messageId?: string;
+  usageNote?: string;
+  toTaskId?: string;
 } | null {
   try {
     const candidate = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
@@ -138,6 +141,12 @@ function parseToolRequest(
           ? value.dependsOnTaskIds.filter((id): id is string => typeof id === 'string').slice(0, 20) : [],
         useHelperPool: value.useHelperPool === true,
       };
+    }
+    if (value.name === 'ack_message' && typeof value.messageId === 'string' && value.messageId.trim() && typeof value.usageNote === 'string') {
+      return { name: value.name, messageId: value.messageId.trim().slice(0, 100), usageNote: value.usageNote.trim().slice(0, 1000) };
+    }
+    if (value.name === 'handoff_task' && typeof value.toAgentId === 'string' && typeof value.toTaskId === 'string' && typeof value.content === 'string') {
+      return { name: value.name, toAgentId: value.toAgentId.trim().slice(0, 100), toTaskId: value.toTaskId.trim().slice(0, 100), content: value.content.trim().slice(0, 12000) };
     }
     if (value.name === 'send_message' && typeof value.content === 'string') {
       const kinds = ['finding', 'question', 'answer', 'status'];
@@ -390,10 +399,13 @@ class AgentRuntime {
 
   private buildCollaborationContext(task: TaskRecord): string {
     const state = store.getState();
-    const relatedMessages = visibleAgentMessages(state.agentMessages, task.objectiveId, task.assignedAgentId ?? '', 15);
+    const recipientAgentId = task.assignedAgentId ?? '';
+    const relatedMessages = visibleAgentMessages(state.agentMessages, task.objectiveId, recipientAgentId, 15, task.id);
+    const deliveredCount = store.markAgentMessagesDelivered(relatedMessages.map((message) => message.id), recipientAgentId, task.id);
+    if (deliveredCount > 0) store.commit();
     const dependencyText = dependencyResultContext(state.tasks, task);
     const messageText = relatedMessages.length
-      ? relatedMessages.map((message) => '- ' + message.kind + ' from ' + message.fromAgentId + ': ' + message.content.slice(0, 1000)).join('\n').slice(0, 8000)
+      ? relatedMessages.map((message) => '- ' + message.kind + ' from ' + message.fromAgentId + ' [' + (message.deliveryStatus ?? 'pending') + ']: ' + message.content.slice(0, 1000)).join('\n').slice(0, 8000)
       : 'None';
     return '\n\nSHARED COLLABORATION CONTEXT\nDependency results:\n' + dependencyText + '\n\nShared agent messages:\n' + messageText;
   }
@@ -428,7 +440,7 @@ class AgentRuntime {
             ? '\n\nAgentic artifact workspace: use .agentic/artifacts/ for durable task deliverables such as reports, plans, generated diagrams, and final handoff files; use .agentic/scratch/ only for temporary experiments; use .agentic/handoffs/ for concise cross-agent handoff notes. The .agentic directory is ignored by Git by default. Do not change that ignore rule or force-add artifacts unless the user explicitly asks. Do not place ordinary project source files in artifacts; edit the real source tree for implementation work. Browse existing artifacts with list_files and read_file before creating or replacing one. Keep outputs task-specific and avoid overwriting unrelated artifacts.'
             : '') +
           (canUseCollaboration
-            ? '\n\nCollaboration tools: {"type":"tool","name":"send_message","kind":"finding|question|answer|status","content":"...","toAgentId":null} shares durable findings; {"type":"tool","name":"get_task_results"} reads objective task status and results; {"type":"tool","name":"list_messages"} reads messages. The Coordinator alone may delegate with {"type":"tool","name":"delegate_task","title":"...","description":"...","requiredRole":"researcher|developer|reviewer|tester|debugger|architect","dependsOnTaskIds":[],"useHelperPool":true}. After delegating all work, call {"type":"tool","name":"finalize_objective"} exactly once to queue the final Coordinator synthesis task. Delegated tasks execute independently. Do not duplicate work already delegated; inspect results before finalizing.'
+            ? '\n\nCollaboration tools: {"type":"tool","name":"send_message","kind":"finding|question|answer|status","content":"...","toAgentId":null} shares durable findings; {"type":"tool","name":"get_task_results"} reads objective task status and results; {"type":"tool","name":"list_messages"} reads messages; {"type":"tool","name":"handoff_task","toAgentId":"agent-id","toTaskId":"task-id","content":"specific findings, decisions and next steps"} creates a task-scoped handoff only to the agent assigned to that task. Unacknowledged direct messages and handoffs are redelivered on each recipient turn until acknowledged. After receiving and applying a message, use {"type":"tool","name":"ack_message","messageId":"msg_...","usageNote":"Explain concretely how the finding changed your implementation or decision (at least 12 characters)."}. Acknowledgement records the recipient-supplied usage note; it is an audit assertion, not independent proof. The Coordinator alone may delegate with {"type":"tool","name":"delegate_task","title":"...","description":"...","requiredRole":"researcher|developer|reviewer|tester|debugger|architect","dependsOnTaskIds":[],"useHelperPool":true}. After delegating all work, call {"type":"tool","name":"finalize_objective"} exactly once to queue the final Coordinator synthesis task. Delegated tasks execute independently. Do not duplicate work already delegated; inspect results before finalizing.'
             : '') +
           (params.role === 'coordinator' && params.task.title.startsWith('Synthesize objective results:')
             ? '\n\nThis is the final synthesis task. Do not delegate or create more tasks. Read all task results and shared messages, resolve contradictions, and produce the complete integrated deliverable.'
@@ -548,13 +560,13 @@ class AgentRuntime {
             'install_dependencies',
             'install_skill_dependencies',
           ].includes(request.name) &&
-          !canUseTools && !['send_message', 'get_task_results', 'list_messages'].includes(request.name) &&
+          !canUseTools && !['send_message', 'get_task_results', 'list_messages', 'ack_message', 'handoff_task'].includes(request.name) &&
           !(canCoordinate && ['delegate_task', 'finalize_objective'].includes(request.name))
         ) {
           throw new Error('This agent role is not authorized to use project editing, installation or command tools.');
         }
 
-        const internalCollaborationTool = ['delegate_task', 'send_message', 'get_task_results', 'list_messages', 'finalize_objective'].includes(request.name);
+        const internalCollaborationTool = ['delegate_task', 'send_message', 'get_task_results', 'list_messages', 'ack_message', 'handoff_task', 'finalize_objective'].includes(request.name);
         const permissions = store.getState().settings.projectPermissions;
         const safety = internalCollaborationTool
           ? { permitted: true, requiresApproval: false, actionType: 'read_file' as const, summary: 'Internal collaboration operation', target: 'Agentic shared state', destructive: false, reason: 'Internal orchestration operation.', blockedReason: null }
@@ -697,6 +709,17 @@ class AgentRuntime {
           store.recordAgentLog({ agentId: params.agent.id, taskId: params.task.id, kind: 'message', summary: 'Shared ' + message.kind, content: message.content });
           store.commit();
           toolResult = { message };
+        } else if (request.name === 'handoff_task') {
+          const state = store.getState();
+          const recipient = state.agents.find((item) => item.id === request.toAgentId);
+          const targetTask = state.tasks.find((item) => item.id === request.toTaskId && item.objectiveId === params.task.objectiveId);
+          if (!recipient || !targetTask || targetTask.assignedAgentId !== recipient.id || recipient.id === params.agent.id) {
+            throw new Error('A handoff must target an existing task in this objective assigned to another agent.');
+          }
+          const message = store.recordAgentMessage({ objectiveId: params.task.objectiveId, taskId: params.task.id, toTaskId: targetTask.id, fromAgentId: params.agent.id, toAgentId: recipient.id, kind: 'handoff', content: request.content ?? '' });
+          store.recordAgentLog({ agentId: params.agent.id, taskId: params.task.id, kind: 'message', summary: 'Handed off findings to ' + recipient.name, content: message.content });
+          store.commit();
+          toolResult = { message, recipientTask: targetTask.id };
         } else if (request.name === 'get_task_results') {
           const state = store.getState();
           toolResult = state.tasks.filter((item) => item.objectiveId === params.task.objectiveId).map((item) => ({
@@ -705,10 +728,15 @@ class AgentRuntime {
           }));
         } else if (request.name === 'list_messages') {
           const state = store.getState();
-          toolResult = state.agentMessages.filter((message) =>
-            message.objectiveId === params.task.objectiveId &&
-            (!message.toAgentId || message.toAgentId === params.agent.id || message.fromAgentId === params.agent.id)
-          ).slice(0, 100);
+          const messages = visibleAgentMessages(state.agentMessages, params.task.objectiveId, params.agent.id, 100, params.task.id);
+          const deliveredCount = store.markAgentMessagesDelivered(messages.map((message) => message.id), params.agent.id, params.task.id);
+          if (deliveredCount > 0) store.commit();
+          toolResult = messages;
+        } else if (request.name === 'ack_message') {
+          const messageId = request.messageId ?? '';
+          if (!store.acknowledgeAgentMessage(messageId, params.agent.id, request.usageNote ?? '', params.task.id)) throw new Error('Message must have been delivered to this agent and acknowledgement must include a concrete usage note of at least 12 characters.');
+          store.commit();
+          toolResult = { acknowledged: true, messageId };
         } else if (request.name === 'list_skills') toolResult = await listAgentSkills();
         else if (request.name === 'read_skill') toolResult = await readAgentSkill(request.skill ?? '');
         else if (request.name === 'install_skill_dependencies') {
