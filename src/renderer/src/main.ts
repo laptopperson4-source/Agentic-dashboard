@@ -102,6 +102,8 @@ async function submit(raw: string): Promise<void> {
           print('Task assigned to ' + agent.name + ' [' + agent.role + '].');
         }
       }
+    } else if (raw.startsWith('@')) {
+      print('Usage: @team <task> or @<agent-name|role|agent-id> <task>. Use /chat <agent> <message> for a direct conversation.', 'error');
     } else if (raw.startsWith('/')) {
       await runSlashCommand(raw, {
         bridge, startShell, getMainShellId: () => shellId,
