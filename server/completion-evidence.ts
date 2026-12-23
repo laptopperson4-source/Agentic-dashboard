@@ -114,7 +114,11 @@ export function evaluateCompletion(
     return null;
   }
 
-  if (role === 'coordinator' && !evidence.inspected.includes('task-results')) {\n    return missing('No task results were retrieved. Call get_task_results and base the synthesis only on the returned statuses, errors and verified evidence.');\n  }\n\n  if (role === 'tester') {
+  if (role === 'coordinator' && !evidence.inspected.includes('task-results')) {
+    return missing('No task results were retrieved. Call get_task_results and base the synthesis only on the returned statuses, errors and verified evidence.');
+  }
+
+  if (role === 'tester') {
     const latest = latestCommand(evidence, 'project-test');
     if (!latest) {
       const blocked = evidence.toolErrors.filter((error) => error.tool === 'run_command').at(-1);
@@ -148,7 +152,8 @@ export function summarizeEvidence(role: AgentRole, evidence: TaskEvidence): stri
   if (role === 'coordinator') return null;
   if (role === 'researcher' || role === 'architect') return 'Analysis only; no implementation was verified.';
   const changed = changedFiles(evidence);
-  const commands = evidence.commands.map((item) => item.command + ' (exit ' + item.exitCode + ')');\n  const created = (evidence.createdFiles ?? []).map((item) => 'created ' + item.path + ' (' + item.bytes + ' bytes; verified SHA-256 ' + item.sha256.slice(0, 12) + '; full path ' + item.absolutePath + ')');
+  const commands = evidence.commands.map((item) => item.command + ' (exit ' + item.exitCode + ')');
+  const created = (evidence.createdFiles ?? []).map((item) => 'created ' + item.path + ' (' + item.bytes + ' bytes; verified SHA-256 ' + item.sha256.slice(0, 12) + '; full path ' + item.absolutePath + ')');
   return 'Runtime evidence: ' + [
     changed.length ? 'changed ' + changed.join(', ') : 'no project files changed',
     commands.length ? 'ran ' + commands.join(', ') : 'no commands run',
