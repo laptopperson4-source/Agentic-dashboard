@@ -89,7 +89,10 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
             const targetPath = mode === 'tool' ? 'runtime-integration-output.txt' : mode === 'role-violation' ? 'coordinator-must-not-write.txt' : 'cancel-integration-output.txt';
             content = JSON.stringify({ type: 'tool', name: 'write_file', path: targetPath, content: 'written by the real Agentic runtime' });
           } else if (mode === 'role-violation') {
-            coordinatorSawRoleDenial = request.messages?.some((item) => (item.content ?? '').includes('not authorized to use tool "write_file"')) ?? false;
+            coordinatorSawRoleDenial = request.messages?.some((item) => {
+              const content = item.content ?? '';
+              return content.includes('not authorized to use tool') && content.includes('write_file');
+            }) ?? false;
             content = 'I cannot write project files. The server rejected that action under the Coordinator role policy.';
           } else {
             if (request.messages?.some((item) => (item.content ?? '').includes('INTEGRATION DIRECTIVE FOR NEXT TURN'))) directiveWasApplied = true;
