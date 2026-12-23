@@ -5,7 +5,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { runSlashCommand } from './terminal-commands.ts';
 import { parseAddressedTaskInput, parseDirectChatInput } from '../../shared/terminal-chat.ts';
-import type { AgentActivitySnapshot } from './terminal-activity.ts';
+import { findFoxIncompatibleAssignments, type AgentActivitySnapshot } from './terminal-activity.ts';
 import { FOX, sprite, logo } from './pixels.ts';
 
 type Line = { at: number; kind: string; text: string; agent?: string; model?: string; name?: string };
@@ -48,7 +48,7 @@ function view(name: string): void {
 }
 
 async function submit(raw: string): Promise<void> {
-  if (raw === '/fox') return recap();
+  if (/^\/fox(?:\s|$)/i.test(raw)) return recap();
   if (raw === '/dashboard') {
     print('> ' + raw, 'user');
     try { const url = await bridge!.getDashboardUrl(); await bridge!.openExternal(url); print('Opened ' + url); }
@@ -141,14 +141,14 @@ function echo(): void {
   $('menu').children[picked]?.scrollIntoView({ block: 'nearest' });
 }
 /* The fox watches the team: it flags what needs you and gives a recap when clicked. */
-const NOT_FOR_TASKS = /whisper|orpheus|guard|tts|speech/i;
+// Fox is a deterministic local status companion, not a model-backed agent.
 let petted = 0;
-const modelOf = (a: Agent) => { const m = ((snap.models ?? []) as { id?: string; name?: string; displayName?: string }[]).find((x) => x.id === a.assignedModelId); return m?.displayName ?? m?.name ?? ''; };
+const modelOf = (a: Agent) => { const m = (snap.models ?? []).find((x) => x.id === a.assignedModelId); return m?.displayName ?? ''; };
 function troubles() {
   const logs = (snap.agentLogs ?? []) as unknown as { agentId: string; summary: string; content: string | null; kind: string; timestamp: string }[];
   const recent = (ms: number) => logs.filter((l) => Date.now() - Date.parse(l.timestamp) < ms);
   return {
-    wrong: agentList().filter((a) => NOT_FOR_TASKS.test(modelOf(a))),
+    wrong: findFoxIncompatibleAssignments(agentList(), snap.models ?? []),
     limited: recent(60_000).some((l) => /rate limit|HTTP 429/i.test(l.summary + l.content)),
     failed: recent(600_000).filter((l) => l.summary.startsWith('Task failed')),
   };
@@ -168,11 +168,11 @@ function recap(): void {
   petted = Date.now() + 2500;
   const busy = agentList().filter(isBusy), waiting = pendingList(), t = troubles();
   print([
-    'FOX REPORT',
+    'FOX REPORT · LOCAL STATUS SUMMARY',
     busy.length ? 'Working: ' + busy.map(label).join(', ') : 'Nobody is working right now.',
     ...waiting.map((w) => `Waiting on you: ${w.agentName ?? 'agent'} wants to ${w.summary}`),
     ...t.failed.slice(0, 3).map((l) => l.summary.slice(0, 90)),
-    ...t.wrong.map((a) => `${label(a)} uses ${modelOf(a)}, which is not made for tasks. Change it in the dashboard.`),
+    ...t.wrong.map((a) => `${label(a)} is assigned ${modelOf(a)}, which is incompatible with its ${a.role ?? 'agent'} role. Reassign it to an eligible model.`),
     t.limited ? 'A model hit its rate limit in the last minute.' : '',
     !busy.length && !waiting.length ? 'Type a task, or @team to ask everyone.' : '',
   ].filter(Boolean).join('\n'), 'user');
