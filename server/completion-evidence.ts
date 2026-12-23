@@ -30,7 +30,11 @@ export function recordFileWrite(evidence: TaskEvidence, path: string, beforeHash
   evidence.toolErrors = evidence.toolErrors.filter((error) => !(['write_file', 'create_file'].includes(error.tool) && error.target === path));
 }
 
-export function recordFileCreation(evidence: TaskEvidence, path: string, absolutePath: string, bytes: number, sha256: string): void {\n  evidence.sequence += 1;\n  evidence.createdFiles ??= [];\n  evidence.createdFiles.push({ path, absolutePath, bytes, sha256, sequence: evidence.sequence });\n}\n\nexport function recordCommand(evidence: TaskEvidence, command: string, exitCode: number, output: string): void {
+export function recordFileCreation(evidence: TaskEvidence, path: string, absolutePath: string, bytes: number, sha256: string): void {
+  evidence.sequence += 1;
+  evidence.createdFiles ??= [];
+  evidence.createdFiles.push({ path, absolutePath, bytes, sha256, sequence: evidence.sequence });
+}\n\nexport function recordCommand(evidence: TaskEvidence, command: string, exitCode: number, output: string): void {
   evidence.sequence += 1;
   evidence.commands.push({ command, exitCode, sequence: evidence.sequence, outputTail: output.slice(-1500) });
 }
@@ -156,6 +160,7 @@ export function summarizeEvidence(role: AgentRole, evidence: TaskEvidence): stri
   const created = (evidence.createdFiles ?? []).map((item) => 'created ' + item.path + ' (' + item.bytes + ' bytes; verified SHA-256 ' + item.sha256.slice(0, 12) + '; full path ' + item.absolutePath + ')');
   return 'Runtime evidence: ' + [
     changed.length ? 'changed ' + changed.join(', ') : 'no project files changed',
+    ...created,
     commands.length ? 'ran ' + commands.join(', ') : 'no commands run',
     ...(evidence.toolErrors.length ? ['failed operations: ' + evidence.toolErrors.map((error) => error.tool + ' ' + error.target).join(', ')] : []),
   ].join('; ') + '.';
