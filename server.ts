@@ -1429,8 +1429,7 @@ async function startServer(): Promise<void> {
     state.tasks.unshift(task);
     if (task.assignedAgentId && assignedAgent) {
       const agent = assignedAgent;
-      {
-        agent.currentTaskId = task.id;
+      agent.currentTaskId = task.id;
         agent.lastAction = `Assigned task: ${task.title}`;
         agent.lastActivityAt = now;
         agent.taskHistory.unshift({
@@ -1448,7 +1447,6 @@ async function startServer(): Promise<void> {
           summary: `Assigned task: ${task.title}`,
           content: task.description || null,
         });
-      }
     }
     store.recordActivity({
       type: 'task.created',
