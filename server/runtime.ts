@@ -1,6 +1,21 @@
 import crypto from 'node:crypto';
 import { canAcquireWorkspaceMutationLease, canWriteWithWorkspaceLease, dependencyResultContext, evaluateTaskDependencies, getDispatchWaitReason, getRetryBudget, normalizeWorkspaceLockPath, isHelperCrossCheckTitle, isCoordinatorSynthesisTitle, normalizeCoordinatorPlan, recoverInterruptedWork, validateCoordinatorDelegation, validateTaskDependencies, visibleAgentMessages } from './collaboration.ts';
 import { store } from './store.ts';
+import {
+  completionInstructions,
+  currentTaskId,
+  isSuperseded,
+  createEvidence,
+  evaluateCompletion,
+  filesUnderReview,
+  planFixCycle,
+  recordCommand,
+  recordFileWrite,
+  recordInspection,
+  recordToolError,
+  summarizeEvidence,
+  type VerificationFailure,
+} from './completion-evidence.ts';
 import { getSecret } from './vault.ts';
 import { runAgentCompletionCall, runAudioTranscriptionCall, type ProviderMessagePart } from './providers.ts';
 import { prepareProjectMedia, prepareVideoFile } from './media-perception.ts';
@@ -41,6 +56,8 @@ const instructions: Record<AgentRole, string> = {
   coordinator:
     'You are the objective Coordinator. You own the execution plan, not the implementation. Review the supplied plan, delegate independent work to specialist agents using delegate_task, set task dependencies where needed, and for every non-trivial objective delegate at least one independent research, review or test cross-check through the Helper pool using useHelperPool=true. Helpers are separate task executions, not just model failover. Share important findings through send_message. After all work has been delegated, call finalize_objective exactly once to create the final synthesis task. Do not claim delegated work is complete until get_task_results confirms it.',
 };
+
+type AgentTurnResult = Awaited<ReturnType<typeof runAgentCompletionCall>> & { verificationFailure?: VerificationFailure };
 
 type RuntimeMessage = { role: 'system' | 'user' | 'assistant'; content: string | ProviderMessagePart[] };
 
@@ -409,7 +426,9 @@ class AgentRuntime {
     allowLoopback: boolean;
     timeoutMs: number;
     signal?: AbortSignal;
-  }): Promise<Awaited<ReturnType<typeof runAgentCompletionCall>>> {
+  }): Promise<AgentTurnResult> {
+    const completionRole = params.task.requiredRole ?? params.role;
+    const evidence = params.task.evidence ?? (params.task.evidence = createEvidence());
     const canUseTools = ['developer', 'tester', 'debugger', 'reviewer'].includes(params.role);
     const canCoordinate = params.role === 'coordinator';
     const canUseCollaboration = true;
@@ -421,8 +440,9 @@ class AgentRuntime {
         role: 'system',
         content:
           instructions[params.role] +
+          completionInstructions(completionRole) +
           (canUseTools
-            ? '\n\nYou have a scoped project workspace tool interface. When an actual file or command operation is needed, respond with ONLY one JSON object: {"type":"tool","name":"list_files","path":""}, {"type":"tool","name":"read_file","path":"relative/path"}, {"type":"tool","name":"write_file","path":"relative/path","content":"complete file contents"}, or {"type":"tool","name":"run_command","command":"project-build"}. Approved command IDs are node-version, npm-version, project-build, project-lint, install-dependencies, git-status, git-diff. For manifest-aware setup, request {"type":"tool","name":"install_dependencies"}; it detects supported package manifests and installs dependencies only when the dependency-install permission is enabled. Paths are relative to the configured project root. Never use absolute paths, parent traversal, secrets, .env files, or hidden credential stores. Tool calls are executed under the user\'s project permissions and approval policy. After receiving a tool result, continue with the next tool call or return a concise final answer. Do not claim an operation succeeded unless its tool result confirms success. Limit changes to files required by the task; inspect before editing and verify after editing.'
+            ? '\n\nYou have a scoped project workspace tool interface. When an actual file or command operation is needed, respond with ONLY one JSON object: {"type":"tool","name":"list_files","path":""}, {"type":"tool","name":"read_file","path":"relative/path"}, {"type":"tool","name":"write_file","path":"relative/path","content":"complete file contents"}, or {"type":"tool","name":"run_command","command":"project-build"}. Approved command IDs are node-version, npm-version, project-build, project-lint, install-dependencies, git-status, git-diff, project-test. For manifest-aware setup, request {"type":"tool","name":"install_dependencies"}; it detects supported package manifests and installs dependencies only when the dependency-install permission is enabled. Paths are relative to the configured project root. Never use absolute paths, parent traversal, secrets, .env files, or hidden credential stores. Tool calls are executed under the user\'s project permissions and approval policy. After receiving a tool result, continue with the next tool call or return a concise final answer. Do not claim an operation succeeded unless its tool result confirms success. Limit changes to files required by the task; inspect before editing and verify after editing.'
             : '') +
           (canUseTools
             ? '\n\nAgentic artifact workspace: use .agentic/artifacts/ for durable task deliverables such as reports, plans, generated diagrams, and final handoff files; use .agentic/scratch/ only for temporary experiments; use .agentic/handoffs/ for concise cross-agent handoff notes. The .agentic directory is ignored by Git by default. Do not change that ignore rule or force-add artifacts unless the user explicitly asks. Do not place ordinary project source files in artifacts; edit the real source tree for implementation work. Browse existing artifacts with list_files and read_file before creating or replacing one. Keep outputs task-specific and avoid overwriting unrelated artifacts.'
@@ -490,7 +510,9 @@ class AgentRuntime {
     let cachedTokens = last.cachedTokens;
 
     let coordinationNudgeSent = false;
-    for (let step = 0; step < 40; step++) {
+    let verificationNudgeSent = false;
+    let toolSteps = 0;
+    for (;;) {
       if (params.signal?.aborted) return { ...last, ok: false, text: null, error: 'Cancelled by user.', inputTokens, outputTokens, cachedTokens };
       const request = parseToolRequest(last.text);
       if (!request) {
@@ -529,8 +551,27 @@ class AgentRuntime {
         if (initialCoordinator && (!synthesisQueued || delegationError)) {
           return { ...last, ok: false, text: null, error: delegationError ?? 'Coordinator returned without queuing final synthesis.', inputTokens, outputTokens, cachedTokens };
         }
-        return { ...last, inputTokens, outputTokens, cachedTokens };
+        const failure = evaluateCompletion(completionRole, evidence, last.text, filesUnderReview(store.getState().tasks, params.task), verificationNudgeSent);
+        if (!failure) return { ...last, inputTokens, outputTokens, cachedTokens };
+        if (failure.kind === 'rejected' || verificationNudgeSent) {
+          return { ...last, verificationFailure: failure, inputTokens, outputTokens, cachedTokens };
+        }
+        verificationNudgeSent = true;
+        messages.push({ role: 'assistant', content: last.text });
+        messages.push({ role: 'user', content: 'The task cannot be marked complete: ' + failure.reason + ' Use the tools to do the missing work, then give your final result. If you cannot, say why.' });
+        this.applyPendingTerminalInstructions(params.agent.id, messages);
+        last = await runAgentCompletionCall({
+          provider: params.provider, apiKey: params.apiKey, baseUrl: params.baseUrl,
+          modelId: params.modelId, messages, allowLoopback: params.allowLoopback, timeoutMs: params.timeoutMs, signal: params.signal,
+        });
+        inputTokens += last.inputTokens;
+        outputTokens += last.outputTokens;
+        cachedTokens += last.cachedTokens;
+        if (!last.ok || !last.text) return { ...last, inputTokens, outputTokens, cachedTokens };
+        continue;
       }
+      if (toolSteps >= 40) break;
+      toolSteps += 1;
       messages.push({ role: 'assistant', content: last.text });
       let toolResult: unknown;
 
@@ -644,7 +685,7 @@ class AgentRuntime {
           } else {
             const objectiveTasks = state.tasks.filter((item) => item.objectiveId === params.task.objectiveId);
             if (objectiveTasks.length >= 100) throw new Error('Objective task limit reached (100).');
-            const dependencies = request.dependsOnTaskIds ?? [];
+            const dependencies = [...new Set((request.dependsOnTaskIds ?? []).map((id) => currentTaskId(state.tasks, id)))];
           const dependencyValidation = validateTaskDependencies(state.tasks, params.task.objectiveId, null, dependencies);
           if (!dependencyValidation.valid) throw new Error(dependencyValidation.error ?? 'Invalid task dependencies.');
           const now = new Date().toISOString();
@@ -703,6 +744,7 @@ class AgentRuntime {
             id: item.id, title: item.title, status: item.status, requiredRole: item.requiredRole,
             result: item.result ?? null, lastError: item.lastError,
           }));
+          if (state.tasks.some((item) => item.objectiveId === params.task.objectiveId && item.id !== params.task.id && item.result)) recordInspection(evidence, 'task-results');
         } else if (request.name === 'list_messages') {
           const state = store.getState();
           toolResult = state.agentMessages.filter((message) =>
@@ -971,7 +1013,10 @@ class AgentRuntime {
             ],
           });
         } else if (request.name === 'list_files') toolResult = await listProjectFiles(request.path ?? '');
-        else if (request.name === 'read_file') toolResult = await readProjectFile(request.path ?? '');
+        else if (request.name === 'read_file') {
+          toolResult = await readProjectFile(request.path ?? '');
+          recordInspection(evidence, normalizeWorkspaceLockPath(request.path ?? '') ?? request.path ?? '');
+        }
         else if (request.name === 'write_file') {
           const rawPath = request.path ?? '';
           const lockPath = normalizeWorkspaceLockPath(rawPath);
@@ -986,7 +1031,10 @@ class AgentRuntime {
             throw new Error(`File is currently locked by agent ${owner?.agentId ?? 'unknown'} for task ${owner?.taskId ?? 'unknown'}.`);
           }
           store.commit();
-          toolResult = await writeProjectFile(rawPath, request.content ?? '');
+          const written = await writeProjectFile(rawPath, request.content ?? '');
+          recordFileWrite(evidence, lockPath, written.beforeHash, written.afterHash);
+          store.commit();
+          toolResult = written;
           if (rawPath.replace(/\\/g, '/').startsWith('.agentic/artifacts/')) {
             store.recordActivity({
               type: 'agent.logged',
@@ -999,6 +1047,11 @@ class AgentRuntime {
           }
         } else if (request.name === 'run_command') {
           if (['project-build', 'project-lint', 'project-test', 'install-dependencies'].includes(request.command ?? '')) {
+            const waitUntil = Date.now() + 120_000;
+            while (!canAcquireWorkspaceMutationLease(store.getState().workspaceLocks, params.task.id) && Date.now() < waitUntil && !params.signal?.aborted) {
+              await new Promise((resolve) => setTimeout(resolve, 500));
+            }
+            if (params.signal?.aborted) throw new Error('Cancelled by user.');
             this.acquireWorkspaceMutationLease(params.task, params.agent);
           } else {
             if (!canWriteWithWorkspaceLease(store.getState().workspaceLocks, params.task.id)) {
@@ -1006,12 +1059,18 @@ class AgentRuntime {
               throw new Error('Command blocked while task ' + (globalLease?.taskId ?? 'another task') + ' holds the workspace mutation lease.');
             }
           }
-          toolResult = await runProjectCommand(request.command ?? '');
+          const outcome = await runProjectCommand(request.command ?? '');
+          recordCommand(evidence, outcome.command, outcome.exitCode, outcome.stdout + '\n' + outcome.stderr);
+          if (outcome.command === 'git-diff' && outcome.exitCode === 0 && outcome.stdout.trim()) recordInspection(evidence, 'git-diff');
+          toolResult = outcome;
         } else {
           toolResult = { error: 'Unknown tool.' };
         }
       } catch (error) {
-        toolResult = { error: error instanceof Error ? error.message : 'Project tool failed.' };
+        const message = error instanceof Error ? error.message : 'Project tool failed.';
+        const target = request.name === 'write_file' ? normalizeWorkspaceLockPath(request.path ?? '') ?? request.path ?? '' : request.path ?? request.command ?? '';
+        recordToolError(evidence, request.name, target, message);
+        toolResult = { error: message };
       }
 
       const externalResearchTool = ['web_search', 'open_web', 'watch_video'].includes(request.name);
@@ -1052,7 +1111,7 @@ class AgentRuntime {
     }
     return {
       ...last,
-      text: 'Execution stopped after reaching the 40-step tool limit. Last model response: ' + (last.text ?? ''),
+      verificationFailure: { kind: 'missing', reason: 'Execution stopped at the 40-step tool limit without a final result.' },
       inputTokens,
       outputTokens,
       cachedTokens,
@@ -1504,6 +1563,8 @@ class AgentRuntime {
     const s = store.getState();
     const now = new Date().toISOString();
     task.status = 'in-progress';
+    // Keep what was already observed when resuming work interrupted by a restart.
+    if (!task.lastError?.startsWith('Recovered after runtime restart')) task.evidence = createEvidence();
     task.assignedAgentId = agent.id;
     task.maxAttempts = getRetryBudget(s.settings.runtime.retryMaxAttempts);
     task.updatedAt = now;
@@ -1557,6 +1618,7 @@ class AgentRuntime {
     const failedCredentials = new Set<string>();
     const controller = new AbortController();
     this.activeControllers.set(task.id, controller);
+    let rejection: VerificationFailure | null = null;
     for (const m of attemptModels) {
       if (controller.signal.aborted) { error = 'Cancelled by user.'; break; }
       if (nonRetryableModels.has(m.id) || failedCredentials.has(m.credentialId)) continue;
@@ -1635,6 +1697,15 @@ class AgentRuntime {
         errorMessage: result.error,
       });
 
+      if (result.ok && result.verificationFailure) {
+        // The provider worked; the task did not. Do not penalise the model or retry on another one.
+        rejection = result.verificationFailure;
+        error = 'Completion not verified: ' + rejection.reason;
+        c.status = 'connected';
+        c.lastSuccessAt = new Date().toISOString();
+        break;
+      }
+
       if (result.ok && result.text) {
         const end = new Date().toISOString();
         c.status = 'connected';
@@ -1644,7 +1715,8 @@ class AgentRuntime {
         m.lastCheckedAt = end;
         m.lastError = null;
         task.status = 'completed';
-        task.result = result.text.slice(0, 20000);
+        const header = summarizeEvidence(task.requiredRole ?? agent.role, task.evidence ?? createEvidence());
+        task.result = ((header ? header + '\n\n' : '') + result.text).slice(0, 20000);
         task.lastError = null;
         task.inputTokens = result.inputTokens;
         task.outputTokens = result.outputTokens;
@@ -1693,7 +1765,7 @@ class AgentRuntime {
         });
         if (task.objectiveId) {
           const o = s.objectives.find((x) => x.id === task.objectiveId);
-          if (o && s.tasks.filter((x) => x.objectiveId === o.id).every((x) => x.status === 'completed')) {
+          if (o && s.tasks.filter((x) => x.objectiveId === o.id && !isSuperseded(x, s.tasks)).every((x) => x.status === 'completed')) {
             o.status = 'completed';
             o.updatedAt = end;
           }
@@ -1788,7 +1860,8 @@ class AgentRuntime {
     task.lastError = error;
     task.updatedAt = end;
     task.completedAt = end;
-    agent.status = cancelled ? 'idle' : 'blocked';
+    // An unverified result is the task's failure; the agent stays usable.
+    agent.status = cancelled || rejection ? 'idle' : 'blocked';
     agent.currentTaskId = null;
     agent.lastAction = (cancelled ? 'Cancelled: ' : 'Blocked: ') + task.title;
     agent.lastActivityAt = end;
@@ -1813,7 +1886,13 @@ class AgentRuntime {
       agentId: agent.id,
       taskId: task.id,
     });
-    if (task.objectiveId) {
+    const fixCycle = !cancelled && rejection?.kind === 'rejected'
+      ? planFixCycle(s.tasks, task, rejection.reason, () => 'tsk_' + crypto.randomUUID().slice(0, 10))
+      : null;
+    if (fixCycle) {
+      store.recordActivity({ type: 'task.created', severity: 'warning', summary: 'Queued "' + fixCycle.fix.title + '" and a re-check', detail: error, taskId: fixCycle.fix.id });
+    }
+    if (task.objectiveId && !fixCycle && !isSuperseded(task, s.tasks)) {
       const o = s.objectives.find((x) => x.id === task.objectiveId);
       if (o) {
         o.status = 'failed';

@@ -51,6 +51,7 @@ import {
 } from './server/skills.ts';
 import { listProjectFiles, readProjectFile, runProjectCommand, writeProjectFile } from './server/project-executor.ts';
 import { searchWeb, openWeb, downloadWeb } from './server/web.ts';
+import { isSuperseded } from './server/completion-evidence.ts';
 import { getRetryBudget, validatePlanDependencyIndexes, validateTaskDependencies } from './server/collaboration.ts';
 import { isModelEligibleForRole, normalizeModelRoleAssignments } from './server/model-routing.ts';
 
@@ -1507,7 +1508,7 @@ async function startServer(): Promise<void> {
     if (task.objectiveId) {
       const objective = state.objectives.find((o) => o.id === task.objectiveId);
       if (objective) {
-        const scoped = state.tasks.filter((t) => t.objectiveId === objective.id);
+        const scoped = state.tasks.filter((t) => t.objectiveId === objective.id && !isSuperseded(t, state.tasks));
         if (scoped.length > 0 && scoped.every((t) => t.status === 'completed')) {
           objective.status = 'completed';
         } else if (scoped.some((t) => t.status === 'failed')) {

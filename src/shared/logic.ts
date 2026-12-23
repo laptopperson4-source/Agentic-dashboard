@@ -715,7 +715,7 @@ export function classifyAgentActionSafety(
       const isGitRead = cmd === 'git-status' || cmd === 'git-diff';
       const isVersionRead = cmd === 'node-version' || cmd === 'npm-version';
       const isDepInstall = cmd === 'install-dependencies';
-      const isBuildOrLint = cmd === 'project-build' || cmd === 'project-lint';
+      const isBuildOrLint = cmd === 'project-build' || cmd === 'project-lint' || cmd === 'project-test';
 
       if (isGitRead) {
         const permitted = permissions.allowGitOperations;
@@ -772,7 +772,7 @@ export function classifyAgentActionSafety(
           actionType: 'run_command',
           summary: `Run ${cmd}`,
           target: cmd,
-          reason: 'Running build or lint scripts executes workspace package scripts and may emit build artifacts.',
+          reason: 'Running build, lint or test scripts executes workspace package scripts and may emit build artifacts.',
           blockedReason: permitted ? null : 'Permission allowCommandExecution is disabled in Settings.',
         };
       }
