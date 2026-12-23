@@ -15,7 +15,7 @@ export function getModelRoleIncompatibility(model: RoleEligibleModel, _role: Mod
   const capabilities = new Set<ModelCapability>(model.capabilities);
   const specialistOnly = SPECIALIST_CAPABILITIES.some((capability) => capabilities.has(capability)) &&
     !AGENT_CAPABILITIES.some((capability) => capabilities.has(capability));
-  if (specialistOnly) return 'This model only declares specialist audio, classification or embedding capabilities.';
+  if (specialistOnly) return 'This model does not declare general-text chat capability.';
   return null;
 }
 
