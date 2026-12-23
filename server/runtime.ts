@@ -1168,6 +1168,9 @@ class AgentRuntime {
       }
     }
     let primaryTasks = children.filter((item) => !item.useHelperPool);
+    for (const helper of children.filter((item) => item.useHelperPool)) {
+      helper.dependsOnTaskIds = [...new Set([...helper.dependsOnTaskIds, ...primaryTasks.map((item) => item.id)])];
+    }
     if (primaryTasks.length === 0) {
       const id = 'tsk_' + crypto.randomUUID().slice(0, 10);
       const fallbackTask: TaskRecord = {
