@@ -32,4 +32,4 @@ The HTTP integration test starts the actual server in a temporary workspace and 
 
 ## Verification
 
-The current PR head has passed both GitHub Actions jobs: Linux type-check, all 78 tests, dashboard build, and Electron terminal build; and Windows type-check, all 78 tests, and Electron terminal build.
+The implementation at commit `19d8a8b67e64d27d3b0ee75298bb3af76070223f` passed both GitHub Actions jobs: Linux type-check, all 78 tests, dashboard build, and Electron terminal build; and Windows type-check, all 78 tests, and Electron terminal build. A documentation-only update follows that verified implementation and is being rechecked by CI.
