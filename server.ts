@@ -917,8 +917,10 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Model not found.' });
       return;
     }
-    if (parsed.data.assignedRole !== undefined && parsed.data.assignedRole !== null && !isModelEligibleForRole(model, 'developer')) {
-      res.status(400).json({ error: 'This model family is not eligible for agent roles. Keep it unassigned; it remains available for its supported task type.' });
+    const nextCapabilities = parsed.data.capabilities ?? model.capabilities;
+    const nextRole = parsed.data.assignedRole !== undefined ? parsed.data.assignedRole : model.assignedRole;
+    if (nextRole && nextRole !== 'helper' && !isModelEligibleForRole({ ...model, capabilities: nextCapabilities }, nextRole)) {
+      res.status(400).json({ error: 'This model is not compatible with agent roles. Keep it unassigned or choose an enabled chat model for the role.' });
       return;
     }
     if (parsed.data.displayName !== undefined) model.displayName = parsed.data.displayName;
