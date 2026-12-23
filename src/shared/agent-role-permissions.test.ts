@@ -55,3 +55,11 @@ test('only developers may invoke dependency installation commands', () => {
     assert.equal(isAgentCommandAllowed(role, 'install-dependencies'), false);
   }
 });
+
+test('unlisted tools and commands are denied by default', () => {
+  for (const role of ['architect', 'researcher', 'developer', 'reviewer', 'tester', 'debugger', 'coordinator'] as const) {
+    assert.equal(isAgentToolAllowed(role, 'run_skill_script'), false);
+    assert.equal(isAgentToolAllowed(role, 'unknown_tool'), false);
+    assert.equal(isAgentCommandAllowed(role, 'arbitrary-shell-command'), false);
+  }
+});
