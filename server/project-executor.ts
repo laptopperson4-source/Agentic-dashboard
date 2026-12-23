@@ -173,6 +173,36 @@ export async function writeProjectFile(relativePath: string, content: string): P
   return { path: relativePath, bytes, beforeHash, afterHash: hash(content) };
 }
 
+/** Creates a new project file atomically. Existing files are never overwritten. */
+export async function createProjectFile(relativePath: string, content: string): Promise<{ path: string; bytes: number; beforeHash: null; afterHash: string }> {
+  if (!store.getState().settings.projectPermissions.allowFileWrites) throw new Error('Project file writes are disabled in Settings.');
+  const bytes = Buffer.byteLength(content, 'utf8');
+  if (bytes > MAX_WRITE_BYTES) throw new Error('File creation is limited to 1 MB per operation.');
+  const target = await resolveTarget(relativePath, true);
+  if (activeWrites.has(target)) throw new Error('Another agent is already writing this file. Retry after that operation finishes.');
+  activeWrites.add(target);
+  const hash = (data: string | Buffer) => crypto.createHash('sha256').update(data).digest('hex');
+  let handle: Awaited<ReturnType<typeof fs.open>> | null = null;
+  try {
+    try { handle = await fs.open(target, 'wx', 0o600); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('A file already exists at this location. Use the file-editing operation instead of replacing it.');
+      throw error;
+    }
+    await handle.writeFile(content, { encoding: 'utf8' });
+    await handle.sync();
+    await handle.close();
+    handle = null;
+    const saved = await fs.readFile(target);
+    const afterHash = hash(saved);
+    if (saved.byteLength !== bytes || afterHash !== hash(content)) throw new Error('File creation verification failed: saved content does not match the requested content.');
+    return { path: relativePath, bytes, beforeHash: null, afterHash };
+  } catch (error) {
+    if (handle) await handle.close().catch(() => undefined);
+    throw error;
+  } finally { activeWrites.delete(target); }
+}
+
 
 type InstallStep = { executable: string; args: string[]; label: string; timeoutMs: number };
 
