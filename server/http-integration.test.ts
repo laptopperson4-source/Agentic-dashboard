@@ -110,7 +110,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
           if (fallbackHelperToolCalls++ === 0) {
             content = JSON.stringify({ type: 'tool', name: 'read_file', path: 'fallback-backend-output.txt' });
           } else {
-            content = 'Fallback Helper cross-check result: both specialist workstreams were independently checked.';
+            content = 'Fallback Helper cross-check result: both specialist workstreams were independently checked.\nVERDICT: PASS';
           }
         } else if (mode === 'coordinator' && conversation.includes('Task: Coordinate objective:')) {
           const callIndex = coordinatorCalls++;
@@ -143,7 +143,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
           if (coordinatorHelperToolCalls++ === 0) {
             content = JSON.stringify({ type: 'tool', name: 'read_file', path: 'coordinator-backend-output.txt' });
           } else {
-            content = 'Helper cross-check result: both specialist results were independently reviewed; no unresolved contradictions were found.';
+            content = 'Helper cross-check result: both specialist results were independently reviewed; no unresolved contradictions were found.\nVERDICT: PASS';
           }
         } else if (mode === 'tool' || mode === 'tool-then-hang') {
           const callIndex = toolCalls++;
