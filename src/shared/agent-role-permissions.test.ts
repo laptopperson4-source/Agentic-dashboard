@@ -17,6 +17,9 @@ test('coordinator can coordinate but cannot implement or execute project command
 
 test('developer is the only role allowed to write project files and install dependencies', () => {
   assert.equal(isAgentToolAllowed('developer', 'write_file'), true);
+  assert.equal(isAgentToolAllowed('developer', 'install_skill'), true);
+  assert.equal(isAgentToolAllowed('developer', 'install_skill_dependencies'), true);
+  assert.equal(isAgentToolAllowed('developer', 'run_skill_script'), true);
   assert.equal(isAgentToolAllowed('developer', 'install_dependencies'), true);
   for (const role of ['architect', 'researcher', 'reviewer', 'tester', 'debugger', 'coordinator'] as const) {
     assert.equal(isAgentToolAllowed(role, 'write_file'), false, role + ' must not write project files');
