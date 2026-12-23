@@ -25,7 +25,7 @@ test('developer needs a real project file change', () => {
   assert.equal(evaluateCompletion('developer', evidence, 'Done.'), null);
 });
 
-test('a change that is reverted does not count', () => {
+test('verified creation evidence is included in completion summary', () => {\n  const evidence = createEvidence();\n  recordFileWrite(evidence, 'agentic.txt', null, 'sha256');\n  recordFileCreation(evidence, 'agentic.txt', 'C:/project/agentic.txt', 23, 'sha256');\n  const summary = summarizeEvidence('developer', evidence);\n  assert.match(summary ?? '', /created agentic\\.txt/);\n  assert.match(summary ?? '', /C:\\/project\\/agentic\\.txt/);\n});\n\ntest('coordinator cannot complete without retrieving task results', () => {\n  const evidence = createEvidence();\n  assert.match(evaluateCompletion('coordinator', evidence, 'Everything is complete.')!.reason, /get_task_results/);\n  recordInspection(evidence, 'task-results');\n  assert.equal(evaluateCompletion('coordinator', evidence, 'Synthesis complete.'), null);\n});\n\ntest('a change that is reverted does not count', () => {
   const evidence = createEvidence();
   recordFileWrite(evidence, 'a.txt', 'one', 'two');
   recordFileWrite(evidence, 'a.txt', 'two', 'one');
