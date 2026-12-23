@@ -47,8 +47,13 @@ export async function runSlashCommand(raw: string, deps: SlashDeps): Promise<voi
         printLine('  /approvals           List pending safety approvals');
         printLine('  /approve <id>        Approve a pending action');
         printLine('  /deny <id>           Deny a pending action');
-        printLine('  /pause               Pause dispatch of queued tasks');
-        printLine('  /resume              Resume queued-task dispatch');
+        printLine('  /pause               Immediately pause all tasks, including active executions');
+        printLine('  /resume              Resume all paused tasks');
+        printLine('  /task pause <id>     Immediately pause one task');
+        printLine('  /task resume <id>    Resume one paused task');
+        printLine('  /tasks pause-all | resume-all | delete-all');
+        printLine('  /runtime reset       Clear agent logs, activity and terminal messages');
+        printLine('  /clear               Clear terminal screen and scrollback');
         printLine('  /stop <task-id>      Alias for safe task cancellation');
         printLine('  /chat <role|team> <message>  Message an agent by role or message the team');
         printLine('  @team <task>          Create a team objective for the Coordinator');
@@ -113,14 +118,44 @@ export async function runSlashCommand(raw: string, deps: SlashDeps): Promise<voi
       }
       case '/pause':
       case '/resume': {
-        const result = await bridge?.request('/api/runtime/' + (command === '/pause' ? 'pause' : 'resume'), 'POST');
-        const paused = result && typeof result === 'object' ? (result as { dispatchPaused?: unknown }).dispatchPaused : undefined;
-        if (typeof paused !== 'boolean') { printLine('The runtime did not confirm the dispatch state change.'); break; }
-        if (command === '/pause' && paused) printLine('Queued-task dispatch paused. Already-running provider calls will finish.');
-        else if (command === '/resume' && !paused) printLine('Queued-task dispatch resumed.');
-        else printLine('Runtime reports queued-task dispatch is ' + (paused ? 'paused' : 'running') + '.');
+        const result = await bridge?.request('/api/runtime/' + (command === '/pause' ? 'pause' : 'resume'), 'POST') as { dispatchPaused?: boolean; paused?: number; interrupted?: number; resumed?: number; snapshot?: unknown };
+        if (typeof result?.dispatchPaused !== 'boolean') { printLine('The runtime did not confirm the task control operation.'); break; }
+        if (result.snapshot) consumeAgentActivity(result.snapshot);
+        if (command === '/pause') printLine('All tasks paused. ' + (result.paused ?? 0) + ' task(s) suspended; ' + (result.interrupted ?? 0) + ' active execution(s) interrupted.');
+        else printLine('Runtime resumed. ' + (result.resumed ?? 0) + ' paused task(s) requeued.');
         break;
       }
+      case '/task': {
+        const [action, taskId] = args.split(/\\s+/, 2);
+        if (!['pause', 'resume'].includes(action || '') || !taskId) { printLine('Usage: /task <pause|resume> <task-id>'); break; }
+        const result = await bridge?.request('/api/tasks/' + encodeURIComponent(taskId) + '/' + action, 'POST') as { ok?: boolean; message?: string; snapshot?: unknown };
+        if (result?.snapshot) consumeAgentActivity(result.snapshot);
+        printLine(result?.message || (result?.ok ? 'Task control confirmed.' : 'Task control was not accepted.'));
+        break;
+      }
+      case '/tasks': {
+        if (!['pause-all', 'resume-all', 'delete-all'].includes(args)) { printLine('Usage: /tasks <pause-all|resume-all|delete-all>'); break; }
+        const result = args === 'pause-all'
+          ? await bridge?.request('/api/tasks/pause-all', 'POST') as { paused?: number; interrupted?: number; snapshot?: unknown }
+          : args === 'resume-all'
+            ? await bridge?.request('/api/tasks/resume-all', 'POST') as { resumed?: number; snapshot?: unknown }
+            : await bridge?.request('/api/tasks', 'DELETE') as { deleted?: number; snapshot?: unknown };
+        if (result?.snapshot) consumeAgentActivity(result.snapshot);
+        if (args === 'pause-all') printLine('Paused ' + (result?.paused ?? 0) + ' task(s); interrupted ' + (result?.interrupted ?? 0) + ' active execution(s).');
+        else if (args === 'resume-all') printLine('Requeued ' + (result?.resumed ?? 0) + ' paused task(s).');
+        else printLine('Permanently deleted ' + (result?.deleted ?? 0) + ' task record(s).');
+        break;
+      }
+      case '/runtime': {
+        if (args !== 'reset') { printLine('Usage: /runtime reset'); break; }
+        const result = await bridge?.request('/api/runtime/reset', 'POST') as { cleared?: number; snapshot?: unknown };
+        if (result?.snapshot) consumeAgentActivity(result.snapshot);
+        printLine('Cleared ' + (result?.cleared ?? 0) + ' runtime activity/log/message record(s). Tasks were not deleted.');
+        break;
+      }
+      case '/clear':
+        printLine('\\x1b[2J\\x1b[H\\x1b[3J');
+        break;
       case '/chat':
       case '/team': {
         const separator = args.indexOf(' ');
