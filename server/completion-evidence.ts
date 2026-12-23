@@ -97,6 +97,7 @@ export function evaluateCompletion(
   underReview: string[] = [],
   /** The agent has already had its one corrective turn. */
   nudged = false,
+  task?: Pick<TaskRecord, 'title' | 'description'>,
 ): VerificationFailure | null {
   // After the corrective turn, a quoted tool request is report text; role evidence still applies.
   if (!nudged && containsUnexecutedToolCall(reply)) {
@@ -109,6 +110,9 @@ export function evaluateCompletion(
     // A recovered write (for example to a corrected path) is reported, not fatal, once something changed.
     if (failedWrite && !(nudged && changedFiles(evidence).length > 0)) return missing('A file write never succeeded: ' + failedWrite.target + ' (' + failedWrite.message + ').');
     if (changedFiles(evidence).length === 0) return missing('No project file was changed by this task.');
+    const requestsNewFile = /\b(?:create|make)\b[\s\S]{0,120}\b(?:file|[\w.-]+\.[a-z0-9]{1,8})\b/i.test((task?.title ?? '') + ' ' + (task?.description ?? ''))
+      || /\bnew file\b/i.test((task?.title ?? '') + ' ' + (task?.description ?? ''));
+    if (requestsNewFile && !(evidence.createdFiles?.length)) return missing('This task requests a new file, but no successful create_file operation was recorded. Use create_file and report its verified path.');
     for (const command of ['project-test', 'project-build', 'project-lint']) {
       const latest = latestCommand(evidence, command);
       if (!latest || latest.exitCode === 0 || isMissingScript(latest.outputTail)) continue;
