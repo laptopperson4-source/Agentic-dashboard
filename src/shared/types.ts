@@ -48,6 +48,7 @@ export type TaskStatus =
   | 'queued'
   | 'in-progress'
   | 'blocked'
+  | 'paused'
   | 'completed'
   | 'failed';
 

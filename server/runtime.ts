@@ -201,6 +201,7 @@ class AgentRuntime {
   private dispatchPaused = false;
   private pendingTerminalInstructions = new Map<string, Array<{ taskId: string; message: string }>>();
   private activeControllers = new Map<string, AbortController>();
+  private pauseRequested = new Set<string>();
 
   queueTerminalInstruction(agentId: string, message: string): { queued: boolean; agentName?: string; message?: string } {
     const agent = store.getState().agents.find((item) => item.id === agentId || item.name.toLowerCase() === agentId.toLowerCase() || item.role === agentId.toLowerCase());
@@ -233,6 +234,82 @@ class AgentRuntime {
     }
   }
 
+  private markTaskPaused(task: TaskRecord): void {
+    const now = new Date().toISOString();
+    task.status = 'paused'; task.lastError = null; task.completedAt = null; task.updatedAt = now;
+    store.releaseWorkspaceLocks(task.id);
+    const agent = store.getState().agents.find((item) => item.id === task.assignedAgentId);
+    if (agent) {
+      const history = agent.taskHistory.find((item) => item.taskId === task.id);
+      if (history) { history.status = 'paused'; history.endedAt = null; }
+      if (agent.currentTaskId === task.id) agent.currentTaskId = null;
+      if (agent.status !== 'retiring' && agent.status !== 'offline') agent.status = 'idle';
+      agent.lastAction = 'Paused: ' + task.title; agent.lastActivityAt = now; agent.updatedAt = now;
+    }
+    store.recordAgentLog({ agentId: agent?.id ?? 'system', taskId: task.id, kind: 'system', summary: 'Task paused: ' + task.title, content: 'Execution stopped by user. Resume to requeue the task.' });
+    store.recordActivity({ type: 'task.updated', summary: 'Paused task: ' + task.title, taskId: task.id, agentId: agent?.id ?? null });
+    store.commit();
+  }
+
+  private async waitForTasksToStop(ids: string[]): Promise<void> {
+    while (ids.some((id) => this.active.has(id))) await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+
+  async pauseTask(id: string): Promise<{ updated: boolean; message: string }> {
+    const task = store.getState().tasks.find((item) => item.id === id);
+    if (!task) return { updated: false, message: 'Task not found.' };
+    if (task.status === 'paused') return { updated: true, message: 'Task is already paused.' };
+    if (task.status === 'queued') { this.markTaskPaused(task); return { updated: true, message: 'Queued task paused.' }; }
+    if (task.status !== 'in-progress') return { updated: false, message: 'Only queued or running tasks can be paused.' };
+    const controller = this.activeControllers.get(id);
+    if (!controller) return { updated: false, message: 'No safe interruption controller is available.' };
+    this.pauseRequested.add(id); controller.abort();
+    store.recordActivity({ type: 'task.updated', severity: 'warning', summary: 'Immediate pause requested: ' + task.title, taskId: id, agentId: task.assignedAgentId }); store.commit();
+    await this.waitForTasksToStop([id]);
+    return { updated: task.status === 'paused', message: task.status === 'paused' ? 'Execution stopped and task paused.' : 'Task state changed before pause completed.' };
+  }
+
+  async pauseAllTasks(): Promise<{ paused: number; interrupted: number }> {
+    this.dispatchPaused = true;
+    const state = store.getState();
+    const queued = state.tasks.filter((task) => task.status === 'queued');
+    const running = state.tasks.filter((task) => task.status === 'in-progress' && this.activeControllers.has(task.id));
+    for (const task of queued) this.markTaskPaused(task);
+    for (const task of running) { this.pauseRequested.add(task.id); this.activeControllers.get(task.id)?.abort(); }
+    store.recordActivity({ type: 'config.updated', summary: 'All tasks paused; active executions interrupted' }); store.commit();
+    await this.waitForTasksToStop(running.map((task) => task.id));
+    return { paused: queued.length + running.filter((task) => task.status === 'paused').length, interrupted: running.length };
+  }
+
+  resumeTask(id: string): { updated: boolean; message: string } {
+    const state = store.getState(); const task = state.tasks.find((item) => item.id === id);
+    if (!task) return { updated: false, message: 'Task not found.' };
+    if (task.status !== 'paused') return { updated: false, message: 'Task is not paused.' };
+    const now = new Date().toISOString(); task.status = 'queued'; task.updatedAt = now; task.lastError = null;
+    const agent = state.agents.find((item) => item.id === task.assignedAgentId);
+    if (agent) { const h = agent.taskHistory.find((item) => item.taskId === id); if (h) { h.status = 'queued'; h.endedAt = null; } if (agent.currentTaskId === id) agent.currentTaskId = null; if (!['offline','retiring'].includes(agent.status)) agent.status = 'idle'; agent.updatedAt = now; }
+    store.recordActivity({ type: 'task.updated', summary: 'Resumed task: ' + task.title, taskId: id, agentId: task.assignedAgentId }); store.commit();
+    if (!this.dispatchPaused) void this.tick(); return { updated: true, message: 'Task requeued.' };
+  }
+
+  async resumeAllTasks(): Promise<{ resumed: number }> {
+    const paused = store.getState().tasks.filter((task) => task.status === 'paused');
+    for (const task of paused) this.resumeTask(task.id);
+    this.resumeDispatch(); return { resumed: paused.length };
+  }
+
+  async deleteAllTasks(): Promise<{ deleted: number }> {
+    await this.pauseAllTasks(); const state = store.getState(); const ids = new Set(state.tasks.map((task) => task.id)); const deleted = state.tasks.length;
+    state.tasks = []; state.workspaceLocks = state.workspaceLocks.filter((lock) => !ids.has(lock.taskId));
+    state.pendingApprovals = state.pendingApprovals.filter((item) => !ids.has(item.taskId));
+    for (const agent of state.agents) { agent.taskHistory = agent.taskHistory.filter((item) => !ids.has(item.taskId)); if (agent.currentTaskId && ids.has(agent.currentTaskId)) agent.currentTaskId = null; if (!['offline','retiring'].includes(agent.status)) agent.status = 'idle'; agent.updatedAt = new Date().toISOString(); }
+    store.recordActivity({ type: 'config.updated', severity: 'warning', summary: 'All task records deleted', detail: deleted + ' task record(s) removed after active execution stopped.' }); store.commit(); return { deleted };
+  }
+
+  resetRuntimeActivity(): { cleared: number } {
+    const state = store.getState(); const cleared = state.activity.length + state.agentLogs.length + state.agentMessages.length;
+    state.activity = []; state.agentLogs = []; state.agentMessages = []; this.pendingTerminalInstructions.clear(); store.commit(); return { cleared };
+  }
   pauseDispatch(): void {
     this.dispatchPaused = true;
     store.recordActivity({ type: 'config.updated', summary: 'Queued-task dispatch paused from Agentic Terminal' });
@@ -1946,6 +2023,7 @@ class AgentRuntime {
     }
 
     const cancelled = controller.signal.aborted;
+    if (this.pauseRequested.has(task.id)) { this.pauseRequested.delete(task.id); this.markTaskPaused(task); this.activeControllers.delete(task.id); return; }
     if (cancelled) error = 'Cancelled by user.';
     const end = new Date().toISOString();
     store.releaseWorkspaceLocks(task.id);
