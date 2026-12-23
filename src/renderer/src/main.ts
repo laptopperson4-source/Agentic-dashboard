@@ -4,6 +4,7 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { runSlashCommand } from './terminal-commands.ts';
+import { parseAddressedTaskInput, parseDirectChatInput } from '../../shared/terminal-chat.ts';
 import type { AgentActivitySnapshot } from './terminal-activity.ts';
 import { FOX, sprite, logo } from './pixels.ts';
 
@@ -58,18 +59,17 @@ async function submit(raw: string): Promise<void> {
   if (!bridge) return;
   viewing = '';
   if (!/^\/(approve|deny)/.test(raw)) print('> ' + raw, 'user');
-  const directChat = /^\\/chat\\s+@?(\\S+)\\s+([\\s\\S]+)$/.exec(raw);
-  const addressedTask = /^@(\\S+)\\s+([\\s\\S]+)$/.exec(raw);
-  try {
+  const directChat = parseDirectChatInput(raw);
+  const addressedTask = parseAddressedTaskInput(raw);  try {
     if (directChat) {
       print('waiting for replies...');
-      const result = await bridge.request('/api/terminal/chat', 'POST', { agentId: directChat[1], message: directChat[2] }) as { answers?: { agentId: string; agentName: string; model: string; answer: string; ok: boolean; error?: string }[] };
+      const result = await bridge.request('/api/terminal/chat', 'POST', { agentId: directChat.agentId, message: directChat.message }) as { answers?: { agentId: string; agentName: string; model: string; answer: string; ok: boolean; error?: string }[] };
       for (const a of result.answers ?? []) local.push({ at: Date.now(), kind: a.ok ? 'reply' : 'reply failed', agent: a.agentId, name: a.agentName, model: a.model, text: clean(a.ok ? a.answer : a.error ?? 'No answer.') });
       if (!result.answers?.length) print('No agent replied.', 'error');
       draw();
     } else if (addressedTask) {
-      const target = addressedTask[1].toLowerCase();
-      const description = addressedTask[2].trim();
+      const target = addressedTask.target.toLowerCase();
+      const description = addressedTask.task;
       if (target === 'team') {
         await bridge.request('/api/objectives', 'POST', { title: description.slice(0, 180), description: description.slice(0, 3000) });
         print('Objective created. The Coordinator will plan and delegate the work.');
