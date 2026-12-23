@@ -13,6 +13,7 @@ import {
   recordFileWrite,
   recordInspection,
   recordToolError,
+  summarizeEvidence,
 } from './completion-evidence.ts';
 
 test('developer needs a real project file change', () => {
