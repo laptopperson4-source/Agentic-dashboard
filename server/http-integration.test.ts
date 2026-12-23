@@ -326,14 +326,22 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
 
     mode = 'tool';
     toolCalls = 0;
-    const queued = await request('/api/tasks', 'POST', {
+    const runtimePausedForAssignmentTest = await request('/api/runtime/pause', 'POST');
+    assert.equal(runtimePausedForAssignmentTest.response.status, 200);
+    const taskPayload = {
       title: 'Provider-backed file-write integration test',
       description: 'Create the requested integration output file using the scoped create_file tool.',
       status: 'queued',
       assignedAgentId: agentId,
       requiredRole: 'developer',
-    });
+    };
+    const queued = await request('/api/tasks', 'POST', taskPayload);
     assert.equal(queued.response.status, 201);
+    const duplicateAssignment = await request('/api/tasks', 'POST', taskPayload);
+    assert.equal(duplicateAssignment.response.status, 409);
+    assert.match(duplicateAssignment.payload?.error ?? '', /already has a queued or running task/i);
+    const runtimeResumedAfterAssignmentTest = await request('/api/runtime/resume', 'POST');
+    assert.equal(runtimeResumedAfterAssignmentTest.response.status, 200);
     const taskId = queued.payload?.task?.id as string;
     assert.ok(taskId);
     let approvalWasRequired = false;
