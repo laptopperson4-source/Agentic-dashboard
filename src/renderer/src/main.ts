@@ -20,12 +20,16 @@ let shellId = '', expanded = false, viewing = '', choice = 1, seen = '', done = 
 root.innerHTML = `<div id="bar"></div><div id="screen"><div id="stage"><div id="log" role="log"></div><div id="card" hidden></div></div>
 <aside><ul id="party" aria-label="Agents"></ul><div id="fox"></div></aside></div>
 <div id="dock"><div id="ask" role="alertdialog" aria-label="Approval request" hidden></div>
+<div id="thinking" hidden><button id="thinking-toggle" type="button" aria-expanded="false" aria-controls="thinking-panel"><span class="thinking-spinner" aria-hidden="true"></span><span id="thinking-label">thinking</span><span class="thinking-chevron" aria-hidden="true">▾</span></button><div id="thinking-panel" hidden></div></div>
 <div id="prompt">&gt;<div class="field"><div id="echo" aria-hidden="true"></div><textarea id="input" aria-label="Task or command" spellcheck="false"></textarea></div></div>
 <div id="menu"></div></div>
 <div id="shell" hidden></div>
 <div id="title" hidden>${logo('AGENTIC')}${sprite(FOX, 144)}<p>PRESS ENTER</p></div>`;
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => root.querySelector<T>('#' + id)!;
 const input = $<HTMLTextAreaElement>('input'), log = $('log'), host = $('shell'), title = $('title');
+const thinkingToggle = $<HTMLButtonElement>('thinking-toggle'), thinkingLabel = $('thinking-label'), thinkingPanel = $('thinking-panel');
+let thinkingExpanded = false;
+thinkingToggle.addEventListener('click', () => { thinkingExpanded = !thinkingExpanded; thinkingToggle.setAttribute('aria-expanded', String(thinkingExpanded)); thinkingPanel.hidden = !thinkingExpanded; });
 
 const el = (tag: string, cls = '', text = '') => { const n = document.createElement(tag); n.className = cls; n.textContent = text; return n; };
 const clean = (v: string) => v.replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\x00-\x08\x0B-\x1F\x7F]/g, '');
@@ -282,6 +286,68 @@ function draw(): void {
   const lines = [...events, ...local].sort((a, b) => a.at - b.at).slice(-300);
   const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
   set(log, expanded + lines.map((l) => l.at + l.text).join() + agents.map(label).join(), () => lines.length ? battle(lines) : [el('p', 'note', 'Your party is ready. Type a quest, or /help.')]);
+
+  // Render only observed runtime state: task status, agent logs and actual inter-agent messages.
+  const activeAgents = agents.filter(isBusy);
+  const completedLog = (snap.agentLogs ?? []).find((entry) => entry.summary.startsWith('Completed task:'));
+  const showDone = activeAgents.length === 0 && Date.now() < cheerUntil && Boolean(completedLog);
+  $('thinking').hidden = activeAgents.length === 0 && !showDone;
+  if (activeAgents.length) {
+    thinkingLabel.textContent = activeAgents.length === 1 ? 'thinking · ' + label(activeAgents[0]) : 'thinking · ' + activeAgents.length + ' agents';
+    thinkingToggle.classList.add('is-thinking');
+    thinkingToggle.classList.remove('is-done');
+  } else if (showDone) {
+    thinkingLabel.textContent = 'done · ' + (completedLog?.summary.replace(/^Completed task:\s*/, '') ?? 'Task completed');
+    thinkingToggle.classList.remove('is-thinking');
+    thinkingToggle.classList.add('is-done');
+  }
+  if (!activeAgents.length && !showDone) {
+    thinkingExpanded = false;
+    thinkingToggle.setAttribute('aria-expanded', 'false');
+    thinkingPanel.hidden = true;
+  } else {
+    thinkingPanel.hidden = !thinkingExpanded;
+    if (thinkingExpanded) {
+      const rows: HTMLElement[] = [];
+      const messageRecords = (snap.agentMessages ?? []).slice().sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+      for (const current of activeAgents) {
+        const task = (snap.tasks ?? []).find((item) => item.id === current.currentTaskId)
+          ?? current.taskHistory?.find((item) => item.taskId === current.currentTaskId);
+        const section = el('section', 'thinking-agent');
+        const heading = el('header');
+        heading.append(el('b', '', label(current) + (current.role ? ' · ' + current.role : '')));
+        section.append(heading);
+        section.append(el('p', 'thinking-task', current.lastAction || (task ? 'Working on: ' + task.title : 'Working on assigned task')));
+        const logs = (snap.agentLogs ?? []).filter((entry) => entry.agentId === current.id && (!current.currentTaskId || !entry.taskId || entry.taskId === current.currentTaskId))
+          .slice(0, 4).reverse();
+        for (const entry of logs) {
+          const item = el('div', 'thinking-entry');
+          item.append(el('b', '', entry.kind + ' · ' + entry.summary));
+          if (entry.content?.trim()) item.append(el('p', '', clean(entry.content).slice(0, 700)));
+          section.append(item);
+        }
+        const messages = messageRecords.filter((message) => message.fromAgentId === current.id || message.toAgentId === current.id).slice(0, 4).reverse();
+        for (const message of messages) {
+          const from = agents.find((item) => item.id === message.fromAgentId);
+          const to = message.toAgentId ? agents.find((item) => item.id === message.toAgentId) : undefined;
+          const fromName = from ? label(from) : message.fromAgentId === 'terminal:user' ? 'You' : 'Agent';
+          const toName = to ? label(to) : message.toAgentId === null ? 'Team' : message.toAgentId === 'terminal:user' ? 'You' : 'Agent';
+          const item = el('div', 'thinking-message');
+          item.append(el('b', '', fromName + ' → ' + toName + ' · ' + message.kind), el('p', '', clean(message.content).slice(0, 700)));
+          section.append(item);
+        }
+        if (!logs.length && !messages.length) section.append(el('p', 'thinking-muted', 'Waiting for the next recorded action or message…'));
+        rows.push(section);
+      }
+      if (showDone && completedLog) {
+        const section = el('section', 'thinking-agent is-complete');
+        section.append(el('b', '', 'Completed'), el('p', '', completedLog.summary.replace(/^Completed task:\\s*/, '')));
+        if (completedLog.content) section.append(el('p', '', clean(completedLog.content).slice(0, 700)));
+        rows.push(section);
+      }
+      thinkingPanel.replaceChildren(...rows);
+    }
+  }
 
   set($('party'), agents.map((a) => a.id + a.status + modelName(a)).join(), () => agents.map((a) => {
     const item = el('li', a.role ?? '');
