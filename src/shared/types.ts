@@ -494,6 +494,7 @@ export type AgentActionType =
   | 'list_skills'
   | 'read_skill'
   | 'read_skill_resource'
+  | 'create_file'
   | 'write_file'
   | 'run_command'
   | 'install_dependencies'
