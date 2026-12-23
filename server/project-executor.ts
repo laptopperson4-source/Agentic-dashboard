@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -150,22 +151,26 @@ export async function readProjectMedia(relativePath: string, maxBytes = 24 * 102
   return { path: relativePath, data, size: stat.size };
 }
 
-export async function writeProjectFile(relativePath: string, content: string): Promise<{ path: string; bytes: number }> {
+export async function writeProjectFile(relativePath: string, content: string): Promise<{ path: string; bytes: number; beforeHash: string | null; afterHash: string }> {
   if (!store.getState().settings.projectPermissions.allowFileWrites) throw new Error('Project file writes are disabled in Settings.');
   const bytes = Buffer.byteLength(content, 'utf8');
   if (bytes > MAX_WRITE_BYTES) throw new Error('File writes are limited to 1 MB per operation.');
   const target = await resolveTarget(relativePath, true);
   if (activeWrites.has(target)) throw new Error('Another agent is already writing this file. Retry after that operation finishes.');
   activeWrites.add(target);
+  const hash = (data: string | Buffer) => crypto.createHash('sha256').update(data).digest('hex');
+  let beforeHash: string | null = null;
   const temp = target + '.agentic-tmp-' + process.pid;
   try {
+    try { beforeHash = hash(await fs.readFile(target)); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     await fs.writeFile(temp, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
     await fs.rename(temp, target);
   } finally {
     activeWrites.delete(target);
     await fs.rm(temp, { force: true }).catch(() => undefined);
   }
-  return { path: relativePath, bytes };
+  return { path: relativePath, bytes, beforeHash, afterHash: hash(content) };
 }
 
 

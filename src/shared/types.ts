@@ -376,7 +376,21 @@ export interface ObjectiveRecord {
   updatedAt: string;
 }
 
+/** What the runtime observed while a task ran; used to decide completion. */
+export interface TaskEvidence {
+  files: Array<{ path: string; beforeHash: string | null; afterHash: string; sequence: number }>;
+  commands: Array<{ command: string; exitCode: number; sequence: number; outputTail: string }>;
+  inspected: string[];
+  toolErrors: Array<{ tool: string; target: string; message: string }>;
+  sequence: number;
+}
+
 export interface TaskRecord {
+  evidence?: TaskEvidence;
+  /** Number of automatic fix rounds that led to this task. */
+  fixRound?: number;
+  /** Set on a rejected check that was replaced by a re-check task. */
+  supersededByTaskId?: string;
   id: string;
   objectiveId: string | null;
   title: string;
