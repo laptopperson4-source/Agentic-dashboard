@@ -63,7 +63,10 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
   const provider = createServer((req, res) => {
     if (req.method === 'GET' && req.url === '/v1/models') {
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ data: [{ id: 'agentic-integration-model', object: 'model' }] }));
+      res.end(JSON.stringify({ data: [
+        { id: 'agentic-integration-model', object: 'model' },
+        { id: 'agentic-integration-coordinator', object: 'model' },
+      ] }));
       return;
     }
     if (req.method === 'POST' && req.url === '/v1/chat/completions') {
