@@ -920,8 +920,8 @@ async function startServer(): Promise<void> {
       return;
     }
     const nextCapabilities = parsed.data.capabilities ?? model.capabilities;
-    const nextRole = parsed.data.assignedRole !== undefined ? parsed.data.assignedRole : model.assignedRole;
-    if (nextRole && !isModelEligibleForAssignedRole({ modelId: model.modelId, capabilities: nextCapabilities }, nextRole)) {
+    const requestedRole = parsed.data.assignedRole;
+    if (requestedRole && !isModelEligibleForAssignedRole({ modelId: model.modelId, capabilities: nextCapabilities }, requestedRole)) {
       res.status(400).json({ error: 'This model is not compatible with agent roles. Keep it unassigned or choose an enabled chat model for the role.' });
       return;
     }
@@ -942,11 +942,13 @@ async function startServer(): Promise<void> {
     if (parsed.data.enabled !== undefined) model.enabled = parsed.data.enabled;
     if (parsed.data.preferredRoles !== undefined) model.preferredRoles = parsed.data.preferredRoles;
     if (!isModelEligibleForRole(model, 'developer')) {
-      // For example the user has just marked it as a speech model: it loses every role.
+      // A model that becomes a specialist endpoint is removed from the agent pool.
       model.assignedRole = null;
       model.preferredRoles = [];
+      model.roleAssignmentSource = 'automatic';
       detachIneligibleAgents(state.agents, [model]);
     }
+    normalizeModelRoleAssignments(state.models);
     if (parsed.data.priority !== undefined) model.priority = parsed.data.priority;
     if (parsed.data.fallbackModelId !== undefined) model.fallbackModelId = parsed.data.fallbackModelId;
     if (parsed.data.contextWindow !== undefined) model.contextWindow = parsed.data.contextWindow;
