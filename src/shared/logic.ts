@@ -636,6 +636,21 @@ export function classifyAgentActionSafety(
       };
     }
 
+    case 'create_file': {
+      const target = action.path || 'unknown file';
+      const permitted = permissions.allowFileWrites;
+      return {
+        permitted,
+        destructive: true,
+        requiresApproval: permitted && !autonomousDestructive,
+        actionType: 'create_file',
+        summary: `Create file: ${target}`,
+        target,
+        reason: 'Creating a new project file changes workspace state and must never overwrite an existing file.',
+        blockedReason: permitted ? null : 'Project file writes are disabled in Settings.',
+      };
+    }
+
     case 'write_file': {
       const target = action.path || 'unknown file';
       const permitted = permissions.allowFileWrites;
