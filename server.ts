@@ -171,6 +171,7 @@ const updateTaskSchema = z.object({
 const createObjectiveSchema = z.object({
   title: z.string().trim().min(1, 'Objective title is required.').max(180),
   description: z.string().trim().max(3000).optional().default(''),
+  coordinatorAgentId: z.string().trim().nullable().optional().default(null),
   decomposeWithModelId: z.string().trim().nullable().optional().default(null),
   manualTasks: z
     .array(
@@ -1283,6 +1284,13 @@ async function startServer(): Promise<void> {
       return;
     }
     const state = store.getState();
+    const coordinatorAgent = parsed.data.coordinatorAgentId
+      ? state.agents.find((agent) => agent.id === parsed.data.coordinatorAgentId && agent.role === 'coordinator')
+      : null;
+    if (parsed.data.coordinatorAgentId && !coordinatorAgent) {
+      res.status(400).json({ error: 'The selected coordinator agent does not exist or does not have the coordinator role.' });
+      return;
+    }
     const now = new Date().toISOString();
     const objectiveId = `obj_${crypto.randomUUID().slice(0, 10)}`;
 
@@ -1346,7 +1354,7 @@ async function startServer(): Promise<void> {
         'Proposed work plan (JSON): ' + planDescription,
         'Delegate each planned work item using delegate_task. Create tasks in dependency order and use the task IDs returned by delegation to set downstream dependencies. Delegate independent research, review and test work to Helpers by setting useHelperPool=true when appropriate. Share relevant context with send_message. Once every required work item has been delegated, call finalize_objective exactly once.',
       ].join('\n\n'),
-      status: 'queued', assignedAgentId: null, dependsOnTaskIds: [], requiredRole: 'coordinator',
+      status: 'queued', assignedAgentId: coordinatorAgent?.id ?? null, dependsOnTaskIds: [], requiredRole: 'coordinator',
       inputTokens: 0, outputTokens: 0, lastError: null, createdAt: now, updatedAt: now, completedAt: null,
       result: null, attemptCount: 0, maxAttempts: Math.max(1, state.settings.runtime.retryMaxAttempts + 1),
     };
