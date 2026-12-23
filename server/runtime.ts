@@ -304,9 +304,9 @@ class AgentRuntime {
   async deleteAllTasks(): Promise<{ deleted: number }> {
     await this.pauseAllTasks(); const state = store.getState(); const ids = new Set(state.tasks.map((task) => task.id)); const deleted = state.tasks.length;
     state.tasks = []; state.workspaceLocks = state.workspaceLocks.filter((lock) => !lock.taskId || !ids.has(lock.taskId));
-    state.pendingApprovals = state.pendingApprovals.filter((item) => !ids.has(item.taskId));
+    state.pendingApprovals = state.pendingApprovals.filter((item) => !item.taskId || !ids.has(item.taskId));
     for (const agent of state.agents) { agent.taskHistory = agent.taskHistory.filter((item) => !ids.has(item.taskId)); if (agent.currentTaskId && ids.has(agent.currentTaskId)) agent.currentTaskId = null; if (!['offline','retiring'].includes(agent.status)) agent.status = 'idle'; agent.updatedAt = new Date().toISOString(); }
-    store.recordActivity({ type: 'config.updated', severity: 'warning', summary: 'All task records deleted', detail: deleted + ' task record(s) removed after active execution stopped.' }); store.commit(); return { deleted };
+    store.recordActivity({ type: 'config.updated', severity: 'warning', summary: 'All task records deleted', detail: deleted + ' task record(s) removed after active execution stopped.' }); store.commit(); this.resumeDispatch(); return { deleted };
   }
 
   resetRuntimeActivity(): { cleared: number } {
