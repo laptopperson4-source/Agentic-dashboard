@@ -126,7 +126,7 @@ export async function runSlashCommand(raw: string, deps: SlashDeps): Promise<voi
         break;
       }
       case '/task': {
-        const [action, taskId] = args.split(/\\s+/, 2);
+        const [action, taskId] = args.split(/\s+/, 2);
         if (!['pause', 'resume'].includes(action || '') || !taskId) { printLine('Usage: /task <pause|resume> <task-id>'); break; }
         const result = await bridge?.request('/api/tasks/' + encodeURIComponent(taskId) + '/' + action, 'POST') as { ok?: boolean; message?: string; snapshot?: unknown };
         if (result?.snapshot) consumeAgentActivity(result.snapshot);
@@ -154,7 +154,7 @@ export async function runSlashCommand(raw: string, deps: SlashDeps): Promise<voi
         break;
       }
       case '/clear':
-        printLine('\\x1b[2J\\x1b[H\\x1b[3J');
+        printLine('\x1b[2J\x1b[H\x1b[3J');
         break;
       case '/chat':
       case '/team': {
