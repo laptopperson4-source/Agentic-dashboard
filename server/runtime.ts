@@ -416,9 +416,9 @@ class AgentRuntime {
     const canUseTools = canWriteProject || canExecuteCommands;
     const canCoordinate = params.role === 'coordinator';
     const canUseCollaboration = true;
-    const canInspectMedia = true;
-    const canUseResearchTools = true;
-    const canUseSkillTools = true;
+    const canInspectMedia = params.role !== 'coordinator';
+    const canUseResearchTools = params.role !== 'coordinator';
+    const canUseSkillTools = params.role !== 'coordinator';
     const messages: RuntimeMessage[] = [
       {
         role: 'system',
@@ -487,7 +487,7 @@ class AgentRuntime {
       timeoutMs: params.timeoutMs,
       signal: params.signal,
     });
-    if (!last.ok || !last.text || (!canUseTools && !canInspectMedia && !canUseSkillTools)) return last;
+    if (!last.ok || !last.text || (!canUseTools && !canInspectMedia && !canUseSkillTools && !canUseCollaboration)) return last;
     let inputTokens = last.inputTokens;
     let outputTokens = last.outputTokens;
     let cachedTokens = last.cachedTokens;
