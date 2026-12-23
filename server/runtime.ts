@@ -31,6 +31,7 @@ import {
   runAgentSkillScript,
 } from './skills.ts';
 import { calculateUsageCost, classifyAgentActionSafety } from '../src/shared/logic.ts';
+import { isAgentCommandAllowed, isAgentToolAllowed } from '../src/shared/agent-role-permissions.ts';
 import type { AgentInstance, AgentRole, ModelRecord, TaskRecord } from '../src/shared/types.ts';
 import {
   installProjectDependencies,
@@ -588,6 +589,8 @@ class AgentRuntime {
       let toolResult: unknown;
 
       try {
+        if (!isAgentToolAllowed(params.role, request.name)) throw new Error(`Role "${params.role}" is not authorized to use tool "${request.name}".`);
+        if (request.name === 'run_command' && !isAgentCommandAllowed(params.role, request.command ?? '')) throw new Error(`Role "${params.role}" is not authorized to run command "${request.command ?? ''}".`);
         if (
           ![
             'inspect_media',

@@ -172,6 +172,7 @@ const updateTaskSchema = z.object({
 const createObjectiveSchema = z.object({
   title: z.string().trim().min(1, 'Objective title is required.').max(180),
   description: z.string().trim().max(3000).optional().default(''),
+  coordinatorAgentId: z.string().trim().nullable().optional().default(null),
   decomposeWithModelId: z.string().trim().nullable().optional().default(null),
   manualTasks: z
     .array(
@@ -917,8 +918,10 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Model not found.' });
       return;
     }
-    if (parsed.data.assignedRole !== undefined && parsed.data.assignedRole !== null && !isModelEligibleForRole(model, 'developer')) {
-      res.status(400).json({ error: 'This model family is not eligible for agent roles. Keep it unassigned; it remains available for its supported task type.' });
+    const nextCapabilities = parsed.data.capabilities ?? model.capabilities;
+    const nextRole = parsed.data.assignedRole !== undefined ? parsed.data.assignedRole : model.assignedRole;
+    if (nextRole && !isModelEligibleForRole({ ...model, capabilities: nextCapabilities }, nextRole)) {
+      res.status(400).json({ error: 'This model is not compatible with agent roles. Keep it unassigned or choose an enabled chat model for the role.' });
       return;
     }
     if (parsed.data.displayName !== undefined) model.displayName = parsed.data.displayName;
@@ -1304,6 +1307,17 @@ async function startServer(): Promise<void> {
       return;
     }
     const state = store.getState();
+    const coordinatorAgent = parsed.data.coordinatorAgentId
+      ? state.agents.find((agent) => agent.id === parsed.data.coordinatorAgentId && agent.role === 'coordinator')
+      : null;
+    if (parsed.data.coordinatorAgentId && !coordinatorAgent) {
+      res.status(400).json({ error: 'The selected coordinator agent does not exist or does not have the coordinator role.' });
+      return;
+    }
+    if (coordinatorAgent && (coordinatorAgent.status !== 'idle' || coordinatorAgent.paused)) {
+      res.status(409).json({ error: 'The selected coordinator is not available. Choose an idle, unpaused coordinator.' });
+      return;
+    }
     const now = new Date().toISOString();
     const objectiveId = `obj_${crypto.randomUUID().slice(0, 10)}`;
 
@@ -1367,7 +1381,7 @@ async function startServer(): Promise<void> {
         'Proposed work plan (JSON): ' + planDescription,
         'Delegate each planned work item using delegate_task. Create tasks in dependency order and use the task IDs returned by delegation to set downstream dependencies. Delegate independent research, review and test work to Helpers by setting useHelperPool=true when appropriate. Share relevant context with send_message. Once every required work item has been delegated, call finalize_objective exactly once.',
       ].join('\n\n'),
-      status: 'queued', assignedAgentId: null, dependsOnTaskIds: [], requiredRole: 'coordinator',
+      status: 'queued', assignedAgentId: coordinatorAgent?.id ?? null, dependsOnTaskIds: [], requiredRole: 'coordinator',
       inputTokens: 0, outputTokens: 0, lastError: null, createdAt: now, updatedAt: now, completedAt: null,
       result: null, attemptCount: 0, maxAttempts: Math.max(1, state.settings.runtime.retryMaxAttempts + 1),
     };
@@ -1406,6 +1420,21 @@ async function startServer(): Promise<void> {
       return;
     }
     const state = store.getState();
+    const assignedAgent = parsed.data.assignedAgentId
+      ? state.agents.find((agent) => agent.id === parsed.data.assignedAgentId)
+      : null;
+    if (parsed.data.assignedAgentId && !assignedAgent) {
+      res.status(404).json({ error: 'The selected agent does not exist.' });
+      return;
+    }
+    if (assignedAgent && parsed.data.requiredRole && assignedAgent.role !== parsed.data.requiredRole) {
+      res.status(400).json({ error: 'Task role "' + parsed.data.requiredRole + '" does not match the assigned agent role "' + assignedAgent.role + '".' });
+      return;
+    }
+    if (assignedAgent && (assignedAgent.status !== 'idle' || assignedAgent.paused)) {
+      res.status(409).json({ error: 'The selected agent is not available. Choose an idle, unpaused agent.' });
+      return;
+    }
     const dependencyValidation = validateTaskDependencies(state.tasks, parsed.data.objectiveId, null, parsed.data.dependsOnTaskIds);
     if (!dependencyValidation.valid) {
       res.status(400).json({ error: dependencyValidation.error });
@@ -1420,7 +1449,7 @@ async function startServer(): Promise<void> {
       status: parsed.data.status,
       assignedAgentId: parsed.data.assignedAgentId,
       dependsOnTaskIds: parsed.data.dependsOnTaskIds,
-      requiredRole: parsed.data.requiredRole,
+      requiredRole: assignedAgent?.role ?? parsed.data.requiredRole,
       inputTokens: 0,
       outputTokens: 0,
       lastError: null,
@@ -1429,28 +1458,26 @@ async function startServer(): Promise<void> {
       completedAt: parsed.data.status === 'completed' ? now : null,
     };
     state.tasks.unshift(task);
-    if (task.assignedAgentId) {
-      const agent = state.agents.find((a) => a.id === task.assignedAgentId);
-      if (agent) {
-        agent.currentTaskId = task.id;
-        agent.lastAction = `Assigned task: ${task.title}`;
-        agent.lastActivityAt = now;
-        agent.taskHistory.unshift({
-          taskId: task.id,
-          title: task.title,
-          status: task.status,
-          startedAt: now,
-          endedAt: null,
-          tokensUsed: 0,
-        });
-        store.recordAgentLog({
-          agentId: agent.id,
-          taskId: task.id,
-          kind: 'system',
-          summary: `Assigned task: ${task.title}`,
-          content: task.description || null,
-        });
-      }
+    if (task.assignedAgentId && assignedAgent) {
+      const agent = assignedAgent;
+      agent.currentTaskId = task.id;
+      agent.lastAction = `Assigned task: ${task.title}`;
+      agent.lastActivityAt = now;
+      agent.taskHistory.unshift({
+        taskId: task.id,
+        title: task.title,
+        status: task.status,
+        startedAt: now,
+        endedAt: null,
+        tokensUsed: 0,
+      });
+      store.recordAgentLog({
+        agentId: agent.id,
+        taskId: task.id,
+        kind: 'system',
+        summary: `Assigned task: ${task.title}`,
+        content: task.description || null,
+      });
     }
     store.recordActivity({
       type: 'task.created',

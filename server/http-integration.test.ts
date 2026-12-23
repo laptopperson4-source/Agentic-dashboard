@@ -525,6 +525,13 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
       child.exitCode !== null ? Promise.resolve() : Promise.race([new Promise<void>((resolve) => child.once('exit', () => resolve())), new Promise<void>((resolve) => setTimeout(resolve, 3000))]),
       new Promise<void>((resolve) => provider.close(() => resolve())),
     ]);
-    fs.rmSync(root, { recursive: true, force: true });
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      try { fs.rmSync(root, { recursive: true, force: true }); break; }
+      catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (!['EPERM', 'EBUSY', 'ENOTEMPTY'].includes(code ?? '') || attempt === 5) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 200 * (attempt + 1)));
+      }
+    }
   }
 });

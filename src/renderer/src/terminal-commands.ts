@@ -1,4 +1,3 @@
-import { parseAddressedChatInput } from '../../shared/terminal-chat.ts';
 import type { AgentActivitySnapshot } from './terminal-activity.ts';
 
 export type SlashDeps = {
@@ -33,15 +32,6 @@ export async function runSlashCommand(raw: string, deps: SlashDeps): Promise<voi
   const { bridge, printLine, printCommandError, currentSnapshot, consumeAgentActivity, startShell, getMainShellId } = deps;
   const mainShellId = getMainShellId();
 
-  const addressed = parseAddressedChatInput(raw);
-  if (addressed) {
-    await runSlashCommand('/chat ' + addressed.agentId + ' ' + addressed.message, deps);
-    return;
-  }
-  if (raw.trim().startsWith('@')) {
-    printLine('Usage: @team <message> or @<agent-name|role|agent-id> <message>');
-    return;
-  }
   const [command, ...parts] = raw.trim().split(/\s+/);
   const args = parts.join(' ').trim();
   const snapshot = currentSnapshot();
@@ -61,8 +51,8 @@ export async function runSlashCommand(raw: string, deps: SlashDeps): Promise<voi
         printLine('  /resume              Resume queued-task dispatch');
         printLine('  /stop <task-id>      Alias for safe task cancellation');
         printLine('  /chat <agent|role|team> <message>  Message a specific agent or the team');
-        printLine('  @team <message>       Ask the available agents by role');
-        printLine('  @<agent> <message>    Address an agent by name, role or ID');
+        printLine('  @team <task>          Create a team objective for the Coordinator');
+        printLine('  @<agent> <task>       Assign executable work to that agent\'s role');
         printLine('  /team <message>      Ask one available agent per core role');
         printLine('  /inject <agent> <message>  Queue a directive for the agent next turn');
         printLine('  /pause-agent <agent>      Pause future task dispatch to an agent');
