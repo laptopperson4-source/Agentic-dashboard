@@ -41,17 +41,46 @@ export function validateTaskDependencies(
 }
 
 export function visibleAgentMessages(
-  messages: AgentMessageRecord[],
-  objectiveId: string | null,
-  recipientAgentId: string,
-  limit = 30,
+  messages: AgentMessageRecord[], objectiveId: string | null, recipientAgentId: string, limit = 30, recipientTaskId?: string | null,
 ): AgentMessageRecord[] {
-  return messages
-    .filter((message) =>
-      message.objectiveId === objectiveId &&
-      (!message.toAgentId || message.toAgentId === recipientAgentId || message.fromAgentId === recipientAgentId),
-    )
-    .slice(0, Math.max(0, Math.min(200, limit)));
+  return messages.filter((message) => message.objectiveId === objectiveId && (
+    message.fromAgentId === recipientAgentId ||
+    (message.toTaskId
+      ? message.toTaskId === recipientTaskId && message.toAgentId === recipientAgentId
+      : !message.toAgentId || message.toAgentId === recipientAgentId)
+  )).slice(0, Math.max(0, Math.min(200, limit)));
+}
+
+/** Record each receipt; unacknowledged direct messages are deliberately redelivered. */
+export function markAgentMessagesDelivered(messages: AgentMessageRecord[], recipientAgentId: string, deliveredAt: string, recipientTaskId?: string | null): string[] {
+  if (!recipientAgentId) return [];
+  const delivered: string[] = [];
+  for (const message of messages) {
+    const addressed = message.toTaskId
+      ? message.toTaskId === recipientTaskId && message.toAgentId === recipientAgentId
+      : message.toAgentId === recipientAgentId;
+    if (!addressed || message.deliveryStatus === 'acknowledged') continue;
+    message.deliveryStatus = 'delivered';
+    message.deliveredAt ??= deliveredAt;
+    message.lastDeliveredAt = deliveredAt;
+    message.deliveryAttempts = (message.deliveryAttempts ?? 0) + 1;
+    delivered.push(message.id);
+  }
+  return delivered;
+}
+
+/** Acknowledgement requires a delivery receipt and a concrete recipient-supplied usage note. */
+export function acknowledgeAgentMessage(messages: AgentMessageRecord[], messageId: string, recipientAgentId: string, acknowledgedAt: string, usageNote: string, recipientTaskId?: string | null): boolean {
+  const message = messages.find((item) => item.id === messageId);
+  const note = usageNote.trim();
+  const correctTask = !message?.toTaskId || message.toTaskId === recipientTaskId;
+  if (!message || !recipientAgentId || message.toAgentId !== recipientAgentId || !correctTask || note.length < 12) return false;
+  if (message.deliveryStatus === 'acknowledged') return true;
+  if (message.deliveryStatus !== 'delivered') return false;
+  message.deliveryStatus = 'acknowledged';
+  message.acknowledgedAt = acknowledgedAt;
+  message.acknowledgementNote = note.slice(0, 1000);
+  return true;
 }
 
 export function evaluateTaskDependencies(

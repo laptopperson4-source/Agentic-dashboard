@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  acknowledgeAgentMessage,
   canAcquireWorkspaceLock,
   canAcquireWorkspaceMutationLease,
   canWriteWithWorkspaceLease,
@@ -9,6 +10,7 @@ import {
   getRetryBudget,
   getObjectiveStatus,
   getDispatchWaitReason,
+  markAgentMessagesDelivered,
   normalizeWorkspaceLockPath,
   isHelperCrossCheckTitle,
   isCoordinatorSynthesisTitle,
@@ -215,4 +217,65 @@ test('objective status is evidence-based across every scoped task', () => {
   assert.equal(getObjectiveStatus([task('done'), task('done-2')]), 'completed');
   assert.equal(getObjectiveStatus([task('done'), { ...task('failed'), status: 'failed' as const, lastError: 'provider failed' }]), 'failed');
   assert.equal(getObjectiveStatus([{ ...task('blocked'), status: 'blocked' as const }]), 'failed');
+});
+
+
+test('direct messages move from pending to delivered only for their intended recipient', () => {
+  const messages: AgentMessageRecord[] = [
+    { id: 'direct-1', objectiveId: 'obj-1', taskId: 'task-a', fromAgentId: 'agent-a', toAgentId: 'agent-b', kind: 'finding', content: 'Use the shared API contract.', createdAt: '2026-01-01T00:00:00Z' },
+    { id: 'direct-2', objectiveId: 'obj-1', taskId: 'task-a', fromAgentId: 'agent-a', toAgentId: 'agent-c', kind: 'finding', content: 'Private to C.', createdAt: '2026-01-01T00:00:01Z' },
+    { id: 'broadcast', objectiveId: 'obj-1', taskId: 'task-a', fromAgentId: 'agent-a', toAgentId: null, kind: 'status', content: 'Shared status.', createdAt: '2026-01-01T00:00:02Z' },
+  ];
+  assert.deepEqual(markAgentMessagesDelivered(messages, 'agent-b', '2026-01-01T00:00:03Z'), ['direct-1']);
+  assert.equal(messages[0].deliveryStatus, 'delivered');
+  assert.equal(messages[0].deliveredAt, '2026-01-01T00:00:03Z');
+  assert.equal(messages[1].deliveryStatus, undefined);
+  assert.deepEqual(markAgentMessagesDelivered(messages, 'agent-b', '2026-01-01T00:00:04Z'), ['direct-1'], 'unacknowledged messages are redelivered');
+  assert.equal(messages[0].deliveryAttempts, 2);
+  assert.equal(messages[0].lastDeliveredAt, '2026-01-01T00:00:04Z');
+});
+
+test('only the addressed agent can acknowledge a direct message and acknowledgement is idempotent', () => {
+  const messages: AgentMessageRecord[] = [
+    { id: 'direct-1', objectiveId: 'obj-1', taskId: 'task-a', fromAgentId: 'agent-a', toAgentId: 'agent-b', kind: 'finding', content: 'Use the shared API contract.', createdAt: '2026-01-01T00:00:00Z' },
+  ];
+  assert.equal(acknowledgeAgentMessage(messages, 'direct-1', 'agent-c', '2026-01-01T00:00:02Z', 'Used the finding.'), false);
+  assert.equal(acknowledgeAgentMessage(messages, 'missing', 'agent-b', '2026-01-01T00:00:02Z', 'Used the finding.'), false);
+  assert.equal(acknowledgeAgentMessage(messages, 'direct-1', 'agent-b', '2026-01-01T00:00:02Z', 'Used the finding.'), false, 'cannot acknowledge before delivery');
+  assert.deepEqual(markAgentMessagesDelivered(messages, 'agent-b', '2026-01-01T00:00:01Z'), ['direct-1']);
+  assert.equal(acknowledgeAgentMessage(messages, 'direct-1', 'agent-b', '2026-01-01T00:00:02Z', 'too short'), false);
+  assert.equal(acknowledgeAgentMessage(messages, 'direct-1', 'agent-b', '2026-01-01T00:00:02Z', 'Applied the API contract in my implementation.'), true);
+  assert.equal(messages[0].deliveryStatus, 'acknowledged');
+  assert.equal(messages[0].deliveredAt, '2026-01-01T00:00:01Z', 'first delivery timestamp is preserved');
+  assert.equal(messages[0].acknowledgedAt, '2026-01-01T00:00:02Z');
+  assert.equal(messages[0].acknowledgementNote, 'Applied the API contract in my implementation.');
+  assert.equal(acknowledgeAgentMessage(messages, 'direct-1', 'agent-b', '2026-01-01T00:00:03Z', 'Another later usage note.'), true, 'repeated acknowledgement is idempotent');
+  assert.equal(messages[0].acknowledgedAt, '2026-01-01T00:00:02Z', 'first acknowledgement timestamp is preserved');
+  assert.equal(messages[0].acknowledgementNote, 'Applied the API contract in my implementation.', 'first usage note is preserved');
+});
+
+
+test('unacknowledged direct messages are redelivered after a serialized restart and stop after acknowledgement', () => {
+  const original: AgentMessageRecord = {
+    id: 'persistent-message', objectiveId: 'obj-1', taskId: 'task-a', fromAgentId: 'agent-a', toAgentId: 'agent-b', kind: 'finding',
+    content: 'Use a stable interface.', createdAt: '2026-01-01T00:00:00Z', deliveryStatus: 'delivered',
+    deliveredAt: '2026-01-01T00:00:01Z', lastDeliveredAt: '2026-01-01T00:00:01Z', deliveryAttempts: 1,
+  };
+  const afterRestart = JSON.parse(JSON.stringify([original])) as AgentMessageRecord[];
+  assert.deepEqual(markAgentMessagesDelivered(afterRestart, 'agent-b', '2026-01-01T00:00:05Z'), ['persistent-message']);
+  assert.equal(afterRestart[0].deliveryAttempts, 2);
+  assert.equal(afterRestart[0].deliveredAt, '2026-01-01T00:00:01Z');
+  assert.equal(afterRestart[0].lastDeliveredAt, '2026-01-01T00:00:05Z');
+  assert.equal(acknowledgeAgentMessage(afterRestart, 'persistent-message', 'agent-b', '2026-01-01T00:00:06Z', 'Used it to update the service contract.'), true);
+  assert.deepEqual(markAgentMessagesDelivered(afterRestart, 'agent-b', '2026-01-01T00:00:07Z'), []);
+});
+
+test('task-scoped handoffs are visible only to the assigned recipient task and remain correlated to the source task', () => {
+  const messages: AgentMessageRecord[] = [
+    { id: 'handoff-1', objectiveId: 'obj-1', taskId: 'source-task', toTaskId: 'target-task', fromAgentId: 'agent-a', toAgentId: 'agent-b', kind: 'handoff', content: 'The API contract is stable.', createdAt: '2026-01-01T00:00:00Z' },
+  ];
+  assert.deepEqual(visibleAgentMessages(messages, 'obj-1', 'agent-b', 30, 'target-task').map((m) => m.id), ['handoff-1']);
+  assert.deepEqual(visibleAgentMessages(messages, 'obj-1', 'agent-b', 30, 'other-task'), [], 'same agent must not receive a task-scoped handoff in another task');
+  assert.deepEqual(visibleAgentMessages(messages, 'obj-1', 'agent-c', 30, 'target-task'), []);
+  assert.deepEqual(visibleAgentMessages(messages, 'obj-2', 'agent-b', 30, 'target-task'), []);
 });

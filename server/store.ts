@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Response } from 'express';
 import { normalizeModelRoleAssignments } from './model-routing.ts';
+import { acknowledgeAgentMessage, markAgentMessagesDelivered } from './collaboration.ts';
 import type {
   ActivityEvent,
   ActivityEventType,
@@ -343,17 +344,33 @@ export class AgenticStore {
     return record;
   }
 
-  recordAgentMessage(entry: Omit<AgentMessageRecord, 'id' | 'createdAt'>): AgentMessageRecord {
+  recordAgentMessage(entry: Omit<AgentMessageRecord, 'id' | 'createdAt' | 'deliveryStatus' | 'deliveredAt' | 'lastDeliveredAt' | 'deliveryAttempts' | 'acknowledgedAt' | 'acknowledgementNote'> & Partial<Pick<AgentMessageRecord, 'deliveryStatus' | 'deliveredAt' | 'lastDeliveredAt' | 'deliveryAttempts' | 'acknowledgedAt' | 'acknowledgementNote'>>): AgentMessageRecord {
+    const createdAt = new Date().toISOString();
+    const direct = Boolean(entry.toAgentId);
     const record: AgentMessageRecord = {
       id: `msg_${crypto.randomUUID().slice(0, 12)}`,
       ...entry,
-      createdAt: new Date().toISOString(),
+      createdAt,
+      deliveryStatus: entry.deliveryStatus ?? (direct ? 'pending' : 'delivered'),
+      deliveredAt: entry.deliveredAt ?? (direct ? null : createdAt),
+      lastDeliveredAt: entry.lastDeliveredAt ?? (direct ? null : createdAt),
+      deliveryAttempts: entry.deliveryAttempts ?? (direct ? 0 : 1),
+      acknowledgedAt: entry.acknowledgedAt ?? null,
+      acknowledgementNote: entry.acknowledgementNote ?? null,
     };
     this.state.agentMessages.unshift(record);
-    if (this.state.agentMessages.length > MAX_AGENT_MESSAGES) {
-      this.state.agentMessages = this.state.agentMessages.slice(0, MAX_AGENT_MESSAGES);
-    }
+    if (this.state.agentMessages.length > MAX_AGENT_MESSAGES) this.state.agentMessages = this.state.agentMessages.slice(0, MAX_AGENT_MESSAGES);
     return record;
+  }
+
+  markAgentMessagesDelivered(messageIds: string[], recipientAgentId: string, recipientTaskId?: string | null): number {
+    const ids = new Set(messageIds);
+    const selected = this.state.agentMessages.filter((message) => ids.has(message.id));
+    return markAgentMessagesDelivered(selected, recipientAgentId, new Date().toISOString(), recipientTaskId).length;
+  }
+
+  acknowledgeAgentMessage(messageId: string, recipientAgentId: string, usageNote: string, recipientTaskId?: string | null): boolean {
+    return acknowledgeAgentMessage(this.state.agentMessages, messageId, recipientAgentId, new Date().toISOString(), usageNote, recipientTaskId);
   }
 
   acquireWorkspaceLock(entry: Omit<WorkspaceFileLock, 'acquiredAt'>): { acquired: boolean; lock: WorkspaceFileLock | null } {
