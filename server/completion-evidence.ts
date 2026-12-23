@@ -34,7 +34,9 @@ export function recordFileCreation(evidence: TaskEvidence, path: string, absolut
   evidence.sequence += 1;
   evidence.createdFiles ??= [];
   evidence.createdFiles.push({ path, absolutePath, bytes, sha256, sequence: evidence.sequence });
-}\n\nexport function recordCommand(evidence: TaskEvidence, command: string, exitCode: number, output: string): void {
+}
+
+export function recordCommand(evidence: TaskEvidence, command: string, exitCode: number, output: string): void {
   evidence.sequence += 1;
   evidence.commands.push({ command, exitCode, sequence: evidence.sequence, outputTail: output.slice(-1500) });
 }
@@ -126,6 +128,9 @@ export function evaluateCompletion(
     return missing('No task results were retrieved. Call get_task_results and base the synthesis only on the returned statuses, errors and verified evidence.');
   }
 
+  if (role === 'coordinator') {
+    return base + 'Before reporting an objective complete, call get_task_results and inspect the returned task statuses, errors and verified file evidence. Report exact created-file paths only when they appear in the evidence; clearly identify missing or failed work.';
+  }
   if (role === 'tester') {
     const latest = latestCommand(evidence, 'project-test');
     if (!latest) {
