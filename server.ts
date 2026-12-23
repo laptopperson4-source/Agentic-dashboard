@@ -53,7 +53,7 @@ import { listProjectFiles, readProjectFile, runProjectCommand, writeProjectFile 
 import { searchWeb, openWeb, downloadWeb } from './server/web.ts';
 import { isSuperseded } from './server/completion-evidence.ts';
 import { getRetryBudget, validatePlanDependencyIndexes, validateTaskDependencies } from './server/collaboration.ts';
-import { isModelEligibleForRole, normalizeModelRoleAssignments } from './server/model-routing.ts';
+import { isModelEligibleForRole, detachIneligibleAgents, ineligibleModelMessage, normalizeModelRoleAssignments } from './server/model-routing.ts';
 
 const providerKindSchema = z.enum([
   'openai-compatible',
@@ -937,6 +937,12 @@ async function startServer(): Promise<void> {
     }
     if (parsed.data.enabled !== undefined) model.enabled = parsed.data.enabled;
     if (parsed.data.preferredRoles !== undefined) model.preferredRoles = parsed.data.preferredRoles;
+    if (!isModelEligibleForRole(model, 'developer')) {
+      // For example the user has just marked it as a speech model: it loses every role.
+      model.assignedRole = null;
+      model.preferredRoles = [];
+      detachIneligibleAgents(state.agents, [model]);
+    }
     if (parsed.data.priority !== undefined) model.priority = parsed.data.priority;
     if (parsed.data.fallbackModelId !== undefined) model.fallbackModelId = parsed.data.fallbackModelId;
     if (parsed.data.contextWindow !== undefined) model.contextWindow = parsed.data.contextWindow;
@@ -997,6 +1003,10 @@ async function startServer(): Promise<void> {
       model = state.models.find((m) => m.id === parsed.data.assignedModelId);
       if (!model) {
         res.status(400).json({ error: 'Assigned model does not exist.' });
+        return;
+      }
+      if (!isModelEligibleForRole(model, parsed.data.role)) {
+        res.status(400).json({ error: ineligibleModelMessage(model, parsed.data.role) });
         return;
       }
       const perModelCount = state.agents.filter(
@@ -1063,6 +1073,16 @@ async function startServer(): Promise<void> {
     if (!agent) {
       res.status(404).json({ error: 'Agent not found.' });
       return;
+    }
+    // Validate before changing anything, so a rejected update leaves the agent untouched.
+    if (parsed.data.role !== undefined || parsed.data.assignedModelId !== undefined) {
+      const nextRole = parsed.data.role ?? agent.role;
+      const nextModelId = parsed.data.assignedModelId !== undefined ? parsed.data.assignedModelId : agent.assignedModelId;
+      const nextModel = state.models.find((m) => m.id === nextModelId);
+      if (nextModel && !isModelEligibleForRole(nextModel, nextRole)) {
+        res.status(400).json({ error: ineligibleModelMessage(nextModel, nextRole) });
+        return;
+      }
     }
     const now = new Date().toISOString();
     if (parsed.data.name !== undefined) agent.name = parsed.data.name;
@@ -1703,7 +1723,7 @@ async function startServer(): Promise<void> {
 
     const answers: Array<{ agentId: string; agentName: string; role: string; model: string; answer: string; ok: boolean; error?: string }> = [];
     await Promise.all(targets.map(async (agent) => {
-      const model = state.models.find((item) => item.id === agent.assignedModelId && item.enabled && item.available);
+      const model = state.models.find((item) => item.id === agent.assignedModelId && item.enabled && item.available && isModelEligibleForRole(item, agent.role));
       const credential = model ? state.credentials.find((item) => item.id === model.credentialId && item.enabled) : undefined;
       const apiKey = credential ? getSecret(credential.id) : null;
       if (!model || !credential || !apiKey) {
@@ -2061,6 +2081,8 @@ async function startServer(): Promise<void> {
       status: agent.status === 'offline' || agent.status === 'retiring' ? agent.status : 'idle',
       currentTaskId: null,
     }));
+    normalizeModelRoleAssignments(state.models);
+    detachIneligibleAgents(state.agents, state.models);
     state.objectives = backup.objectives as ObjectiveRecord[];
     state.tasks = (backup.tasks as TaskRecord[]).map((task) =>
       task.status === 'in-progress'

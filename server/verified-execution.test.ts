@@ -189,3 +189,22 @@ test('a failing test triggers a fix, a passing re-check and a completed objectiv
 test('an unfixable test fails the objective after the bounded fix rounds', { timeout: 120_000 }, async () => {
   await implementTestAndReview(false);
 });
+
+test('a speech model cannot be given a role by hand or by dispatch', { timeout: 120_000 }, async () => {
+  await withServer(() => () => 'ok', async ({ api }) => {
+    const state = await api('/api/state');
+    const chat = state.models[0];
+    const added = await api('/api/models', 'POST', { provider: 'custom', credentialId: chat.credentialId, modelId: 'voice-tts', displayName: 'Voice', capabilities: ['general-text'], preferredRoles: ['developer'], priority: 1, enabled: true });
+    const speech = added.model;
+    assert.ok(speech, JSON.stringify(added).slice(0, 300) + ' chat=' + JSON.stringify(chat ?? null).slice(0, 200));
+    assert.equal(speech.assignedRole, null);
+    assert.match((await api('/api/agents', 'POST', { name: 'a', role: 'developer', assignedModelId: speech.id })).error, /cannot be given/);
+    const agent = (await api('/api/agents', 'POST', { name: 'b', role: 'developer', assignedModelId: chat.id })).agent;
+    assert.match((await api('/api/agents/' + agent.id, 'PATCH', { assignedModelId: speech.id })).error, /cannot be given/);
+    assert.match((await api('/api/models/' + speech.id, 'PATCH', { assignedRole: 'developer' })).error, /not eligible/);
+    // Marking an in-use model as audio generation takes it away from its agents.
+    await api('/api/models/' + chat.id, 'PATCH', { capabilities: ['audio-output'] });
+    const after = (await api('/api/state')).agents.find((item: any) => item.id === agent.id);
+    assert.equal(after.assignedModelId, null);
+  });
+});

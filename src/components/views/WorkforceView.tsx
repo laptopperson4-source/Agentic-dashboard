@@ -32,6 +32,7 @@ import {
   StatusLabel,
   type Tone,
 } from '../ui/Primitives';
+import { isModelEligibleForRole } from '../../../server/model-routing';
 
 interface WorkforceViewProps {
   snapshot: DashboardSnapshot;
@@ -89,7 +90,7 @@ export const WorkforceView: React.FC<WorkforceViewProps> = ({
   const [spawnError, setSpawnError] = useState<string | null>(null);
 
   const selectedAgent = snapshot.agents.find((a) => a.id === selectedId) ?? null;
-  const enabledModels = snapshot.models.filter((m) => m.enabled);
+  const enabledModels = snapshot.models.filter((m) => m.enabled && isModelEligibleForRole(m, 'developer'));
   const selectedSpawnModel = assignedModelId
     ? snapshot.models.find((m) => m.id === assignedModelId)
     : null;
