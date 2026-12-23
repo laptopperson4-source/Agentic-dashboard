@@ -61,9 +61,11 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
   let toolCalls = 0;
   let coordinatorCalls = 0;
   let coordinatorBackendToolCalls = 0;
+  let coordinatorHelperToolCalls = 0;
   let synthesisSawDelegatedEvidence = false;
   let fallbackCoordinatorCalls = 0;
   let fallbackBackendToolCalls = 0;
+  let fallbackHelperToolCalls = 0;
   let fallbackSynthesisSawEvidence = false;
   let hangingStarted = false;
   let observedAbort = false;
@@ -105,7 +107,11 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
         } else if (mode === 'coordinator-fallback' && conversation.includes('Task: Fallback architecture specialist work')) {
           content = 'Fallback architecture specialist result: the architecture workstream completed.';
         } else if (mode === 'coordinator-fallback' && conversation.includes('Task: Independent Helper cross-check')) {
-          content = 'Fallback Helper cross-check result: both specialist workstreams were independently checked.';
+          if (fallbackHelperToolCalls++ === 0) {
+            content = JSON.stringify({ type: 'tool', name: 'read_file', path: 'fallback-backend-output.txt' });
+          } else {
+            content = 'Fallback Helper cross-check result: both specialist workstreams were independently checked.';
+          }
         } else if (mode === 'coordinator' && conversation.includes('Task: Coordinate objective:')) {
           const callIndex = coordinatorCalls++;
           if (callIndex === 0) {
@@ -134,7 +140,11 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
         } else if (mode === 'coordinator' && conversation.includes('Task: Architecture specialist integration work')) {
           content = 'Architecture specialist result: independently reviewed the architecture and recorded findings.';
         } else if (mode === 'coordinator' && conversation.includes('Task: Independent Helper cross-check')) {
-          content = 'Helper cross-check result: both specialist results were independently reviewed; no unresolved contradictions were found.';
+          if (coordinatorHelperToolCalls++ === 0) {
+            content = JSON.stringify({ type: 'tool', name: 'read_file', path: 'coordinator-backend-output.txt' });
+          } else {
+            content = 'Helper cross-check result: both specialist results were independently reviewed; no unresolved contradictions were found.';
+          }
         } else if (mode === 'tool' || mode === 'tool-then-hang') {
           const callIndex = toolCalls++;
           if (callIndex === 0) {
@@ -392,6 +402,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     mode = 'coordinator';
     coordinatorCalls = 0;
     coordinatorBackendToolCalls = 0;
+    coordinatorHelperToolCalls = 0;
     synthesisSawDelegatedEvidence = false;
     const objectiveCreated = await request('/api/objectives', 'POST', {
       title: 'Coordinator lifecycle integration objective',
@@ -453,6 +464,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     mode = 'coordinator-fallback';
     fallbackCoordinatorCalls = 0;
     fallbackBackendToolCalls = 0;
+    fallbackHelperToolCalls = 0;
     fallbackSynthesisSawEvidence = false;
     const fallbackObjectiveCreated = await request('/api/objectives', 'POST', {
       title: 'Coordinator deterministic fallback integration objective',
