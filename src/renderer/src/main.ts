@@ -60,7 +60,8 @@ async function submit(raw: string): Promise<void> {
   viewing = '';
   if (!/^\/(approve|deny)/.test(raw)) print('> ' + raw, 'user');
   const directChat = parseDirectChatInput(raw);
-  const addressedTask = parseAddressedTaskInput(raw);  try {
+  const addressedTask = parseAddressedTaskInput(raw);
+  try {
     if (directChat) {
       print('waiting for replies...');
       const result = await bridge.request('/api/terminal/chat', 'POST', { agentId: directChat.agentId, message: directChat.message }) as { answers?: { agentId: string; agentName: string; model: string; answer: string; ok: boolean; error?: string }[] };
