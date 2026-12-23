@@ -170,8 +170,13 @@ export function validateCoordinatorDelegation(tasks: TaskRecord[], coordinatorTa
   const specialistTasks = delegated.filter((task) => task.useHelperPool !== true);
   const helperTasks = delegated.filter((task) => task.useHelperPool === true);
   if (specialistTasks.length === 0) return 'Coordinator must delegate at least one specialist task before finalizing.';
-  if (specialistTasks.length >= 2 && helperTasks.length === 0) {
-    return 'Coordinator must delegate an independent Helper-pool cross-check for a multi-workstream objective before finalizing.';
+  const crossCheck = helperTasks.find((helper) =>
+    specialistTasks.every((specialist) => helper.dependsOnTaskIds.includes(specialist.id)),
+  );
+  if (!crossCheck) {
+    return specialistTasks.length >= 2
+      ? 'Coordinator must delegate a Helper-pool cross-check that depends on every specialist workstream before finalizing.'
+      : 'Coordinator must delegate a Helper-pool cross-check that depends on the specialist result before finalizing.';
   }
   return null;
 }
