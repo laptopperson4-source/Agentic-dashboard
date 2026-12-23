@@ -135,11 +135,11 @@ export async function runSlashCommand(raw: string, deps: SlashDeps): Promise<voi
       }
       case '/tasks': {
         if (!['pause-all', 'resume-all', 'delete-all'].includes(args)) { printLine('Usage: /tasks <pause-all|resume-all|delete-all>'); break; }
-        const result = args === 'pause-all'
-          ? await bridge?.request('/api/tasks/pause-all', 'POST') as { paused?: number; interrupted?: number; snapshot?: unknown }
+        const result = (args === 'pause-all'
+          ? await bridge?.request('/api/tasks/pause-all', 'POST')
           : args === 'resume-all'
-            ? await bridge?.request('/api/tasks/resume-all', 'POST') as { resumed?: number; snapshot?: unknown }
-            : await bridge?.request('/api/tasks', 'DELETE') as { deleted?: number; snapshot?: unknown };
+            ? await bridge?.request('/api/tasks/resume-all', 'POST')
+            : await bridge?.request('/api/tasks', 'DELETE')) as { paused?: number; interrupted?: number; resumed?: number; deleted?: number; snapshot?: unknown };
         if (result?.snapshot) consumeAgentActivity(result.snapshot);
         if (args === 'pause-all') printLine('Paused ' + (result?.paused ?? 0) + ' task(s); interrupted ' + (result?.interrupted ?? 0) + ' active execution(s).');
         else if (args === 'resume-all') printLine('Requeued ' + (result?.resumed ?? 0) + ' paused task(s).');
