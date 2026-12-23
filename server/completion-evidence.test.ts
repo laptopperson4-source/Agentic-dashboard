@@ -41,8 +41,8 @@ test('verified creation evidence is included in completion summary', () => {
   recordFileWrite(evidence, 'agentic.txt', null, 'sha256');
   recordFileCreation(evidence, 'agentic.txt', 'C:/project/agentic.txt', 23, 'sha256');
   const summary = summarizeEvidence('developer', evidence);
-  assert.match(summary ?? '', /created agentic\\.txt/);
-  assert.match(summary ?? '', /C:\\/project\\/agentic\\.txt/);
+  assert.ok(summary?.includes('created agentic.txt'));
+  assert.ok(summary?.includes('C:/project/agentic.txt'));
 });
 
 test('coordinator cannot complete without retrieving task results', () => {
