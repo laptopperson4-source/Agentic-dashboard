@@ -149,7 +149,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
           const callIndex = toolCalls++;
           if (callIndex === 0) {
             const targetPath = mode === 'tool' ? 'runtime-integration-output.txt' : 'cancel-integration-output.txt';
-            content = JSON.stringify({ type: 'tool', name: 'write_file', path: targetPath, content: 'written by the real Agentic runtime' });
+            content = JSON.stringify({ type: 'tool', name: 'create_file', path: targetPath, content: 'written by the real Agentic runtime' });
           } else {
             if (request.messages?.some((item) => (item.content ?? '').includes('INTEGRATION DIRECTIVE FOR NEXT TURN'))) directiveWasApplied = true;
             content = 'The file write completed and the provider turn returned successfully.';
@@ -318,7 +318,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     toolCalls = 0;
     const queued = await request('/api/tasks', 'POST', {
       title: 'Provider-backed file-write integration test',
-      description: 'Create the requested integration output file using the scoped write_file tool.',
+      description: 'Create the requested integration output file using the scoped create_file tool.',
       status: 'queued',
       assignedAgentId: agentId,
       requiredRole: 'developer',
