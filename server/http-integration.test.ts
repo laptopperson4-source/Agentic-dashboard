@@ -201,7 +201,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
       modelId: 'agentic-integration-model',
       displayName: 'Agentic Integration Model',
       capabilities: ['coding', 'general-text', 'tool-calling'],
-      preferredRoles: ['developer'],
+      preferredRoles: ['architect', 'researcher', 'developer', 'reviewer', 'tester', 'debugger', 'coordinator'],
       priority: 10,
       enabled: true,
     });
