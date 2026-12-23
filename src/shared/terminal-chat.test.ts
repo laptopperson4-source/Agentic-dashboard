@@ -22,3 +22,22 @@ test('rejects incomplete or empty addressed messages', () => {
   assert.equal(parseAddressedChatInput('@developer   '), null);
   assert.equal(parseAddressedChatInput('ordinary shell input'), null);
 });
+
+import { parseAddressedTaskInput, parseDirectChatInput } from './terminal-chat.ts';
+
+test('parses addressed terminal task directives separately from direct chat', () => {
+  assert.deepEqual(parseAddressedTaskInput('@team refactor the task router'), {
+    target: 'team',
+    task: 'refactor the task router',
+  });
+  assert.deepEqual(parseAddressedTaskInput('@coordinator-7321f inspect and delegate this work'), {
+    target: 'coordinator-7321f',
+    task: 'inspect and delegate this work',
+  });
+  assert.deepEqual(parseDirectChatInput('/chat @coordinator-7321f what are you working on?'), {
+    agentId: 'coordinator-7321f',
+    message: 'what are you working on?',
+  });
+  assert.equal(parseDirectChatInput('@coordinator-7321f inspect this'), null);
+  assert.equal(parseAddressedTaskInput('/chat coordinator hello'), null);
+});
