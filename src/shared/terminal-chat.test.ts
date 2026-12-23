@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseAddressedChatInput } from './terminal-chat.ts';
+import { parseAddressedChatInput, parseAddressedTaskInput, parseDirectChatInput } from './terminal-chat.ts';
 
 test('parses team and agent mentions into direct terminal conversations', () => {
   assert.deepEqual(parseAddressedChatInput('@team summarize the active work'), {
@@ -23,7 +23,6 @@ test('rejects incomplete or empty addressed messages', () => {
   assert.equal(parseAddressedChatInput('ordinary shell input'), null);
 });
 
-import { parseAddressedTaskInput, parseDirectChatInput } from './terminal-chat.ts';
 
 test('parses addressed terminal task directives separately from direct chat', () => {
   assert.deepEqual(parseAddressedTaskInput('@team refactor the task router'), {
