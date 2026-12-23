@@ -38,3 +38,21 @@ test('only the coordinator may delegate or finalize objective work', () => {
     assert.equal(isAgentToolAllowed(role, 'finalize_objective'), false);
   }
 });
+
+import { isAgentCommandAllowed } from './agent-role-permissions.ts';
+
+test('tester and debugger can run checks but cannot install dependencies through run_command', () => {
+  for (const role of ['tester', 'debugger'] as const) {
+    assert.equal(isAgentCommandAllowed(role, 'project-test'), true);
+    assert.equal(isAgentCommandAllowed(role, 'project-lint'), true);
+    assert.equal(isAgentCommandAllowed(role, 'git-diff'), true);
+    assert.equal(isAgentCommandAllowed(role, 'install-dependencies'), false);
+  }
+});
+
+test('only developers may invoke dependency installation commands', () => {
+  assert.equal(isAgentCommandAllowed('developer', 'install-dependencies'), true);
+  for (const role of ['architect', 'researcher', 'reviewer', 'tester', 'debugger', 'coordinator'] as const) {
+    assert.equal(isAgentCommandAllowed(role, 'install-dependencies'), false);
+  }
+});
