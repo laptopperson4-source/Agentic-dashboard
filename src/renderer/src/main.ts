@@ -5,188 +5,227 @@ import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { runSlashCommand } from './terminal-commands.ts';
 import type { AgentActivitySnapshot } from './terminal-activity.ts';
+import { FOX, sprite, logo } from './pixels.ts';
 
-type Line = { at: number; kind: string; text: string };
-type Pane = { el: HTMLElement; log: HTMLElement; state: HTMLElement; ask: HTMLElement; input: HTMLTextAreaElement; local: Line[] };
+type Line = { at: number; kind: string; text: string; agent?: string; model?: string; name?: string };
+type Agent = NonNullable<AgentActivitySnapshot['agents']>[number] & { assignedModelId?: string | null; inputTokens?: number; outputTokens?: number };
 
 const bridge = window.agenticTerminal;
 const root = document.querySelector<HTMLDivElement>('#app')!;
-const panes = new Map<string, Pane>();
+const local: Line[] = [];
 let snap: AgentActivitySnapshot & { onboardingCompleted?: boolean } = {};
-let shellId = '';
+let shellId = '', expanded = false, viewing = '', choice = 1, seen = '', done = -1, cheerUntil = 0;
 
-function node<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
-  const element = document.createElement(tag);
-  element.className = cls;
-  element.textContent = text;
-  return element;
-}
-const clean = (value: string) => value.replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\x00-\x08\x0B-\x1F\x7F]/g, '');
+root.innerHTML = `<div id="bar"></div><div id="screen"><div id="stage"><div id="log" role="log"></div><div id="card" hidden></div></div>
+<aside><ul id="party" aria-label="Agents"></ul><div id="fox"></div></aside></div>
+<div id="dock"><div id="ask" role="alertdialog" aria-label="Approval request" hidden></div>
+<div id="prompt">&gt;<div class="field"><div id="echo" aria-hidden="true"></div><textarea id="input" aria-label="Task or command" spellcheck="false"></textarea></div></div>
+<div id="menu"></div></div>
+<div id="shell" hidden></div>
+<div id="title" hidden>${logo('AGENTIC')}${sprite(FOX, 144)}<p>PRESS ENTER</p></div>`;
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => root.querySelector<T>('#' + id)!;
+const input = $<HTMLTextAreaElement>('input'), log = $('log'), host = $('shell'), title = $('title');
 
-/* Fox pet */
-const FOX = ['..O.......O', '.OOO.....OOO', '.OSOO...OOSO', '.OOOOOOOOOOO', 'OOOOOOOOOOOOO', 'OODOOOOOOODOO..WW', 'OODOOOOOOODOO..WW', 'WWWWOOOOOWWWW..OOO', '.WWWWWDWWWWW...OOO', '..WWWWWWWWW...OOO', '...OOWWWOO...OOO', '...OOWWWOOOOOOO', '...OOOOOOOOOOO', '...SS...SS'];
-const COLORS: Record<string, string> = { O: '#f5a623', W: '#f4efe6', D: '#0c0c0c', S: '#b5701a' };
-const fox = '<svg viewBox="0 0 18 14" width="36" height="28" shape-rendering="crispEdges" aria-hidden="true">'
-  + FOX.map((row, y) => [...row].map((c, x) => COLORS[c] ? `<rect x="${x}" y="${y}" width="1.05" height="1.05" fill="${COLORS[c]}"/>` : '').join('')).join('') + '</svg>';
+const el = (tag: string, cls = '', text = '') => { const n = document.createElement(tag); n.className = cls; n.textContent = text; return n; };
+const clean = (v: string) => v.replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\x00-\x08\x0B-\x1F\x7F]/g, '');
+const agentList = () => (snap.agents ?? []).filter((a) => a.status !== 'retiring') as Agent[];
+const label = (a: Agent) => { const s = a.name.replace(/-[0-9a-f]{4,}$/, ''); return agentList().filter((o) => o.name.startsWith(s)).length > 1 ? a.name : s; };
+const isBusy = (a: Agent) => !['idle', 'offline'].includes(a.status);
+const pendingList = () => (snap.pendingApprovals ?? []).filter((a) => a.status === 'pending');
 
-root.innerHTML = `<header class="top">${fox}<strong>Agentic</strong><span id="cwd"></span><span class="grow"></span><span id="summary" role="status">connecting</span><button id="setup" hidden>Set up dashboard</button></header>
-<main id="grid"></main>
-<footer><label for="team">team &gt;</label><textarea id="team" rows="1" placeholder="Give the team a task, or type /help"></textarea><span>Alt+1–8 focus · Alt+Z zoom · Alt+A/D allow/deny</span></footer>`;
-const grid = root.querySelector<HTMLElement>('#grid')!;
-const team = root.querySelector<HTMLTextAreaElement>('#team')!;
-
-function brief(text: string): string {
-  const message = /"message"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(text)?.[1];
-  const out = message ? text.slice(0, text.indexOf('{')).replace(/Provider returned /, '') + message : text;
-  return out.length > 160 ? out.slice(0, 159) + '…' : out;
-}
-
-function condense(lines: Line[]): Line[] {
-  const out: Line[] = [];
-  let failed = 0;
-  for (const line of lines) {
-    if (/^Provider .+ failed; routing/.test(line.text)) {
-      const text = '↻ ' + (++failed) + (failed === 1 ? ' model' : ' models') + ' failed, trying another';
-      if (failed > 1) out.pop();
-      out.push({ ...line, kind: 'note', text });
-    } else {
-      failed = 0;
-      out.push(line.kind === 'error' ? { ...line, text: brief(line.text) } : line);
-    }
-  }
-  return out;
-}
-
-function print(id: string, text: string, kind = 'note'): void {
-  const pane = panes.get(id) ?? [...panes.values()][0];
-  if (!pane) return;
-  pane.local.push({ at: Date.now(), kind, text: clean(text) });
-  pane.local.splice(0, pane.local.length - 200);
+function print(text: string, kind = 'note'): void {
+  local.push({ at: Date.now(), kind, text: clean(text) });
+  local.splice(0, local.length - 300);
   draw();
 }
 
-async function submit(id: string, raw: string): Promise<void> {
+function view(name: string): void {
+  const agent = agentList().find((a) => a.name === name || label(a) === name) ?? agentList().find((a) => a.name.toLowerCase().startsWith(name.toLowerCase()));
+  if (!name || !agent) return print('Use /view followed by an agent name.', 'error');
+  viewing = agent.id;
+  draw();
+}
+
+async function submit(raw: string): Promise<void> {
+  if (/^\/view\b/.test(raw)) return view(raw.slice(5).trim());
   if (!bridge) return;
-  const isTeam = id === 'team';
-  const target = isTeam ? [...panes.keys()][0] : id;
-  print(target, '> ' + raw, 'user');
+  viewing = '';
+  if (!/^\/(approve|deny)/.test(raw)) print('> ' + raw, 'user');
+  const chat = /^(?:@(\S+)|\/team|\/chat\s+@?(\S+))\s+([\s\S]+)$/.exec(raw);
   try {
-    if (raw.startsWith('/') || raw.startsWith('@')) {
+    if (chat) {
+      print('waiting for replies...');
+      const result = await bridge.request('/api/terminal/chat', 'POST', { agentId: chat[1] ?? chat[2] ?? 'team', message: chat[3] }) as { answers?: { agentId: string; agentName: string; model: string; answer: string; ok: boolean; error?: string }[] };
+      for (const a of result.answers ?? []) local.push({ at: Date.now(), kind: a.ok ? 'reply' : 'reply failed', agent: a.agentId, name: a.agentName, model: a.model, text: clean(a.ok ? a.answer : a.error ?? 'No answer.') });
+      if (!result.answers?.length) print('No agent replied.', 'error');
+      draw();
+    } else if (raw.startsWith('/') || raw.startsWith('@')) {
       await runSlashCommand(raw, {
         bridge, startShell, getMainShellId: () => shellId,
-        printLine: (value = '') => print(target, value),
-        printCommandError: (error) => print(target, String(error), 'error'),
+        printLine: (value = '') => print(value),
+        printCommandError: (error) => print(String(error), 'error'),
         currentSnapshot: () => snap,
         consumeAgentActivity: update,
       });
-    } else if (isTeam) {
-      await bridge.request('/api/objectives', 'POST', { title: raw.slice(0, 180), description: raw.slice(0, 3000) });
-      print(target, 'Task sent to the team.');
     } else {
-      const result = await bridge.request('/api/terminal/chat', 'POST', { agentId: id, message: raw }) as { answers?: Array<{ answer: string; ok: boolean; error?: string }> };
-      for (const answer of result.answers ?? []) print(id, answer.ok ? answer.answer : answer.error ?? 'No answer.', answer.ok ? 'message' : 'error');
+      await bridge.request('/api/objectives', 'POST', { title: raw.slice(0, 180), description: raw.slice(0, 3000) });
+      print('The whole team takes the quest!');
     }
-  } catch (error) { print(target, error instanceof Error ? error.message : String(error), 'error'); }
+  } catch (error) { print(error instanceof Error ? error.message : String(error), 'error'); }
 }
 
-function wireInput(input: HTMLTextAreaElement, id: string): void {
-  input.addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
-    event.preventDefault();
+/* Prompt with a block cursor, completion and history */
+const COMMANDS = ['/view', '/help', '/agents', '/status', '/logs', '/approvals', '/pause', '/resume', '/stop', '/history', '/artifacts', '/preview'];
+function suggestions(): string[] {
+  const v = input.value;
+  const names = agentList().map(label);
+  const all = v.startsWith('/view ') ? names.map((n) => '/view ' + n) : /^\/\S*$/.test(v) ? COMMANDS : /^@\S*$/.test(v) ? ['@team', ...agentList().map((a) => '@' + a.name)] : [];
+  return all.filter((item) => item.startsWith(v) && item !== v).slice(0, 7);
+}
+function echo(): void {
+  const v = input.value, i = input.selectionStart;
+  $('echo').replaceChildren(v.slice(0, i), el('span', 'block', v[i] && v[i] !== '\n' ? v[i] : ' '), v.slice(v[i] === '\n' ? i : i + 1));
+  $('menu').replaceChildren(...suggestions().map((item, n) => el('div', n ? '' : 'first', item)));
+}
+const history: string[] = [];
+let cursor = 0;
+input.addEventListener('input', echo);
+document.addEventListener('selectionchange', echo);
+input.addEventListener('keydown', (e) => {
+  if (e.isComposing) return;
+  const next = pendingList()[0];
+  const [first] = suggestions();
+  if (next && !input.value && ['ArrowLeft', 'ArrowRight', 'Enter'].includes(e.key)) {
+    if (e.key !== 'Enter') choice = choice ? 0 : 1;
+    else if (!e.repeat) void submit((choice ? '/deny ' : '/approve ') + next.id);
+    draw();
+  } else if (e.key === 'Tab' && first) input.value = first + ' ';
+  else if (e.key === 'Escape') { if (viewing) viewing = ''; else input.value = ''; draw(); }
+  else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    cursor = Math.max(0, Math.min(history.length, cursor + (e.key === 'ArrowUp' ? -1 : 1)));
+    input.value = history[cursor] ?? '';
+  } else if (e.key === 'Enter' && !e.shiftKey) {
     const raw = input.value.trim();
-    if (!raw) return;
-    input.value = '';
-    void submit(id, raw);
-  });
-}
-wireInput(team, 'team');
+    if (raw) { cursor = history.push(raw); input.value = ''; void submit(raw); log.scrollTop = log.scrollHeight; }
+  } else return;
+  e.preventDefault();
+  echo();
+});
 
-function createPane(id: string, name: string, role: string): Pane {
-  const el = node('section', 'pane ' + role);
-  el.setAttribute('aria-label', name);
-  const head = node('h2', '', name.replace(/-[0-9a-f]{4,}$/, ''));
-  head.title = name;
-  const state = node('small');
-  head.append(state);
-  const log = node('div', 'log');
-  const ask = node('div', 'ask');
-  const input = node('textarea');
-  input.rows = 1;
-  input.placeholder = 'chat';
-  input.setAttribute('aria-label', 'Message ' + name);
-  const prompt = node('label', 'prompt', '>');
-  prompt.append(input);
-  el.append(head, log, ask, prompt);
-  wireInput(input, id);
-  const pane = { el, log, state, ask, input, local: [] };
-  panes.set(id, pane);
-  grid.insertBefore(el, shellPane);
-  return pane;
+/* Battle log */
+const VERBS: [RegExp, string][] = [[/^Started task: /, 'takes on '], [/^Completed task: /, 'clears '], [/^Task failed: /, 'is knocked back: ']];
+function tidy(l: Line): string {
+  let text = VERBS.reduce((t, [from, to]) => t.replace(from, to), l.text).replace(/[`*#]+/g, '').replace(/\s+/g, ' ');
+  const model = /(?:Rate limit reached|Request too large) for model ([\w./-]+)/.exec(text)?.[1];
+  if (model) return text.includes('too large') ? `request too large for ${model}` : `rate limit hit on ${model}`;
+  if (l.kind === 'error') text = (/"message"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(text)?.[1] ?? text).slice(0, 180);
+  return text;
 }
 
-/* Shell pane: a real PTY. Agents never write here and every ordinary key reaches it. */
-const shellPane = node('section', 'pane shell');
-shellPane.setAttribute('aria-label', 'Shell');
-const host = node('div', 'log');
-shellPane.append(node('h2', '', 'Shell'), host);
-grid.append(shellPane);
-const term = new Terminal({ cursorBlink: true, fontFamily: '"Cascadia Mono", Consolas, monospace', fontSize: 13, scrollback: 10000, theme: { background: '#0c0c0c', foreground: '#e5e9f0', cursor: '#f5a623' } });
-const fit = new FitAddon();
-term.loadAddon(fit);
-if (bridge) term.loadAddon(new WebLinksAddon((_e, uri) => { void bridge.openExternal(uri); }));
-term.open(host);
-term.onData((data) => bridge?.write('main', data));
-term.onResize(({ cols, rows }) => bridge?.resize('main', cols, rows));
-new ResizeObserver(() => { try { fit.fit(); } catch { /* hidden while zoomed */ } }).observe(host);
-bridge?.onData('main', (data) => term.write(data));
-bridge?.onExit('main', ({ exitCode }) => term.write(`\r\nShell exited with code ${exitCode}. Type /shell restart below.\r\n`));
-
-async function startShell(id: string): Promise<void> {
-  const started = await bridge!.start('main', id, term.cols, term.rows);
-  root.querySelector('#cwd')!.textContent = started.cwd;
+/** Turns markdown from a model into plain terminal text. */
+function plain(text: string): string {
+  const message = /"message"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(text)?.[1];
+  return (message ?? text)
+    .replace(/^\s*\|?[\s:|-]{3,}\|?\s*$\n?/gm, '')
+    .replace(/^\s*\|(.*)\|\s*$/gm, (_m, row: string) => row.split('|').map((c) => c.trim()).join('  ·  '))
+    .replace(/^#{1,6}\s+|\*\*|`/gm, '')
+    .replace(/\n{3,}/g, '\n\n').trim();
 }
 
-const since = (iso: string) => { const s = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000)); return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0'); };
+function reply(l: Line, who?: Agent): HTMLElement {
+  const box = el('section', (who?.role ?? '') + ' ' + l.kind);
+  const head = el('header');
+  head.append(el('b', '', who ? label(who) : l.name ?? 'agent'), el('small', '', l.model ?? ''));
+  box.append(head, el('p', '', plain(l.text)));
+  return box;
+}
+
+function battle(lines: Line[]): HTMLElement[] {
+  const agents = new Map(agentList().map((a) => [a.id, a]));
+  const rows: HTMLElement[] = [];
+  let hidden: Line[] = [], last: string | undefined;
+  const row = (cls: string, text: string, who?: Agent) => {
+    const p = el('p', 'row ' + cls);
+    p.append(el('b', who?.role ?? '', who ? label(who) : ''), el('span', '', text));
+    return p;
+  };
+  const flush = () => {
+    if (!hidden.length) return;
+    if (expanded) rows.push(...hidden.map((l) => row('detail', tidy(l))));
+    rows.push(row('detail', `+${hidden.length} step${hidden.length > 1 ? 's' : ''} (Ctrl+O)`));
+    hidden = [];
+  };
+  for (const l of lines) {
+    if (l.kind === 'tool' || /^Provider .+ failed; routing/.test(l.text)) { hidden.push(l); continue; }
+    if (l.text === 'Answered direct terminal message') continue;
+    flush();
+    if (l.kind.startsWith('reply')) { rows.push(reply(l, l.agent ? agents.get(l.agent) : undefined)); last = undefined; continue; }
+    if (l.kind === 'user') { rows.push(el('p', 'user', l.text)); last = undefined; continue; }
+    const who = l.agent ? agents.get(l.agent) : undefined;
+    const changed = l.agent !== last;
+    last = l.agent;
+    const next = row(l.kind + (changed ? ' first' : ''), expanded ? l.text : tidy(l), changed ? who : undefined);
+    next.title = l.text;
+    rows.push(next);
+  }
+  flush();
+  return rows;
+}
+
+const since = (iso: string) => Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000)) + 's';
+function beep(): void {
+  const audio = new AudioContext(), tone = audio.createOscillator(), gain = audio.createGain();
+  tone.type = 'square'; tone.frequency.value = 880; gain.gain.value = 0.05;
+  tone.connect(gain).connect(audio.destination);
+  tone.start(); tone.stop(audio.currentTime + 0.15); tone.onended = () => void audio.close();
+}
+const set = (node: HTMLElement, key: string, make: () => (Node | string)[]) => { if (node.dataset.key !== key) { node.dataset.key = key; node.replaceChildren(...make()); } };
 
 function draw(): void {
-  const agents = (snap.agents ?? []).filter((a) => a.status !== 'retiring');
-  const pending = (snap.pendingApprovals ?? []).filter((a) => a.status === 'pending');
-  let working = 0;
-  for (const [id, pane] of panes) if (!agents.some((a) => a.id === id)) { pane.el.remove(); panes.delete(id); }
-  agents.forEach((agent, index) => {
-    const pane = panes.get(agent.id) ?? createPane(agent.id, agent.name, agent.role ?? '');
+  const agents = agentList(), models = (snap.models ?? []) as { id?: string; name?: string; displayName?: string }[];
+  const modelName = (a: Agent) => { const m = models.find((x) => x.id === a.assignedModelId); return m?.displayName ?? m?.name ?? 'no model'; };
+  const events: Line[] = (snap.agentLogs ?? []).filter((l) => l.kind !== 'thought').map((l) => ({ at: Date.parse((l as { timestamp?: string }).timestamp ?? '') || 0, kind: l.kind, agent: l.agentId, text: clean(l.kind === 'error' && l.content ? l.summary + ' ' + l.content : l.summary) }));
+  const lines = [...events, ...local].sort((a, b) => a.at - b.at).slice(-300);
+  const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  set(log, expanded + lines.map((l) => l.at + l.text).join() + agents.map(label).join(), () => lines.length ? battle(lines) : [el('p', 'note', 'Your party is ready. Type a quest, or /help.')]);
+
+  set($('party'), agents.map((a) => a.id + a.status + modelName(a)).join(), () => agents.map((a) => {
+    const item = el('li', a.role ?? '');
+    item.innerHTML = sprite(['.XXXX.', 'XXXXXX', 'X.XX.X', 'XXXXXX', '.X..X.'], 18);
+    const text = el('div');
+    text.append(el('b', '', label(a)), el('span', isBusy(a) ? 'dot on' : 'dot', isBusy(a) ? ' ●' : ' ○'), el('small', '', modelName(a)));
+    item.append(text);
+    return item;
+  }));
+
+  const agent = agents.find((a) => a.id === viewing), card = $('card');
+  card.hidden = !agent;
+  if (agent) {
     const task = agent.taskHistory?.find((t) => t.taskId === agent.currentTaskId);
-    const busy = !['idle', 'offline'].includes(agent.status);
-    if (busy) working++;
-    pane.state.textContent = busy ? agent.status + (task ? ' ' + since(task.startedAt) : '') : agent.status;
-    const logs = (snap.agentLogs ?? []).filter((l) => l.agentId === agent.id && l.kind !== 'thought')
-      .map((l) => ({ at: Date.parse((l as { createdAt?: string }).createdAt ?? '') || 0, kind: l.kind, text: clean(l.kind === 'error' && l.content ? l.summary + '\n' + l.content : l.summary) }));
-    const lines = condense([...logs, ...pane.local].sort((a, b) => a.at - b.at)).slice(-100);
-    const key = lines.map((l) => l.at + l.text).join();
-    if (pane.log.dataset.key !== key) {
-      const atEnd = pane.log.scrollHeight - pane.log.scrollTop - pane.log.clientHeight < 30;
-      pane.log.dataset.key = key;
-      pane.log.replaceChildren(...(lines.length ? lines.map((l) => node('p', l.kind, l.text)) : [node('p', 'note', 'Waiting for a task.')]));
-      if (atEnd) pane.log.scrollTop = pane.log.scrollHeight;
-    }
-    // Approvals without a matching agent land on the first panel so none are hidden.
-    const mine = pending.filter((p) => p.agentName === agent.name || (index === 0 && !agents.some((a) => a.name === p.agentName)));
-    pane.el.classList.toggle('needs', mine.length > 0);
-    const askKey = mine.map((p) => p.id).join();
-    if (pane.ask.dataset.key !== askKey) {
-      pane.ask.dataset.key = askKey;
-      pane.ask.replaceChildren(...mine.slice(0, 1).flatMap((p) => {
-        const allow = node('button', 'allow', '[Alt+A] allow');
-        const deny = node('button', 'deny', '[Alt+D] deny');
-        allow.onclick = () => void submit(agent.id, '/approve ' + p.id);
-        deny.onclick = () => void submit(agent.id, '/deny ' + p.id);
-        return [node('p', '', clean(p.summary + (p.target ? ' · ' + p.target : ''))), allow, deny];
-      }));
-    }
+    card.className = agent.role ?? '';
+    card.replaceChildren(el('b', '', label(agent).toUpperCase()), el('p', '', `Status  ${agent.status}${task ? ' for ' + since(task.startedAt) : ''}`),
+      el('p', '', 'Task    ' + (task ? clean((task as { title?: string }).title ?? task.taskId) : 'none')),
+      el('p', '', 'Model   ' + modelName(agent)), el('p', '', `Tokens  ${agent.inputTokens ?? 0} in, ${agent.outputTokens ?? 0} out`),
+      ...events.filter((l) => l.agent === agent.id).slice(-6).map((l) => el('p', 'detail', l.text.slice(0, 120))), el('p', 'note', 'Esc closes'));
+  }
+
+  const next = pendingList()[0], ask = $('ask');
+  if (next && next.id !== seen) { seen = next.id; choice = 1; beep(); }
+  ask.hidden = !next;
+  if (next) ask.replaceChildren(el('p', '', clean(`Allow ${next.agentName ?? 'agent'} to: ${next.summary}${next.target ? ' · ' + next.target : ''}`)),
+    ...['Allow', 'Deny'].map((text, i) => { const b = el('button', i === choice ? 'on' : '', (i === choice ? '▶ ' : '  ') + text); b.onclick = () => void submit((i ? '/deny ' : '/approve ') + next.id); return b; }));
+
+  const total = events.filter((l) => l.text.startsWith('Completed task')).length;
+  if (done >= 0 && total > done) cheerUntil = Date.now() + 3000;
+  if (bridge && snap.agents) done = total;
+  const mood = Date.now() < cheerUntil ? 'cheer' : agents.some(isBusy) ? 'type' : 'sleep';
+  set($('fox'), mood, () => {
+    const box = el('div', mood);
+    box.innerHTML = sprite(mood === 'sleep' ? FOX.map((row) => row.replace(/D(?=O*D)|(?<=DO*)D/g, 'S')) : FOX, 90);
+    box.append(el('small', '', mood === 'sleep' ? 'z z z' : mood === 'type' ? 'tap tap' : 'hooray!'));
+    return [box];
   });
-  grid.style.setProperty('--cols', String(Math.max(2, Math.ceil(grid.children.length / 2))));
-  root.querySelector('#summary')!.textContent = pending.length ? pending.length + ' need approval' : working + ' working';
-  root.querySelector<HTMLElement>('#setup')!.hidden = snap.onboardingCompleted !== false && Boolean(snap.models?.length);
+  if (atEnd) log.scrollTop = log.scrollHeight;
 }
 
 function update(value: unknown): void {
@@ -195,38 +234,45 @@ function update(value: unknown): void {
   draw();
 }
 
-window.addEventListener('keydown', (event) => {
-  if (!event.altKey || event.ctrlKey) return;
-  const all = [...grid.children] as HTMLElement[];
-  const current = all.find((p) => p.contains(document.activeElement));
-  const digit = /^Digit([1-9])$/.exec(event.code)?.[1];
-  if (digit) {
-    const next = all[Number(digit) - 1];
-    if (!next) return;
-    if (grid.classList.contains('zoomed')) { all.forEach((p) => p.classList.toggle('zoom', p === next)); }
-    if (next === shellPane) term.focus(); else next.querySelector('textarea')?.focus();
-  } else if (event.code === 'KeyZ' && current) {
-    const on = grid.classList.toggle('zoomed');
-    all.forEach((p) => p.classList.toggle('zoom', on && p === current));
-  } else if (event.code === 'KeyA' || event.code === 'KeyD') {
-    const asking = current?.querySelector('.ask button') ? current : all.find((p) => p.classList.contains('needs'));
-    const button = asking?.querySelector<HTMLButtonElement>(event.code === 'KeyA' ? '.allow' : '.deny');
-    if (!button) return;
-    button.click();
-  } else return;
-  event.preventDefault();
-  event.stopPropagation();
-}, true);
-term.attachCustomKeyEventHandler((event) => {
-  if (event.type === 'keydown' && event.ctrlKey && event.shiftKey && event.code === 'KeyC') { void bridge?.clipboardWrite(term.getSelection()); event.preventDefault(); return false; }
-  if (event.type === 'keydown' && event.ctrlKey && event.shiftKey && event.code === 'KeyV') { void bridge?.clipboardRead().then((text) => term.paste(text)); event.preventDefault(); return false; }
-  return true;
+/* The shell is a real PTY on its own screen. Agents never write into it. */
+const term = new Terminal({ cursorBlink: true, fontFamily: '"Cascadia Mono", Consolas, monospace', fontSize: 13, scrollback: 10000, theme: { background: '#100b04', foreground: '#ffb000', cursor: '#fff1cc' } });
+const fit = new FitAddon();
+term.loadAddon(fit);
+if (bridge) term.loadAddon(new WebLinksAddon((_e, uri) => { void bridge.openExternal(uri); }));
+term.open(host);
+term.onData((data) => bridge?.write('main', data));
+term.onResize(({ cols, rows }) => bridge?.resize('main', cols, rows));
+new ResizeObserver(() => { if (!host.hidden) fit.fit(); }).observe(host);
+bridge?.onData('main', (data) => term.write(data));
+bridge?.onExit('main', ({ exitCode }) => term.write(`\r\nShell exited with code ${exitCode}. Press Ctrl+\` and type /shell restart.\r\n`));
+term.attachCustomKeyEventHandler((e) => {
+  if (e.type !== 'keydown' || !e.ctrlKey || !e.shiftKey || !['KeyC', 'KeyV'].includes(e.code)) return true;
+  if (e.code === 'KeyC') void bridge?.clipboardWrite(term.getSelection()); else void bridge?.clipboardRead().then((t) => term.paste(t));
+  e.preventDefault();
+  return false;
 });
+async function startShell(id: string): Promise<void> { await bridge!.start('main', id, term.cols, term.rows); }
+
+window.addEventListener('keydown', (e) => {
+  if (!title.hidden) { if (e.key === 'Enter') { title.hidden = true; input.focus(); } }
+  else if (e.ctrlKey && e.code === 'Backquote') {
+    host.hidden = !host.hidden;
+    $('screen').hidden = $('dock').hidden = !host.hidden;
+    if (host.hidden) input.focus(); else { fit.fit(); term.focus(); }
+  } else if (e.ctrlKey && e.code === 'KeyO' && host.hidden) { expanded = !expanded; draw(); }
+  else return;
+  e.preventDefault();
+  e.stopPropagation();
+}, true);
+$('screen').addEventListener('mouseup', () => { if (!window.getSelection()?.toString()) input.focus(); });
+
+const today = new Date().toDateString();
+try { title.hidden = localStorage.getItem('title-day') === today; localStorage.setItem('title-day', today); } catch { title.hidden = false; }
 
 if (bridge) {
-  root.querySelector<HTMLButtonElement>('#setup')!.onclick = () => void bridge.getDashboardUrl().then(bridge.openExternal);
   bridge.onAgentActivity(update);
-  void bridge.request('/api/state').then(update).catch((error) => { root.querySelector('#summary')!.textContent = 'Server unreachable: ' + String(error); });
+  void bridge.request('/api/state').then((value) => { update(value); if (snap.onboardingCompleted === false || !snap.models?.length) void bridge.getDashboardUrl().then((url) => print('Finish setup in the dashboard: ' + url)); })
+    .catch((error) => print('Server unreachable: ' + String(error), 'error'));
   void bridge.getShells().then(async (shells) => {
     const shell = shells.find((s) => s.id === 'pwsh') ?? shells[0];
     if (!shell) return term.write('No supported shell was found.');
@@ -235,4 +281,6 @@ if (bridge) {
   }).catch((error) => term.write('Could not start the shell: ' + String(error)));
   setInterval(draw, 1000);
 }
-team.focus();
+input.focus();
+echo();
+draw();

@@ -170,7 +170,10 @@ function createWindow(): void {
   }
   windowRef = new BrowserWindow({
     width: 1360, height: 860, minWidth: 820, minHeight: 560,
-    title: 'Agentic Terminal', backgroundColor: '#101116', autoHideMenuBar: true,
+    title: 'Agentic Terminal', backgroundColor: '#100b04', autoHideMenuBar: true,
+    // No title bar: only the window buttons remain, tinted to match the terminal.
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: '#100b04', symbolColor: '#ffb000', height: 32 },
     ...(appIcon.isEmpty() ? {} : { icon: appIcon }),
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.cjs'),
