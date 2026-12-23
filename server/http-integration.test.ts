@@ -60,8 +60,12 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
   let mode: 'answer' | 'tool' | 'hang' | 'tool-then-hang' | 'coordinator' | 'coordinator-fallback' = 'answer';
   let toolCalls = 0;
   let coordinatorCalls = 0;
+  let coordinatorBackendToolCalls = 0;
+  let coordinatorHelperToolCalls = 0;
   let synthesisSawDelegatedEvidence = false;
   let fallbackCoordinatorCalls = 0;
+  let fallbackBackendToolCalls = 0;
+  let fallbackHelperToolCalls = 0;
   let fallbackSynthesisSawEvidence = false;
   let hangingStarted = false;
   let observedAbort = false;
@@ -95,11 +99,19 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
             conversation.includes('Fallback Helper cross-check result:');
           content = 'Fallback synthesis: all fallback specialist and Helper results were reviewed and integrated.';
         } else if (mode === 'coordinator-fallback' && conversation.includes('Task: Fallback backend specialist work')) {
-          content = 'Fallback backend specialist result: the backend workstream completed.';
+          if (fallbackBackendToolCalls++ === 0) {
+            content = JSON.stringify({ type: 'tool', name: 'write_file', path: 'fallback-backend-output.txt', content: 'Fallback backend implementation evidence.' });
+          } else {
+            content = 'Fallback backend specialist result: the backend workstream completed.';
+          }
         } else if (mode === 'coordinator-fallback' && conversation.includes('Task: Fallback architecture specialist work')) {
           content = 'Fallback architecture specialist result: the architecture workstream completed.';
         } else if (mode === 'coordinator-fallback' && conversation.includes('Task: Independent Helper cross-check')) {
-          content = 'Fallback Helper cross-check result: both specialist workstreams were independently checked.';
+          if (fallbackHelperToolCalls++ === 0) {
+            content = JSON.stringify({ type: 'tool', name: 'read_file', path: 'fallback-backend-output.txt' });
+          } else {
+            content = 'Fallback Helper cross-check result: both specialist workstreams were independently checked.\nVERDICT: PASS';
+          }
         } else if (mode === 'coordinator' && conversation.includes('Task: Coordinate objective:')) {
           const callIndex = coordinatorCalls++;
           if (callIndex === 0) {
@@ -120,11 +132,19 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
             conversation.includes('Helper cross-check result:');
           content = 'Integrated synthesis: both specialist workstreams completed and the independent Helper cross-check confirmed their findings.';
         } else if (mode === 'coordinator' && conversation.includes('Task: Backend specialist integration work')) {
-          content = 'Backend specialist result: implemented and verified the backend workstream.';
+          if (coordinatorBackendToolCalls++ === 0) {
+            content = JSON.stringify({ type: 'tool', name: 'write_file', path: 'coordinator-backend-output.txt', content: 'Backend implementation evidence.' });
+          } else {
+            content = 'Backend specialist result: implemented and verified the backend workstream.';
+          }
         } else if (mode === 'coordinator' && conversation.includes('Task: Architecture specialist integration work')) {
           content = 'Architecture specialist result: independently reviewed the architecture and recorded findings.';
         } else if (mode === 'coordinator' && conversation.includes('Task: Independent Helper cross-check')) {
-          content = 'Helper cross-check result: both specialist results were independently reviewed; no unresolved contradictions were found.';
+          if (coordinatorHelperToolCalls++ === 0) {
+            content = JSON.stringify({ type: 'tool', name: 'read_file', path: 'coordinator-backend-output.txt' });
+          } else {
+            content = 'Helper cross-check result: both specialist results were independently reviewed; no unresolved contradictions were found.\nVERDICT: PASS';
+          }
         } else if (mode === 'tool' || mode === 'tool-then-hang') {
           const callIndex = toolCalls++;
           if (callIndex === 0) {
@@ -381,6 +401,8 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
 
     mode = 'coordinator';
     coordinatorCalls = 0;
+    coordinatorBackendToolCalls = 0;
+    coordinatorHelperToolCalls = 0;
     synthesisSawDelegatedEvidence = false;
     const objectiveCreated = await request('/api/objectives', 'POST', {
       title: 'Coordinator lifecycle integration objective',
@@ -399,6 +421,10 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
         const latest = await request('/api/state');
         const objective = latest.payload?.objectives?.find((item: { id: string }) => item.id === objectiveId);
         const tasks = (latest.payload?.tasks ?? []).filter((item: { objectiveId: string }) => item.objectiveId === objectiveId);
+        for (const approval of (latest.payload?.pendingApprovals ?? []).filter((item: { taskId: string; status: string }) => tasks.some((task: { id: string }) => task.id === item.taskId) && item.status === 'pending')) {
+          const decision = await request('/api/approvals/' + encodeURIComponent(approval.id) + '/approve', 'POST');
+          assert.equal(decision.response.status, 200);
+        }
         if (objective?.status === 'completed' || objective?.status === 'failed') return { objective, tasks, state: latest.payload };
         await new Promise((resolve) => setTimeout(resolve, 150));
       }
@@ -437,6 +463,8 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
 
     mode = 'coordinator-fallback';
     fallbackCoordinatorCalls = 0;
+    fallbackBackendToolCalls = 0;
+    fallbackHelperToolCalls = 0;
     fallbackSynthesisSawEvidence = false;
     const fallbackObjectiveCreated = await request('/api/objectives', 'POST', {
       title: 'Coordinator deterministic fallback integration objective',
@@ -455,6 +483,10 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
         const latest = await request('/api/state');
         const objective = latest.payload?.objectives?.find((item: { id: string }) => item.id === fallbackObjectiveId);
         const tasks = (latest.payload?.tasks ?? []).filter((item: { objectiveId: string }) => item.objectiveId === fallbackObjectiveId);
+        for (const approval of (latest.payload?.pendingApprovals ?? []).filter((item: { taskId: string; status: string }) => tasks.some((task: { id: string }) => task.id === item.taskId) && item.status === 'pending')) {
+          const decision = await request('/api/approvals/' + encodeURIComponent(approval.id) + '/approve', 'POST');
+          assert.equal(decision.response.status, 200);
+        }
         if (objective?.status === 'completed' || objective?.status === 'failed') return { objective, tasks, state: latest.payload };
         await new Promise((resolve) => setTimeout(resolve, 150));
       }

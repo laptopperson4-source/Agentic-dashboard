@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Response } from 'express';
-import { normalizeModelRoleAssignments } from './model-routing.ts';
+import { detachIneligibleAgents, normalizeModelRoleAssignments } from './model-routing.ts';
 import { acknowledgeAgentMessage, markAgentMessagesDelivered } from './collaboration.ts';
 import type {
   ActivityEvent,
@@ -214,6 +214,7 @@ export class AgenticStore {
         lastSavedAt: raw.lastSavedAt ?? null,
       };
       normalizeModelRoleAssignments(loaded.models);
+      detachIneligibleAgents(loaded.agents, loaded.models);
       return loaded;
     } catch {
       const fresh = createInitialState();
