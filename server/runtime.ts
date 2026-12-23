@@ -267,7 +267,8 @@ class AgentRuntime {
     else if (!this.active.has(id)) { this.pauseRequested.delete(id); this.markTaskPaused(task); return { updated: true, message: 'Task paused before execution began.' }; }
     store.recordActivity({ type: 'task.updated', severity: 'warning', summary: 'Immediate pause requested: ' + task.title, taskId: id, agentId: task.assignedAgentId }); store.commit();
     await this.waitForTasksToStop([id]);
-    return { updated: task.status === 'paused', message: task.status === 'paused' ? 'Execution stopped and task paused.' : 'Task state changed before pause completed.' };
+    const statusAfterStop = store.getState().tasks.find((item) => item.id === id)?.status;
+    return { updated: statusAfterStop === 'paused', message: statusAfterStop === 'paused' ? 'Execution stopped and task paused.' : 'Task state changed before pause completed.' };
   }
 
   async pauseAllTasks(): Promise<{ paused: number; interrupted: number }> {
@@ -302,7 +303,7 @@ class AgentRuntime {
 
   async deleteAllTasks(): Promise<{ deleted: number }> {
     await this.pauseAllTasks(); const state = store.getState(); const ids = new Set(state.tasks.map((task) => task.id)); const deleted = state.tasks.length;
-    state.tasks = []; state.workspaceLocks = state.workspaceLocks.filter((lock) => !ids.has(lock.taskId));
+    state.tasks = []; state.workspaceLocks = state.workspaceLocks.filter((lock) => !lock.taskId || !ids.has(lock.taskId));
     state.pendingApprovals = state.pendingApprovals.filter((item) => !ids.has(item.taskId));
     for (const agent of state.agents) { agent.taskHistory = agent.taskHistory.filter((item) => !ids.has(item.taskId)); if (agent.currentTaskId && ids.has(agent.currentTaskId)) agent.currentTaskId = null; if (!['offline','retiring'].includes(agent.status)) agent.status = 'idle'; agent.updatedAt = new Date().toISOString(); }
     store.recordActivity({ type: 'config.updated', severity: 'warning', summary: 'All task records deleted', detail: deleted + ' task record(s) removed after active execution stopped.' }); store.commit(); return { deleted };
