@@ -1,4 +1,5 @@
 import { ALL_AGENT_ROLES } from '../src/shared/types.ts';
+import { isModelEligibleForRole } from '../src/shared/model-role-eligibility.ts';
 import type { AgentRole, ModelAssignedRole, ModelCapability, ModelRecord } from '../src/shared/types.ts';
 
 export type ModelTaskType = 'chat' | 'transcription' | 'audio-generation' | 'classification' | 'embedding';
@@ -28,12 +29,7 @@ export function inferModelCapabilities(modelId: string, reported: ModelCapabilit
 }
 
 
-export function isModelEligibleForRole(model: Pick<ModelRecord, 'modelId' | 'capabilities' | 'capabilitiesSource'>, _role: AgentRole): boolean {
-  if (classifyModelTaskType(model.modelId) !== 'chat') return false;
-  // Model-family classification is authoritative for known non-chat endpoints. Metadata gaps
-  // must not exclude valid chat models from older/custom provider catalogs.
-  return true;
-}
+export { isModelEligibleForRole } from '../src/shared/model-role-eligibility.ts';
 
 export function allocateNextModelRole(
   models: Pick<ModelRecord, 'modelId' | 'capabilities' | 'capabilitiesSource' | 'assignedRole'>[],
