@@ -184,6 +184,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     assert.equal(createdAgent.response.status, 201);
     const agentId = createdAgent.payload?.agent?.id as string;
     assert.ok(agentId);
+    assert.equal(createdAgent.payload?.agent?.status, 'idle');
 
     const paused = await request('/api/terminal/control', 'POST', { action: 'pause-agent', agentId });
     assert.equal(paused.response.status, 200);
