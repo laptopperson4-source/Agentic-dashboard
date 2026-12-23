@@ -185,6 +185,20 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     const agentId = createdAgent.payload?.agent?.id as string;
     assert.ok(agentId);
 
+    const mismatchedRoleTask = await request('/api/tasks', 'POST', {
+      title: 'Reject mismatched agent role',
+      description: 'A developer agent must not receive a coordinator task.',
+      assignedAgentId: agentId,
+      requiredRole: 'coordinator',
+    });
+    assert.equal(mismatchedRoleTask.response.status, 400);
+    const invalidCoordinatorObjective = await request('/api/objectives', 'POST', {
+      title: 'Reject non-coordinator assignment',
+      description: 'Only a coordinator agent may own objective coordination.',
+      coordinatorAgentId: agentId,
+    });
+    assert.equal(invalidCoordinatorObjective.response.status, 400);
+
     const paused = await request('/api/terminal/control', 'POST', { action: 'pause-agent', agentId });
     assert.equal(paused.response.status, 200);
     assert.equal(paused.payload?.updated, true);
