@@ -51,7 +51,7 @@ import {
 } from './server/skills.ts';
 import { listProjectFiles, readProjectFile, runProjectCommand, writeProjectFile } from './server/project-executor.ts';
 import { searchWeb, openWeb, downloadWeb } from './server/web.ts';
-import { getRetryBudget, validatePlanDependencyIndexes, validateTaskDependencies } from './server/collaboration.ts';
+import { getObjectiveStatus, getRetryBudget, validatePlanDependencyIndexes, validateTaskDependencies } from './server/collaboration.ts';
 import { isModelEligibleForRole, normalizeModelRoleAssignments } from './server/model-routing.ts';
 
 const providerKindSchema = z.enum([
@@ -1508,13 +1508,7 @@ async function startServer(): Promise<void> {
       const objective = state.objectives.find((o) => o.id === task.objectiveId);
       if (objective) {
         const scoped = state.tasks.filter((t) => t.objectiveId === objective.id);
-        if (scoped.length > 0 && scoped.every((t) => t.status === 'completed')) {
-          objective.status = 'completed';
-        } else if (scoped.some((t) => t.status === 'failed')) {
-          objective.status = 'failed';
-        } else {
-          objective.status = 'active';
-        }
+        objective.status = getObjectiveStatus(scoped);
         objective.updatedAt = now;
       }
     }
@@ -2592,9 +2586,19 @@ Add architecture decisions, coding standards, test commands, and important const
     res.status(404).json({ error: 'API endpoint not found.' });
   });
 
-  // Vite middleware in dev, static dist in production
-  const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.resolve(process.cwd(), 'dist/index.html'));
-  if (!isProd) {
+  // Vite middleware in dev, static dist in production.
+  // Integration tests spawn the server with cwd = a temp project workspace and set
+  // AGENTIC_NO_AUTOSTART=1. In that mode we must not load Vite from the empty cwd
+  // (which caused the health check to fail with "fetch failed").
+  const apiOnly =
+    process.env.AGENTIC_NO_AUTOSTART === '1' ||
+    process.env.AGENTIC_API_ONLY === '1';
+  const isProd =
+    process.env.NODE_ENV === 'production' &&
+    fs.existsSync(path.resolve(process.cwd(), 'dist/index.html'));
+  if (apiOnly) {
+    console.log('[agentic] API-only mode (AGENTIC_NO_AUTOSTART/AGENTIC_API_ONLY); skipping Vite UI middleware.');
+  } else if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },

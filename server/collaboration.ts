@@ -167,9 +167,16 @@ export function normalizeCoordinatorPlan(items: CoordinatorPlanEntry[]): Normali
 
 export function validateCoordinatorDelegation(tasks: TaskRecord[], coordinatorTaskId: string): string | null {
   const delegated = tasks.filter((task) => task.parentTaskId === coordinatorTaskId && !isCoordinatorSynthesisTitle(task.title));
-  if (delegated.length === 0) return 'Coordinator must delegate at least one specialist task before finalizing.';
-  if (delegated.length >= 2 && !delegated.some((task) => task.useHelperPool === true)) {
-    return 'Coordinator must delegate an independent Helper-pool cross-check for a multi-workstream objective before finalizing.';
+  const specialistTasks = delegated.filter((task) => task.useHelperPool !== true);
+  const helperTasks = delegated.filter((task) => task.useHelperPool === true);
+  if (specialistTasks.length === 0) return 'Coordinator must delegate at least one specialist task before finalizing.';
+  const crossCheck = helperTasks.find((helper) =>
+    specialistTasks.every((specialist) => helper.dependsOnTaskIds.includes(specialist.id)),
+  );
+  if (!crossCheck) {
+    return specialistTasks.length >= 2
+      ? 'Coordinator must delegate a Helper-pool cross-check that depends on every specialist workstream before finalizing.'
+      : 'Coordinator must delegate a Helper-pool cross-check that depends on the specialist result before finalizing.';
   }
   return null;
 }
@@ -218,4 +225,12 @@ export function recoverInterruptedWork(
     changed = true;
   }
   return changed;
+}
+
+
+/** Derive objective state from all of its tasks; an empty objective is never complete. */
+export function getObjectiveStatus(tasks: TaskRecord[]): 'active' | 'completed' | 'failed' {
+  if (tasks.length === 0) return 'active';
+  if (tasks.some((task) => task.status === 'failed' || task.status === 'blocked')) return 'failed';
+  return tasks.every((task) => task.status === 'completed') ? 'completed' : 'active';
 }
