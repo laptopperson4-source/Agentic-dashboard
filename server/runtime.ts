@@ -261,9 +261,10 @@ class AgentRuntime {
     if (task.status === 'paused') return { updated: true, message: 'Task is already paused.' };
     if (task.status === 'queued') { this.markTaskPaused(task); return { updated: true, message: 'Queued task paused.' }; }
     if (task.status !== 'in-progress') return { updated: false, message: 'Only queued or running tasks can be paused.' };
+    this.pauseRequested.add(id);
     const controller = this.activeControllers.get(id);
-    if (!controller) return { updated: false, message: 'No safe interruption controller is available.' };
-    this.pauseRequested.add(id); controller.abort();
+    if (controller) controller.abort();
+    else if (!this.active.has(id)) { this.pauseRequested.delete(id); this.markTaskPaused(task); return { updated: true, message: 'Task paused before execution began.' }; }
     store.recordActivity({ type: 'task.updated', severity: 'warning', summary: 'Immediate pause requested: ' + task.title, taskId: id, agentId: task.assignedAgentId }); store.commit();
     await this.waitForTasksToStop([id]);
     return { updated: task.status === 'paused', message: task.status === 'paused' ? 'Execution stopped and task paused.' : 'Task state changed before pause completed.' };
@@ -273,11 +274,12 @@ class AgentRuntime {
     this.dispatchPaused = true;
     const state = store.getState();
     const queued = state.tasks.filter((task) => task.status === 'queued');
-    const running = state.tasks.filter((task) => task.status === 'in-progress' && this.activeControllers.has(task.id));
+    const running = state.tasks.filter((task) => task.status === 'in-progress');
     for (const task of queued) this.markTaskPaused(task);
     for (const task of running) { this.pauseRequested.add(task.id); this.activeControllers.get(task.id)?.abort(); }
     store.recordActivity({ type: 'config.updated', summary: 'All tasks paused; active executions interrupted' }); store.commit();
-    await this.waitForTasksToStop(running.map((task) => task.id));
+    await this.waitForTasksToStop(running.filter((task) => this.active.has(task.id)).map((task) => task.id));
+    for (const task of running) if (task.status === 'in-progress' && !this.active.has(task.id)) { this.pauseRequested.delete(task.id); this.markTaskPaused(task); }
     return { paused: queued.length + running.filter((task) => task.status === 'paused').length, interrupted: running.length };
   }
 
@@ -1788,6 +1790,7 @@ class AgentRuntime {
     const failedCredentials = new Set<string>();
     const controller = new AbortController();
     this.activeControllers.set(task.id, controller);
+    if (this.pauseRequested.has(task.id)) controller.abort();
     let rejection: VerificationFailure | null = null;
     for (const m of attemptModels) {
       if (controller.signal.aborted) { error = 'Cancelled by user.'; break; }
