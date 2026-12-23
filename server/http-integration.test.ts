@@ -211,6 +211,23 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     assert.equal(createdModel.payload?.model?.available, true);
     assert.equal(createdModel.payload?.model?.assignedRole, 'developer');
 
+    const createdHelperModel = await request('/api/models', 'POST', {
+      provider: 'custom',
+      credentialId,
+      modelId: 'agentic-integration-model',
+      displayName: 'Agentic Integration Helper Model',
+      capabilities: ['general-text', 'tool-calling'],
+      preferredRoles: ['reviewer'],
+      priority: 5,
+      enabled: true,
+    });
+    assert.equal(createdHelperModel.response.status, 201);
+    const helperModelId = createdHelperModel.payload?.model?.id as string;
+    assert.ok(helperModelId);
+    const helperRoleAssigned = await request('/api/models/' + encodeURIComponent(helperModelId), 'PATCH', { assignedRole: 'helper' });
+    assert.equal(helperRoleAssigned.response.status, 200);
+    assert.equal(helperRoleAssigned.payload?.model?.assignedRole, 'helper');
+
     const createdAgent = await request('/api/agents', 'POST', {
       name: 'terminal-control-test',
       role: 'developer',
@@ -384,6 +401,8 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     assert.ok(backendTask && architectureTask, 'Both specialist workstreams must be delegated.');
     assert.ok(helperTask?.useHelperPool, 'The independent cross-check must execute through the Helper pool.');
     assert.ok(synthesisTask, 'Final synthesis must be queued.');
+    const helperAgent = objectiveCompleted.state?.agents?.find((item: { id: string }) => item.id === helperTask?.assignedAgentId);
+    assert.equal(helperAgent?.assignedModelId, helperModelId, 'Helper work must execute on the dedicated Helper-pool model, not a specialist model.');
     for (const task of [coordinatorTask, backendTask, architectureTask, helperTask, synthesisTask]) {
       assert.equal(task.status, 'completed', task.title + ' did not complete: ' + task.result);
     }
