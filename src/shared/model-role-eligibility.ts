@@ -1,8 +1,8 @@
-import type { AgentRole, ModelCapability, ModelRecord } from './types';
+import type { AgentRole, ModelAssignedRole, ModelCapability, ModelRecord } from './types';
 
 export type RoleEligibleModel = Pick<ModelRecord, 'modelId' | 'capabilities'>;
 
-export function getModelRoleIncompatibility(model: RoleEligibleModel, _role: AgentRole): string | null {
+export function getModelRoleIncompatibility(model: RoleEligibleModel, _role: ModelAssignedRole): string | null {
   const id = model.modelId.toLowerCase();
   if (/whisper|transcrib|speech-to-text|\basr\b/.test(id)) return 'This is a speech-transcription model, not a conversational agent model.';
   if (/orpheus|\btts\b|text-to-speech|audio-generation/.test(id)) return 'This is a speech-generation model, not a conversational agent model.';
@@ -17,6 +17,6 @@ export function getModelRoleIncompatibility(model: RoleEligibleModel, _role: Age
   return null;
 }
 
-export function isModelEligibleForRole(model: RoleEligibleModel, role: AgentRole): boolean {
+export function isModelEligibleForRole(model: RoleEligibleModel, role: ModelAssignedRole): boolean {
   return getModelRoleIncompatibility(model, role) === null;
 }
