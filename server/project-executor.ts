@@ -204,7 +204,7 @@ export async function createProjectFile(relativePath: string, content: string): 
       await fs.rm(target, { force: true }).catch(() => undefined);
       throw new Error('File creation verification failed: saved content does not match the requested content.');
     }
-    return { path: relativePath, bytes, beforeHash: null, afterHash };
+    return { path: relativePath, absolutePath: target, bytes, beforeHash: null, afterHash };
   } finally { activeWrites.delete(target); }
 }
 
