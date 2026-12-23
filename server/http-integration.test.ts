@@ -402,7 +402,11 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     assert.ok(helperTask?.useHelperPool, 'The independent cross-check must execute through the Helper pool.');
     assert.ok(synthesisTask, 'Final synthesis must be queued.');
     const helperAgent = objectiveCompleted.state?.agents?.find((item: { id: string }) => item.id === helperTask?.assignedAgentId);
-    assert.equal(helperAgent?.assignedModelId, helperModelId, 'Helper work must execute on the dedicated Helper-pool model, not a specialist model.');
+    const backendAgent = objectiveCompleted.state?.agents?.find((item: { id: string }) => item.id === backendTask?.assignedAgentId);
+    const architectureAgent = objectiveCompleted.state?.agents?.find((item: { id: string }) => item.id === architectureTask?.assignedAgentId);
+    assert.equal(helperAgent?.assignedModelId, helperModelId, 'Helper work must execute on the dedicated Helper-pool model.');
+    assert.notEqual(backendAgent?.assignedModelId, helperModelId, 'Backend specialist work must not consume the dedicated Helper-pool model.');
+    assert.notEqual(architectureAgent?.assignedModelId, helperModelId, 'Architecture specialist work must not consume the dedicated Helper-pool model.');
     for (const task of [coordinatorTask, backendTask, architectureTask, helperTask, synthesisTask]) {
       assert.equal(task.status, 'completed', task.title + ' did not complete: ' + task.result);
     }
