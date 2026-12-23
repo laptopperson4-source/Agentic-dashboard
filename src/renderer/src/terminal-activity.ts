@@ -16,10 +16,10 @@ type FoxAgentAssignment = Pick<NonNullable<AgentActivitySnapshot['agents']>[numb
 type FoxModelAssignment = NonNullable<AgentActivitySnapshot['models']>[number];
 
 /** Only flag enabled, available assignments that the runtime would reject for the agent's role. */
-export function findFoxIncompatibleAssignments(
-  agents: readonly FoxAgentAssignment[],
+export function findFoxIncompatibleAssignments<T extends FoxAgentAssignment>(
+  agents: readonly T[],
   models: readonly FoxModelAssignment[],
-): FoxAgentAssignment[] {
+): T[] {
   return agents.filter((agent) => {
     if (!agent.assignedModelId) return false;
     const model = models.find((item) => item.id === agent.assignedModelId);
