@@ -8,7 +8,7 @@ export type AgentActivitySnapshot = {
   models?: Array<{ id: string; displayName: string; modelId: string; provider: string; enabled: boolean; available: boolean; capabilities: ModelCapability[] }>;
   tasks?: Array<{ id: string; title: string; status: string; assignedAgentId?: string | null; createdAt?: string; updatedAt?: string; dispatchReason?: string | null; attemptCount?: number; maxAttempts?: number; lastError?: string | null }>;
   agentLogs?: Array<{ id: string; agentId: string; taskId?: string | null; kind: string; summary: string; content?: string | null; metadata?: Record<string, string | number | boolean | null> | null }>;
-  agentMessages?: Array<{ id: string; objectiveId?: string | null; fromAgentId: string; kind: string; content: string }>;
+  agentMessages?: Array<{ id: string; objectiveId?: string | null; taskId?: string | null; fromAgentId: string; toAgentId?: string | null; kind: string; content: string; createdAt: string }>;
   activity?: Array<{ id: string; type: string; summary: string; detail?: string | null }>;
 };
 
