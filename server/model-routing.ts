@@ -29,7 +29,7 @@ export function inferModelCapabilities(modelId: string, reported: ModelCapabilit
 }
 
 
-const SPECIALIST_CAPABILITIES: ModelCapability[] = ['audio-output', 'transcription', 'classification', 'embeddings'];
+const SPECIALIST_CAPABILITIES: ModelCapability[] = ['audio-input', 'audio-output', 'transcription', 'classification', 'embeddings'];
 const AGENT_CAPABILITIES: ModelCapability[] = ['coding', 'reasoning', 'tool-calling'];
 
 export function isModelEligibleForRole(model: Pick<ModelRecord, 'modelId' | 'capabilities' | 'capabilitiesSource'>, _role: AgentRole): boolean {
@@ -44,7 +44,7 @@ export function isModelEligibleForRole(model: Pick<ModelRecord, 'modelId' | 'cap
 
 export function allocateNextModelRole(
   models: Pick<ModelRecord, 'modelId' | 'capabilities' | 'capabilitiesSource' | 'assignedRole'>[],
-  candidate: Pick<ModelRecord, 'modelId' | 'capabilities' | 'capabilitiesSource'>,
+  candidate: Pick<ModelRecord, 'modelId' | 'capabilities' | 'capabilitiesSource'> & { preferredRoles?: AgentRole[] },
 ): ModelAssignedRole | null {
   if (!isModelEligibleForRole(candidate, 'developer')) return null;
   const occupied = new Set(models
@@ -108,7 +108,7 @@ export function normalizeModelRoleAssignments(models: ModelRecord[]): void {
   for (const model of remaining) model.assignedRole = 'helper';
 }
 
-export function roleCapabilityScore(model: Pick<ModelRecord, 'capabilities'>, role: AgentRole): number {
+export function roleCapabilityScore(model: Pick<ModelRecord, 'capabilities'> & { preferredRoles?: AgentRole[] }, role: AgentRole): number {
   const caps = new Set(model.capabilities);
   const preference: Record<AgentRole, ModelCapability[]> = {
     architect: ['reasoning', 'coding', 'general-text'],
@@ -120,7 +120,8 @@ export function roleCapabilityScore(model: Pick<ModelRecord, 'capabilities'>, ro
     coordinator: ['tool-calling', 'reasoning', 'general-text'],
   };
   const index = preference[role].findIndex((capability) => caps.has(capability));
-  return index < 0 ? preference[role].length : index;
+  const capabilityScore = index < 0 ? preference[role].length : index;
+  return capabilityScore - (model.preferredRoles?.includes(role) ? 10 : 0);
 }
 
 function getRateLimitCooldownMs(error: string | null): number {

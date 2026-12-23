@@ -1,483 +1,394 @@
 import './style.css';
 import '@xterm/xterm/css/xterm.css';
 import { Terminal } from '@xterm/xterm';
-import { runSlashCommand as runSlashCommandImpl } from './terminal-commands.ts';
-import { consumeAgentActivity, getLastAgentSnapshot, type AgentActivitySnapshot } from './terminal-activity.ts';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
+import { runSlashCommand } from './terminal-commands.ts';
+import { parseAddressedTaskInput, parseDirectChatInput } from '../../shared/terminal-chat.ts';
+import type { AgentActivitySnapshot } from './terminal-activity.ts';
+import { FOX, sprite, logo } from './pixels.ts';
 
-const root = document.querySelector<HTMLDivElement>('#app');
-if (!root) throw new Error('Terminal root element is missing.');
-
-root.innerHTML = `
-<main class="terminal-app">
-  <aside class="terminal-drawer" id="terminal-drawer" aria-hidden="true">
-    <header class="terminal-drawer-bar">
-      <strong>SHELL 2</strong>
-      <span>Independent shell · shared workspace</span>
-      <button class="comms-close" id="drawer-close" type="button" aria-label="Close second terminal">×</button>
-    </header>
-    <div id="drawer-terminal" aria-label="Second independent terminal"></div>
-  </aside>
-  <section class="terminal-stage">
-    <div id="terminal" aria-label="Primary Agentic terminal"></div>
-    <div class="composer" id="composer">
-      <div class="composer-border">
-        <span class="composer-prefix">&gt;</span>
-        <textarea class="composer-input" id="composer-input" rows="1" spellcheck="false" autocomplete="off" placeholder="/help · @team · shell stays focused until you type / or @"></textarea>
-      </div>
-      <div class="composer-hint">Enter runs Agentic command · Esc returns to shell · Ctrl+Shift+D toggles second shell</div>
-    </div>
-    <footer class="statusline" id="statusline">
-      <span class="accent">agentic</span>
-      <span class="sep">·</span>
-      <span id="status-runtime">runtime idle</span>
-      <span class="sep">·</span>
-      <span id="status-agents">0 agents</span>
-      <span class="sep">·</span>
-      <span id="status-tasks">0 tasks</span>
-      <span class="sep">·</span>
-      <span id="status-approvals">0 approvals</span>
-      <span class="statusline-spacer"></span>
-      <span id="status-cwd" class="cyan"></span>
-    </footer>
-  </section>
-</main>
-<div class="terminal-context-menu" id="terminal-context-menu" hidden>
-  <button type="button" data-action="copy">Copy selection</button>
-  <button type="button" data-action="paste">Paste</button>
-  <button type="button" data-action="composer">Focus composer</button>
-</div>`;
-
-const terminalElement = document.querySelector<HTMLDivElement>('#terminal')!;
-const drawerElement = document.querySelector<HTMLDivElement>('#drawer-terminal')!;
-const drawerShell = document.querySelector<HTMLElement>('#terminal-drawer')!;
-const composerEl = document.querySelector<HTMLDivElement>('#composer')!;
-const composerInput = document.querySelector<HTMLTextAreaElement>('#composer-input')!;
-const statusRuntime = document.querySelector<HTMLSpanElement>('#status-runtime')!;
-const statusAgents = document.querySelector<HTMLSpanElement>('#status-agents')!;
-const statusTasks = document.querySelector<HTMLSpanElement>('#status-tasks')!;
-const statusApprovals = document.querySelector<HTMLSpanElement>('#status-approvals')!;
-const statusCwd = document.querySelector<HTMLSpanElement>('#status-cwd')!;
-
-const theme = {
-  background: '#11151C',
-  foreground: '#F5A623',
-  cursor: '#F5A623',
-  cursorAccent: '#11151C',
-  selectionBackground: '#F5A62344',
-  black: '#11151C', red: '#FF5C67', green: '#36D399', yellow: '#F5A623',
-  blue: '#8994A3', magenta: '#FFD166', cyan: '#42C9F5', white: '#E5E9F0',
-  brightBlack: '#8994A3', brightRed: '#FF5C67', brightGreen: '#36D399',
-  brightYellow: '#FFD166', brightBlue: '#AAB3C0', brightMagenta: '#FFD166',
-  brightCyan: '#42C9F5', brightWhite: '#FFFFFF',
-};
-
-const terminal = new Terminal({
-  cursorBlink: true,
-  convertEol: true,
-  fontFamily: '"Cascadia Code", "Cascadia Mono", Consolas, monospace',
-  fontSize: 14,
-  lineHeight: 1.3,
-  scrollback: 10000,
-  theme,
-  allowProposedApi: false,
-});
-const fit = new FitAddon();
-terminal.loadAddon(fit);
-terminal.open(terminalElement);
-
-const drawerTerminal = new Terminal({
-  cursorBlink: true,
-  convertEol: true,
-  fontFamily: '"Cascadia Code", "Cascadia Mono", Consolas, monospace',
-  fontSize: 13,
-  lineHeight: 1.3,
-  scrollback: 10000,
-  theme: { ...theme, selectionBackground: '#F5A62355' },
-});
-const drawerFit = new FitAddon();
-drawerTerminal.loadAddon(drawerFit);
-drawerTerminal.open(drawerElement);
+type Line = { at: number; kind: string; text: string; agent?: string; model?: string; name?: string };
+type Agent = NonNullable<AgentActivitySnapshot['agents']>[number] & { assignedModelId?: string | null; paused?: boolean; inputTokens?: number; outputTokens?: number };
 
 const bridge = window.agenticTerminal;
-if (bridge) terminal.loadAddon(new WebLinksAddon((_event, uri) => { void bridge.openExternal(uri); }));
+const root = document.querySelector<HTMLDivElement>('#app')!;
+const local: Line[] = [];
+let snap: AgentActivitySnapshot & { onboardingCompleted?: boolean } = {};
+let shellId = '', expanded = false, viewing = '', choice = 1, seen = '', done = -1, cheerUntil = 0;
 
-function updateStatusline(snapshot: AgentActivitySnapshot | null): void {
-  const agents = Array.isArray(snapshot?.agents) ? snapshot.agents : [];
-  const tasks = Array.isArray(snapshot?.tasks) ? snapshot.tasks : [];
-  const approvals = Array.isArray(snapshot?.pendingApprovals)
-    ? snapshot.pendingApprovals.filter((approval) => approval.status === 'pending')
-    : [];
-  const activeAgents = agents.filter((agent) => ['working', 'thinking', 'researching', 'testing'].includes(agent.status));
-  const runningTasks = tasks.filter((task) => task.status === 'in-progress');
+root.innerHTML = `<div id="bar"></div><div id="screen"><div id="stage"><div id="log" role="log"></div><div id="card" hidden></div></div>
+<aside><ul id="party" aria-label="Agents"></ul><div id="fox"></div></aside></div>
+<div id="dock"><div id="ask" role="alertdialog" aria-label="Approval request" hidden></div>
+<div id="prompt">&gt;<div class="field"><div id="echo" aria-hidden="true"></div><textarea id="input" aria-label="Task or command" spellcheck="false"></textarea></div></div>
+<div id="menu"></div></div>
+<div id="shell" hidden></div>
+<div id="title" hidden>${logo('AGENTIC')}${sprite(FOX, 144)}<p>PRESS ENTER</p></div>`;
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => root.querySelector<T>('#' + id)!;
+const input = $<HTMLTextAreaElement>('input'), log = $('log'), host = $('shell'), title = $('title');
 
-  statusRuntime.textContent = activeAgents.length || runningTasks.length ? 'runtime active' : 'runtime idle';
-  statusRuntime.className = activeAgents.length || runningTasks.length ? 'ok' : '';
+const el = (tag: string, cls = '', text = '') => { const n = document.createElement(tag); n.className = cls; n.textContent = text; return n; };
+const clean = (v: string) => v.replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\x00-\x08\x0B-\x1F\x7F]/g, '');
+const agentList = () => (snap.agents ?? []).filter((a) => a.status !== 'retiring') as Agent[];
+const label = (a: Agent) => { const s = a.name.replace(/-[0-9a-f]{4,}$/, ''); return agentList().filter((o) => o.name.startsWith(s)).length > 1 ? a.name : s; };
+const isBusy = (a: Agent) => !['idle', 'offline'].includes(a.status);
+const pendingList = () => (snap.pendingApprovals ?? []).filter((a) => a.status === 'pending');
 
-  statusAgents.textContent = agents.length + ' agent' + (agents.length === 1 ? '' : 's')
-    + (activeAgents.length ? ' · ' + activeAgents.length + ' active' : '');
-  statusAgents.className = activeAgents.length ? 'cyan' : '';
-
-  statusTasks.textContent = tasks.length + ' task' + (tasks.length === 1 ? '' : 's')
-    + (runningTasks.length ? ' · ' + runningTasks.length + ' running' : '');
-  statusTasks.className = runningTasks.length ? 'warn' : '';
-
-  statusApprovals.textContent = approvals.length + ' approval' + (approvals.length === 1 ? '' : 's');
-  statusApprovals.className = approvals.length ? 'warn' : '';
+function print(text: string, kind = 'note'): void {
+  local.push({ at: Date.now(), kind, text: clean(text) });
+  local.splice(0, local.length - 300);
+  draw();
 }
 
-function currentSnapshot(): AgentActivitySnapshot { return getLastAgentSnapshot() ?? {}; }
-
-let starting = false;
-let mainShellId = '';
-let disposeData: (() => void) | undefined;
-let disposeExit: (() => void) | undefined;
-let currentCwd = '';
-
-const welcome = [
-  '',
-  '\x1b[1;38;2;245;166;35m  AGENTIC\x1b[0m \x1b[38;2;137;148;163m· multi-agent terminal\x1b[0m',
-  '\x1b[38;2;137;148;163m  Type in the shell as usual. Use the dashed box below for /commands and @agents.\x1b[0m',
-  '\x1b[38;2;245;166;35m  /help\x1b[0m  commands   \x1b[38;2;245;166;35m/status\x1b[0m  session   \x1b[38;2;66;201;245mCtrl+Shift+D\x1b[0m  second shell',
-  '\x1b[38;2;52;64;77m  ─────────────────────────────────────────────────────\x1b[0m',
-  '',
-].join('\r\n');
-
-function fitTerminal(): void {
-  try {
-    fit.fit();
-    bridge?.resize('main', terminal.cols, terminal.rows);
-  } catch { /* layout pending */ }
+function view(name: string): void {
+  const agent = agentList().find((a) => a.name === name || label(a) === name) ?? agentList().find((a) => a.name.toLowerCase().startsWith(name.toLowerCase()));
+  if (!name || !agent) return print('Use /view followed by an agent name.', 'error');
+  viewing = agent.id;
+  draw();
 }
 
-async function startShell(shellId: string): Promise<void> {
-  if (!bridge || starting) return;
-  mainShellId = shellId;
-  starting = true;
-  try {
-    disposeData?.();
-    disposeExit?.();
-    bridge.kill('main');
-    fitTerminal();
-    disposeData = bridge.onData('main', (data) => terminal.write(data));
-    disposeExit = bridge.onExit('main', ({ exitCode }) => {
-      terminal.write('\r\n\x1b[38;2;255;92;103m[Agentic] Shell exited with code ' + exitCode + '\x1b[0m\r\n');
-    });
-    const started = await bridge.start('main', shellId, terminal.cols || 100, terminal.rows || 30);
-    currentCwd = started?.cwd || '';
-    if (currentCwd) statusCwd.textContent = currentCwd.replace(/\\/g, '/');
-    terminal.focus();
-  } catch (error) {
-    terminal.write('\r\n\x1b[38;2;255;92;103m[Agentic] Could not start shell: ' + String(error) + '\x1b[0m\r\n');
-  } finally {
-    starting = false;
+async function submit(raw: string): Promise<void> {
+  if (raw === '/fox') return recap();
+  if (raw === '/dashboard') {
+    print('> ' + raw, 'user');
+    try { const url = await bridge!.getDashboardUrl(); await bridge!.openExternal(url); print('Opened ' + url); }
+    catch (error) { print('Could not open the dashboard: ' + String(error), 'error'); }
+    return;
   }
-}
-
-let setupCompletionTimer: number | undefined;
-
-function registerDashboardSetupLink(dashboardUrl: string): void {
+  if (/^\/view\b/.test(raw)) return view(raw.slice(5).trim());
   if (!bridge) return;
-  terminal.registerLinkProvider({
-    provideLinks(y, callback) {
-      const line = terminal.buffer.active.getLine(y - 1);
-      const value = line?.translateToString(true) ?? '';
-      const label = 'Setup your dashboard';
-      const start = value.indexOf(label);
-      if (start < 0) {
-        callback(undefined);
-        return;
-      }
-      callback([{
-        range: { start: { x: start + 1, y }, end: { x: start + label.length, y } },
-        text: label,
-        activate: () => { void bridge.openExternal(dashboardUrl); },
-      }]);
-    },
-  });
-}
-
-async function showDashboardSetupIfNeeded(): Promise<void> {
-  if (!bridge) return;
+  viewing = '';
+  if (!/^\/(approve|deny)/.test(raw)) print('> ' + raw, 'user');
+  const directChat = parseDirectChatInput(raw);
+  const addressedTask = parseAddressedTaskInput(raw);
   try {
-    const initial = await bridge.request('/api/state') as { onboardingCompleted?: boolean };
-    if (initial?.onboardingCompleted === true) return;
-    terminal.writeln('');
-    terminal.writeln('  \x1b[38;2;245;166;35mComplete your Agentic setup to get started.\x1b[0m');
-    terminal.writeln('  \x1b[1;38;2;245;166;35mSetup your dashboard\x1b[0m');
-    terminal.writeln('');
-    setupCompletionTimer = window.setInterval(async () => {
-      try {
-        const latest = await bridge.request('/api/state') as { onboardingCompleted?: boolean };
-        if (latest?.onboardingCompleted === true && setupCompletionTimer !== undefined) {
-          window.clearInterval(setupCompletionTimer);
-          setupCompletionTimer = undefined;
-          terminal.writeln('');
-          terminal.writeln('  \x1b[38;2;54;211;153mAgentic setup completed. You can now use the terminal.\x1b[0m');
-          terminal.writeln('');
+    if (directChat) {
+      print('waiting for replies...');
+      const result = await bridge.request('/api/terminal/chat', 'POST', { agentId: directChat.agentId, message: directChat.message }) as { answers?: { agentId: string; agentName: string; model: string; answer: string; ok: boolean; error?: string }[] };
+      for (const a of result.answers ?? []) local.push({ at: Date.now(), kind: a.ok ? 'reply' : 'reply failed', agent: a.agentId, name: a.agentName, model: a.model, text: clean(a.ok ? a.answer : a.error ?? 'No answer.') });
+      if (!result.answers?.length) print('No agent replied.', 'error');
+      draw();
+    } else if (addressedTask) {
+      const target = addressedTask.target.toLowerCase();
+      const description = addressedTask.task;
+      if (target === 'team') {
+        await bridge.request('/api/objectives', 'POST', { title: description.slice(0, 180), description: description.slice(0, 3000) });
+        print('Objective created. The Coordinator will plan and delegate the work.');
+      } else {
+        const candidates = agentList().filter((item) =>
+          item.id.toLowerCase() === target ||
+          item.name.toLowerCase() === target ||
+          item.role === target
+        );
+        const exactAgent = candidates.find((item) => item.id.toLowerCase() === target || item.name.toLowerCase() === target);
+        const agent = exactAgent ?? candidates.find((item) => item.status === 'idle' && !item.paused) ?? candidates[0];
+        if (!agent) {
+          print('No matching agent was found. Use /agents to inspect available agent names and roles.', 'error');
+        } else if (agent.role === 'coordinator') {
+          await bridge.request('/api/objectives', 'POST', {
+            title: description.slice(0, 180),
+            description: description.slice(0, 3000),
+            coordinatorAgentId: agent.id,
+          });
+          print('Objective assigned to ' + agent.name + '. The Coordinator will delegate implementation to the appropriate specialist roles.');
+        } else {
+          await bridge.request('/api/tasks', 'POST', {
+            title: description.slice(0, 160),
+            description: description.slice(0, 2000),
+            assignedAgentId: agent.id,
+            requiredRole: agent.role,
+            status: 'queued',
+          });
+          print('Task assigned to ' + agent.name + ' [' + agent.role + '].');
         }
-      } catch { /* keep prompt */ }
-    }, 2000);
-  } catch {
-    terminal.writeln('');
-    terminal.writeln('\x1b[38;2;137;148;163m[Agentic] Could not verify setup status. Open the dashboard to check setup.\x1b[0m');
-    terminal.writeln('');
-  }
-}
-
-let commandBusy = false;
-function printLine(value = ''): void { terminal.writeln(value); }
-function safeTerminalLine(value: string): string {
-  return value
-    .replace(/\x1B(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1B\\))/g, '')
-    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
-}
-function printCommandError(error: unknown): void {
-  printLine('\x1b[38;2;255;92;103m[Agentic] ' + safeTerminalLine(error instanceof Error ? error.message : String(error)) + '\x1b[0m');
-}
-
-
-async function runSlashCommand(raw: string): Promise<void> {
-  await runSlashCommandImpl(raw, {
-    bridge,
-    printLine,
-    printCommandError,
-    currentSnapshot,
-    consumeAgentActivity: (snapshot) => consumeAgentActivity(snapshot, terminal, updateStatusline),
-    startShell,
-    getMainShellId: () => mainShellId,
-  });
-}
-
-/* ── Composer (Claude dashed input) ── */
-function focusComposer(seed = ''): void {
-  composerEl.classList.add('is-focused');
-  if (seed && !composerInput.value) composerInput.value = seed;
-  composerInput.focus();
-  autoSizeComposer();
-}
-function blurComposerToShell(): void {
-  composerEl.classList.remove('is-focused');
-  terminal.focus();
-}
-function autoSizeComposer(): void {
-  composerInput.style.height = 'auto';
-  composerInput.style.height = Math.min(composerInput.scrollHeight, 140) + 'px';
-}
-composerInput.addEventListener('input', autoSizeComposer);
-composerInput.addEventListener('focus', () => composerEl.classList.add('is-focused'));
-composerInput.addEventListener('blur', () => composerEl.classList.remove('is-focused'));
-composerInput.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    composerInput.value = '';
-    autoSizeComposer();
-    blurComposerToShell();
-    return;
-  }
-  if (event.key === 'Enter' && !event.shiftKey) {
-    event.preventDefault();
-    const raw = composerInput.value.trim();
-    if (!raw) return;
-    composerInput.value = '';
-    autoSizeComposer();
-    printLine('\x1b[38;2;245;166;35m>\x1b[0m ' + raw);
-    if (!commandBusy) {
-      commandBusy = true;
-      void runSlashCommand(raw).finally(() => { commandBusy = false; terminal.focus(); });
-    }
-  }
-});
-
-/* ── Shell input: / or @ hops to composer ── */
-function handleTerminalInput(data: string): void {
-  for (const char of data) {
-    if (char === '/' || char === '@') {
-      focusComposer(char);
-      continue;
-    }
-    bridge?.write('main', char);
-  }
-}
-
-const contextMenu = document.querySelector<HTMLDivElement>('#terminal-context-menu')!;
-let drawerOpen = false;
-let drawerStarted = false;
-let drawerStarting = false;
-let selectedShellId = '';
-let focusedPane: 'main' | 'drawer' = 'main';
-let disposeDrawerData: (() => void) | undefined;
-let disposeDrawerExit: (() => void) | undefined;
-
-function fitDrawer(): void {
-  if (!drawerOpen) return;
-  try {
-    drawerFit.fit();
-    if (drawerStarted) bridge?.resize('drawer', drawerTerminal.cols, drawerTerminal.rows);
-  } catch { /* layout pending */ }
-}
-
-async function startDrawerShell(): Promise<void> {
-  if (!bridge || drawerStarted || drawerStarting) return;
-  drawerStarting = true;
-  try {
-    const shells = await bridge.getShells();
-    const shell = shells.find((x) => x.id === selectedShellId)
-      || shells.find((x) => x.id === 'pwsh')
-      || shells.find((x) => x.id === 'powershell')
-      || shells.find((x) => x.id === 'cmd')
-      || shells[0];
-    if (!shell) throw new Error('No shell available for the second terminal.');
-    fitDrawer();
-    disposeDrawerData = bridge.onData('drawer', (data) => drawerTerminal.write(data));
-    disposeDrawerExit = bridge.onExit('drawer', ({ exitCode }) => {
-      drawerTerminal.write('\r\n\x1b[38;2;255;92;103m[Agentic] Second shell exited with code ' + exitCode + '\x1b[0m\r\n');
-    });
-    await bridge.start('drawer', shell.id, drawerTerminal.cols || 80, drawerTerminal.rows || 24);
-    drawerStarted = true;
-    drawerTerminal.focus();
-    focusedPane = 'drawer';
-  } catch (error) {
-    drawerTerminal.write('\r\n\x1b[38;2;255;92;103m[Agentic] Could not start second shell: ' + String(error) + '\x1b[0m\r\n');
-  } finally {
-    drawerStarting = false;
-  }
-}
-
-function setDrawerOpen(open: boolean): void {
-  drawerOpen = open;
-  drawerShell.classList.toggle('is-open', open);
-  drawerShell.setAttribute('aria-hidden', String(!open));
-  window.requestAnimationFrame(() => {
-    fitTerminal();
-    fitDrawer();
-    if (open) {
-      if (!drawerStarted) void startDrawerShell();
-      else { drawerTerminal.focus(); focusedPane = 'drawer'; }
+      }
+    } else if (raw.startsWith('@')) {
+      print('Usage: @team <task> or @<agent-name|role|agent-id> <task>. Use /chat <agent> <message> for a direct conversation.', 'error');
+    } else if (raw.startsWith('/')) {
+      await runSlashCommand(raw, {
+        bridge, startShell, getMainShellId: () => shellId,
+        printLine: (value = '') => print(value),
+        printCommandError: (error) => print(String(error), 'error'),
+        currentSnapshot: () => snap,
+        consumeAgentActivity: update,
+      });
     } else {
-      terminal.focus();
-      focusedPane = 'main';
+      await bridge.request('/api/objectives', 'POST', { title: raw.slice(0, 180), description: raw.slice(0, 3000) });
+      print('Objective created. The Coordinator will plan and delegate the work.');
     }
-  });
-}
-function toggleDrawer(): void { setDrawerOpen(!drawerOpen); }
-document.querySelector('#drawer-close')?.addEventListener('click', () => setDrawerOpen(false));
-
-function focusOtherPane(): void {
-  if (!drawerOpen) { setDrawerOpen(true); return; }
-  if (focusedPane === 'main') { drawerTerminal.focus(); focusedPane = 'drawer'; }
-  else { terminal.focus(); focusedPane = 'main'; }
+  } catch (error) { print(error instanceof Error ? error.message : String(error), 'error'); }
 }
 
-function hideTerminalContextMenu(): void { contextMenu.hidden = true; }
-function showTerminalContextMenu(x: number, y: number): void {
-  contextMenu.hidden = false;
-  contextMenu.style.left = Math.min(x, window.innerWidth - 160) + 'px';
-  contextMenu.style.top = Math.min(y, window.innerHeight - 100) + 'px';
+/* Prompt with a block cursor, completion and history */
+const COMMANDS = ['/dashboard', '/fox', '/view', '/help', '/agents', '/status', '/logs', '/approvals', '/pause', '/resume', '/stop', '/history', '/artifacts', '/preview'];
+function suggestions(): string[] {
+  const v = input.value;
+  const names = agentList().map(label);
+  const all = v.startsWith('/view ') ? names.map((n) => '/view ' + n) : /^\/\S*$/.test(v) ? COMMANDS : /^@\S*$/.test(v) ? ['@team', ...agentList().map((a) => '@' + a.name)] : [];
+  return all.filter((item) => item.startsWith(v) && item !== v);
 }
-async function pasteIntoActiveTerminal(): Promise<void> {
-  const text = await bridge?.clipboardRead();
-  if (!text) return;
-  if (document.activeElement === composerInput) {
-    const start = composerInput.selectionStart;
-    const end = composerInput.selectionEnd;
-    composerInput.value = composerInput.value.slice(0, start) + text + composerInput.value.slice(end);
-    composerInput.selectionStart = composerInput.selectionEnd = start + text.length;
-    autoSizeComposer();
-    return;
+let picked = 0;
+function echo(): void {
+  const v = input.value, i = input.selectionStart;
+  $('echo').replaceChildren(v.slice(0, i), el('span', 'block', v[i] && v[i] !== '\n' ? v[i] : ' '), v.slice(v[i] === '\n' ? i : i + 1));
+  const items = suggestions();
+  picked = Math.min(picked, Math.max(0, items.length - 1));
+  $('menu').replaceChildren(...items.map((item, n) => {
+    const row = el('div', n === picked ? 'first' : '', item);
+    row.onmousedown = (e) => { e.preventDefault(); input.value = item + ' '; echo(); };
+    return row;
+  }));
+  $('menu').children[picked]?.scrollIntoView({ block: 'nearest' });
+}
+/* The fox watches the team: it flags what needs you and gives a recap when clicked. */
+const NOT_FOR_TASKS = /whisper|orpheus|guard|tts|speech/i;
+let petted = 0;
+const modelOf = (a: Agent) => { const m = ((snap.models ?? []) as { id?: string; name?: string; displayName?: string }[]).find((x) => x.id === a.assignedModelId); return m?.displayName ?? m?.name ?? ''; };
+function troubles() {
+  const logs = (snap.agentLogs ?? []) as unknown as { agentId: string; summary: string; content: string | null; kind: string; timestamp: string }[];
+  const recent = (ms: number) => logs.filter((l) => Date.now() - Date.parse(l.timestamp) < ms);
+  return {
+    wrong: agentList().filter((a) => NOT_FOR_TASKS.test(modelOf(a))),
+    limited: recent(60_000).some((l) => /rate limit|HTTP 429/i.test(l.summary + l.content)),
+    failed: recent(600_000).filter((l) => l.summary.startsWith('Task failed')),
+  };
+}
+function thought(): { mood: string; say: string } {
+  const waiting = pendingList()[0], busy = agentList().filter(isBusy), t = troubles();
+  if (Date.now() < petted) return { mood: 'cheer', say: 'Hehe. Thanks!' };
+  if (waiting) return { mood: 'alert', say: `${waiting.agentName ?? 'Someone'} needs a yes or no.` };
+  if (Date.now() < cheerUntil) return { mood: 'cheer', say: 'Quest cleared!' };
+  if (t.limited) return { mood: 'alert', say: 'Rate limit! Give it a minute.' };
+  if (busy.length) return { mood: 'type', say: busy.length === 1 ? `${label(busy[0])} is on it.` : `${busy.length} agents on the job.` };
+  if (t.wrong.length) return { mood: 'alert', say: `${label(t.wrong[0])} has the wrong kind of model. Click me.` };
+  if (t.failed.length) return { mood: 'alert', say: 'Something failed. Click me.' };
+  return { mood: 'sleep', say: 'z z z' };
+}
+function recap(): void {
+  petted = Date.now() + 2500;
+  const busy = agentList().filter(isBusy), waiting = pendingList(), t = troubles();
+  print([
+    'FOX REPORT',
+    busy.length ? 'Working: ' + busy.map(label).join(', ') : 'Nobody is working right now.',
+    ...waiting.map((w) => `Waiting on you: ${w.agentName ?? 'agent'} wants to ${w.summary}`),
+    ...t.failed.slice(0, 3).map((l) => l.summary.slice(0, 90)),
+    ...t.wrong.map((a) => `${label(a)} uses ${modelOf(a)}, which is not made for tasks. Change it in the dashboard.`),
+    t.limited ? 'A model hit its rate limit in the last minute.' : '',
+    !busy.length && !waiting.length ? 'Type a task, or @team to ask everyone.' : '',
+  ].filter(Boolean).join('\n'), 'user');
+  log.scrollTop = log.scrollHeight;
+}
+$('fox').onclick = recap;
+
+const history: string[] = [];
+let cursor = 0;
+input.addEventListener('input', () => { picked = 0; echo(); });
+document.addEventListener('selectionchange', echo);
+input.addEventListener('keydown', (e) => {
+  if (e.isComposing) return;
+  const next = pendingList()[0];
+  const items = suggestions();
+  if (next && !input.value && ['ArrowLeft', 'ArrowRight', 'Enter'].includes(e.key)) {
+    if (e.key !== 'Enter') choice = choice ? 0 : 1;
+    else if (!e.repeat) void submit((choice ? '/deny ' : '/approve ') + next.id);
+    draw();
+  } else if (items.length && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+    picked = (picked + (e.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length;
+  } else if (items.length && (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey))) {
+    input.value = items[picked] + ' ';
+    picked = 0;
   }
-  if (focusedPane === 'drawer') bridge?.write('drawer', text);
-  else bridge?.write('main', text);
+  else if (e.key === 'Escape') { if (viewing) viewing = ''; else input.value = ''; draw(); }
+  else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+    cursor = Math.max(0, Math.min(history.length, cursor + (e.key === 'ArrowUp' ? -1 : 1)));
+    input.value = history[cursor] ?? '';
+  } else if (e.key === 'Enter' && !e.shiftKey) {
+    const raw = input.value.trim();
+    if (raw) { cursor = history.push(raw); input.value = ''; void submit(raw); log.scrollTop = log.scrollHeight; }
+  } else return;
+  e.preventDefault();
+  echo();
+});
+
+/* Battle log */
+const VERBS: [RegExp, string][] = [[/^Started task: /, 'takes on '], [/^Completed task: /, 'clears '], [/^Task failed: /, 'is knocked back: ']];
+function tidy(l: Line): string {
+  let text = VERBS.reduce((t, [from, to]) => t.replace(from, to), l.text).replace(/[`*#]+/g, '').replace(/\s+/g, ' ');
+  const model = /(?:Rate limit reached|Request too large) for model ([\w./-]+)/.exec(text)?.[1];
+  if (model) return text.includes('too large') ? `request too large for ${model}` : `rate limit hit on ${model}`;
+  if (l.kind === 'error') text = (/"message"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(text)?.[1] ?? text).slice(0, 180);
+  return text;
 }
 
-function attachPane(instance: Terminal, pane: 'main' | 'drawer', element: HTMLElement): void {
-  element.addEventListener('contextmenu', (event) => {
-    event.preventDefault();
-    focusedPane = pane;
-    showTerminalContextMenu(event.clientX, event.clientY);
-  });
-  instance.attachCustomKeyEventHandler((event) => {
-    if (event.type !== 'keydown') return true;
-    const key = event.key.toLowerCase();
-    if (event.ctrlKey && event.shiftKey && key === 'd') { toggleDrawer(); event.preventDefault(); return false; }
-    if (event.ctrlKey && event.shiftKey && key === 'c') {
-      const selected = pane === 'drawer' ? drawerTerminal.getSelection() : terminal.getSelection();
-      if (selected) void bridge?.clipboardWrite(selected);
-      event.preventDefault();
-      return false;
-    }
-    if (event.ctrlKey && event.shiftKey && key === 'v') { void pasteIntoActiveTerminal(); event.preventDefault(); return false; }
-    if (event.ctrlKey && key === 'w' && drawerOpen) { focusOtherPane(); event.preventDefault(); return false; }
-    if (event.key === 'Tab' && drawerOpen && event.altKey) { focusOtherPane(); event.preventDefault(); return false; }
-    if (event.key === 'Escape' && drawerOpen && pane === 'drawer') { setDrawerOpen(false); event.preventDefault(); return false; }
-    return true;
-  });
-  instance.onResize(({ cols, rows }) => bridge?.resize(pane, cols, rows));
+/** Turns markdown from a model into plain terminal text. */
+function plain(text: string): string {
+  const message = /"message"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(text)?.[1];
+  return (message ?? text)
+    .replace(/^\s*\|?[\s:|-]{3,}\|?\s*$\n?/gm, '')
+    .replace(/^\s*\|(.*)\|\s*$/gm, (_m, row: string) => row.split('|').map((c) => c.trim()).join('  ·  '))
+    .replace(/^#{1,6}\s+|\*\*|`/gm, '')
+    .replace(/\n{3,}/g, '\n\n').trim();
 }
-attachPane(terminal, 'main', terminalElement);
-attachPane(drawerTerminal, 'drawer', drawerElement);
 
-contextMenu.addEventListener('click', (event) => {
-  const action = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]')?.dataset.action;
-  if (action === 'copy') {
-    const selected = focusedPane === 'drawer' ? drawerTerminal.getSelection() : terminal.getSelection();
-    if (selected) void bridge?.clipboardWrite(selected);
+function reply(l: Line, who?: Agent): HTMLElement {
+  const box = el('section', (who?.role ?? '') + ' ' + l.kind);
+  const head = el('header');
+  head.append(el('b', '', who ? label(who) : l.name ?? 'agent'), el('small', '', l.model ?? ''));
+  box.append(head, el('p', '', plain(l.text)));
+  return box;
+}
+
+function battle(lines: Line[]): HTMLElement[] {
+  const agents = new Map(agentList().map((a) => [a.id, a]));
+  const rows: HTMLElement[] = [];
+  let hidden: Line[] = [], last: string | undefined;
+  const row = (cls: string, text: string, who?: Agent) => {
+    const p = el('p', 'row ' + cls);
+    p.append(el('b', who?.role ?? '', who ? label(who) : ''), el('span', '', text));
+    return p;
+  };
+  const flush = () => {
+    if (!hidden.length) return;
+    if (expanded) rows.push(...hidden.map((l) => row('detail', tidy(l))));
+    rows.push(row('detail', `+${hidden.length} step${hidden.length > 1 ? 's' : ''} (Ctrl+O)`));
+    hidden = [];
+  };
+  for (const l of lines) {
+    if (l.kind === 'tool' || /^Provider .+ failed; routing/.test(l.text)) { hidden.push(l); continue; }
+    if (l.text === 'Answered direct terminal message') continue;
+    flush();
+    if (l.kind.startsWith('reply')) { rows.push(reply(l, l.agent ? agents.get(l.agent) : undefined)); last = undefined; continue; }
+    if (l.kind === 'user') { rows.push(el('p', 'user', l.text)); last = undefined; continue; }
+    const who = l.agent ? agents.get(l.agent) : undefined;
+    const changed = l.agent !== last;
+    last = l.agent;
+    const next = row(l.kind + (changed ? ' first' : ''), expanded ? l.text : tidy(l), changed ? who : undefined);
+    next.title = l.text;
+    rows.push(next);
   }
-  if (action === 'paste') void pasteIntoActiveTerminal();
-  if (action === 'composer') focusComposer();
-  hideTerminalContextMenu();
+  flush();
+  return rows;
+}
+
+const since = (iso: string) => Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 1000)) + 's';
+function beep(): void {
+  const audio = new AudioContext(), tone = audio.createOscillator(), gain = audio.createGain();
+  tone.type = 'square'; tone.frequency.value = 880; gain.gain.value = 0.05;
+  tone.connect(gain).connect(audio.destination);
+  tone.start(); tone.stop(audio.currentTime + 0.15); tone.onended = () => void audio.close();
+}
+const set = (node: HTMLElement, key: string, make: () => (Node | string)[]) => { if (node.dataset.key !== key) { node.dataset.key = key; node.replaceChildren(...make()); } };
+
+function draw(): void {
+  const agents = agentList(), models = (snap.models ?? []) as { id?: string; name?: string; displayName?: string }[];
+  const modelName = (a: Agent) => { const m = models.find((x) => x.id === a.assignedModelId); return m?.displayName ?? m?.name ?? 'no model'; };
+  const events: Line[] = (snap.agentLogs ?? []).filter((l) => l.kind !== 'thought').map((l) => ({ at: Date.parse((l as { timestamp?: string }).timestamp ?? '') || 0, kind: l.kind, agent: l.agentId, text: clean(l.kind === 'error' && l.content ? l.summary + ' ' + l.content : l.summary) }));
+  const lines = [...events, ...local].sort((a, b) => a.at - b.at).slice(-300);
+  const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  set(log, expanded + lines.map((l) => l.at + l.text).join() + agents.map(label).join(), () => lines.length ? battle(lines) : [el('p', 'note', 'Your party is ready. Type a quest, or /help.')]);
+
+  set($('party'), agents.map((a) => a.id + a.status + modelName(a)).join(), () => agents.map((a) => {
+    const item = el('li', a.role ?? '');
+    item.innerHTML = sprite(['.XXXX.', 'XXXXXX', 'X.XX.X', 'XXXXXX', '.X..X.'], 18);
+    const text = el('div');
+    text.append(el('b', '', label(a)), el('span', isBusy(a) ? 'dot on' : 'dot', isBusy(a) ? ' ●' : ' ○'), el('small', '', modelName(a)));
+    item.append(text);
+    return item;
+  }));
+
+  const agent = agents.find((a) => a.id === viewing), card = $('card');
+  card.hidden = !agent;
+  if (agent) {
+    const task = agent.taskHistory?.find((t) => t.taskId === agent.currentTaskId);
+    card.className = agent.role ?? '';
+    card.replaceChildren(el('b', '', label(agent).toUpperCase()), el('p', '', `Status  ${agent.status}${task ? ' for ' + since(task.startedAt) : ''}`),
+      el('p', '', 'Task    ' + (task ? clean((task as { title?: string }).title ?? task.taskId) : 'none')),
+      el('p', '', 'Model   ' + modelName(agent)), el('p', '', `Tokens  ${agent.inputTokens ?? 0} in, ${agent.outputTokens ?? 0} out`),
+      ...events.filter((l) => l.agent === agent.id).slice(-6).map((l) => el('p', 'detail', l.text.slice(0, 120))), el('p', 'note', 'Esc closes'));
+  }
+
+  const next = pendingList()[0], ask = $('ask');
+  if (next && next.id !== seen) { seen = next.id; choice = 1; beep(); }
+  ask.hidden = !next;
+  if (next) ask.replaceChildren(el('p', '', clean(`Allow ${next.agentName ?? 'agent'} to: ${next.summary}${next.target ? ' · ' + next.target : ''}`)),
+    ...['Allow', 'Deny'].map((text, i) => { const b = el('button', i === choice ? 'on' : '', (i === choice ? '▶ ' : '  ') + text); b.onclick = () => void submit((i ? '/deny ' : '/approve ') + next.id); return b; }));
+
+  const total = events.filter((l) => l.text.startsWith('Completed task')).length;
+  if (done >= 0 && total > done) cheerUntil = Date.now() + 3000;
+  if (bridge && snap.agents) done = total;
+  const { mood, say } = thought();
+  set($('fox'), mood + say, () => {
+    const box = el('button', mood);
+    box.title = 'Click for a recap (/fox)';
+    box.innerHTML = sprite(mood === 'sleep' ? FOX.map((row, y) => (y === 5 ? row.replace(/D/g, 'O') : y === 6 ? row.replace(/D/g, 'S') : row)) : FOX, 90);
+    box.prepend(el('small', 'bubble', say));
+    return [box];
+  });
+  if (atEnd) log.scrollTop = log.scrollHeight;
+}
+
+function update(value: unknown): void {
+  if (!value || typeof value !== 'object') return;
+  snap = value as typeof snap;
+  draw();
+}
+
+/* The shell is a real PTY on its own screen. Agents never write into it. */
+const term = new Terminal({ cursorBlink: true, fontFamily: '"Cascadia Mono", Consolas, monospace', fontSize: 13, scrollback: 10000, theme: { background: '#100b04', foreground: '#ffb000', cursor: '#fff1cc' } });
+const fit = new FitAddon();
+term.loadAddon(fit);
+if (bridge) term.loadAddon(new WebLinksAddon((_e, uri) => { void bridge.openExternal(uri); }));
+term.open(host);
+term.onData((data) => bridge?.write('main', data));
+term.onResize(({ cols, rows }) => bridge?.resize('main', cols, rows));
+new ResizeObserver(() => { if (!host.hidden) fit.fit(); }).observe(host);
+bridge?.onData('main', (data) => term.write(data));
+bridge?.onExit('main', ({ exitCode }) => term.write(`\r\nShell exited with code ${exitCode}. Press Ctrl+\` and type /shell restart.\r\n`));
+term.attachCustomKeyEventHandler((e) => {
+  if (e.type !== 'keydown' || !e.ctrlKey || !e.shiftKey || !['KeyC', 'KeyV'].includes(e.code)) return true;
+  if (e.code === 'KeyC') void bridge?.clipboardWrite(term.getSelection()); else void bridge?.clipboardRead().then((t) => term.paste(t));
+  e.preventDefault();
+  return false;
 });
-window.addEventListener('pointerdown', (event) => {
-  if (!contextMenu.contains(event.target as Node)) hideTerminalContextMenu();
-});
+async function startShell(id: string): Promise<void> { await bridge!.start('main', id, term.cols, term.rows); }
 
-terminal.onData(handleTerminalInput);
-drawerTerminal.onData((data) => bridge?.write('drawer', data));
+window.addEventListener('keydown', (e) => {
+  if (!title.hidden) { if (e.key === 'Enter') { title.hidden = true; input.focus(); } }
+  else if (e.ctrlKey && e.code === 'Backquote') {
+    host.hidden = !host.hidden;
+    $('screen').hidden = $('dock').hidden = !host.hidden;
+    if (host.hidden) input.focus(); else { fit.fit(); term.focus(); }
+  } else if (e.ctrlKey && e.code === 'KeyO' && host.hidden) { expanded = !expanded; draw(); }
+  else return;
+  e.preventDefault();
+  e.stopPropagation();
+}, true);
+$('screen').addEventListener('mouseup', () => { if (!window.getSelection()?.toString()) input.focus(); });
 
-void bridge?.getAgentActivity().then((snapshot) => {
-  if (snapshot) consumeAgentActivity(snapshot, terminal, updateStatusline);
-}).catch(() => {});
+const today = new Date().toDateString();
+try { title.hidden = localStorage.getItem('title-day') === today; localStorage.setItem('title-day', today); } catch { title.hidden = false; }
 
-let disposeAgentActivity: (() => void) | undefined = bridge?.onAgentActivity((snapshot) => {
-  consumeAgentActivity(snapshot, terminal, updateStatusline);
-});
-
-const resizeObserver = new ResizeObserver(() => { fitTerminal(); fitDrawer(); });
-resizeObserver.observe(terminalElement);
-resizeObserver.observe(drawerElement);
-window.addEventListener('beforeunload', () => {
-  resizeObserver.disconnect();
-  if (setupCompletionTimer !== undefined) window.clearInterval(setupCompletionTimer);
-  disposeAgentActivity?.();
-  disposeData?.();
-  disposeExit?.();
-  disposeDrawerData?.();
-  disposeDrawerExit?.();
-  bridge?.kill('main');
-  bridge?.kill('drawer');
-});
-
-terminal.write(welcome);
-
-if (!bridge) {
-  terminal.write('\x1b[38;2;255;92;103m[Agentic] Desktop terminal bridge unavailable. Rebuild the terminal application.\x1b[0m\r\n');
-} else {
+if (bridge) {
+  bridge.onAgentActivity(update);
+  let warned = false;
+  const load = (): void => void bridge.request('/api/state').then((value) => {
+    update(value);
+    if (warned) print('Connected.');
+    if (snap.onboardingCompleted === false || !snap.models?.length) void bridge.getDashboardUrl().then((url) => print('Finish setup in the dashboard: ' + url));
+  }).catch(() => {
+    if (!warned) print('The server is slow to answer. Retrying...');
+    warned = true;
+    if (!snap.agents) setTimeout(load, 5000);
+  });
+  load();
   void bridge.getShells().then(async (shells) => {
-    if (!shells.length) {
-      terminal.write('\x1b[38;2;255;92;103m[Agentic] No supported shell was detected on this device.\x1b[0m\r\n');
-      return;
-    }
-    const preferred = shells.find((shell) => shell.id === 'pwsh')
-      ?? shells.find((shell) => shell.id === 'powershell')
-      ?? shells.find((shell) => shell.id === 'cmd')
-      ?? shells[0];
-    selectedShellId = preferred.id;
-    const dashboardUrl = await bridge.getDashboardUrl();
-    registerDashboardSetupLink(dashboardUrl);
-    await startShell(preferred.id);
-    await showDashboardSetupIfNeeded();
-  }).catch((error) => {
-    terminal.write('\x1b[38;2;255;92;103m[Agentic] Shell discovery failed: ' + String(error) + '\x1b[0m\r\n');
-  });
+    const shell = shells.find((s) => s.id === 'pwsh') ?? shells[0];
+    if (!shell) return term.write('No supported shell was found.');
+    shellId = shell.id;
+    await startShell(shell.id);
+  }).catch((error) => term.write('Could not start the shell: ' + String(error)));
+  setInterval(draw, 1000);
 }
+input.focus();
+echo();
+draw();

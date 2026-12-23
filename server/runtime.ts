@@ -31,6 +31,7 @@ import {
   runAgentSkillScript,
 } from './skills.ts';
 import { calculateUsageCost, classifyAgentActionSafety } from '../src/shared/logic.ts';
+import { isAgentCommandAllowed, isAgentToolAllowed } from '../src/shared/agent-role-permissions.ts';
 import type { AgentInstance, AgentRole, ModelRecord, TaskRecord } from '../src/shared/types.ts';
 import {
   installProjectDependencies,
@@ -588,6 +589,8 @@ class AgentRuntime {
       let toolResult: unknown;
 
       try {
+        if (!isAgentToolAllowed(params.role, request.name)) throw new Error(`Role "${params.role}" is not authorized to use tool "${request.name}".`);
+        if (request.name === 'run_command' && !isAgentCommandAllowed(params.role, request.command ?? '')) throw new Error(`Role "${params.role}" is not authorized to run command "${request.command ?? ''}".`);
         if (
           ![
             'inspect_media',
@@ -1413,7 +1416,11 @@ class AgentRuntime {
       return (this.activeByModel.get(model.id) ?? 0) < s.settings.runtime.maxInstancesPerModel &&
         (live.length < s.settings.runtime.maxInstancesPerModel || reusableIdle);
     };
-    const candidates = s.models.filter((model) => hasUsableCredential(model) && hasCapacity(model) && isModelEligibleForRole(model, role));
+    const eligibleModels = s.models.filter((model) => isModelEligibleForRole(model, role));
+    const helperPoolModels = eligibleModels.filter((model) => model.assignedRole === 'helper');
+    // A dedicated Helper-pool model must not silently be replaced by a model assigned to a specialist role.
+    const pool = helperFirst && helperPoolModels.length > 0 ? helperPoolModels : eligibleModels;
+    const candidates = pool.filter((model) => hasUsableCredential(model) && hasCapacity(model));
     const rank = (model: ModelRecord) => helperFirst
       ? model.assignedRole === 'helper' ? 0 : model.assignedRole === null ? 1 : model.assignedRole === role ? 2 : model.preferredRoles.includes(role) ? 3 : 4
       : model.assignedRole === role ? 0 : model.preferredRoles.includes(role) ? 1 : model.assignedRole === 'helper' ? 2 : model.assignedRole === null ? 3 : 4;
@@ -1513,11 +1520,11 @@ class AgentRuntime {
         }
         continue;
       }
-      let agent = t.assignedAgentId
+      let agent = !t.useHelperPool && t.assignedAgentId
         ? s.agents.find((a) => a.id === t.assignedAgentId && a.status === 'idle' && !a.paused)
         : undefined;
       const role = t.requiredRole ?? agent?.role ?? 'developer';
-      let model = agent?.assignedModelId
+      let model = !t.useHelperPool && agent?.assignedModelId
         ? s.models.find((m) => m.id === agent!.assignedModelId && m.enabled && m.available && m.healthStatus !== 'unreachable' && (this.modelCooldownUntil.get(m.id) ?? 0) <= Date.now() && (this.credentialCooldownUntil.get(m.credentialId) ?? 0) <= Date.now() && (this.activeByCredential.get(m.credentialId) ?? 0) === 0)
         : undefined;
       model = model && isModelEligibleForRole(model, role) ? model : undefined;

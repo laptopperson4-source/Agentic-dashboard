@@ -12,6 +12,7 @@ import {
   type NavSection,
 } from '../../shared/types';
 import { api } from '../../lib/api';
+import { getModelRoleIncompatibility, isModelEligibleForRole } from '../../shared/model-role-eligibility';
 import {
   Button,
   EmptyState,
@@ -23,7 +24,6 @@ import {
   Select,
   StatusLabel,
 } from '../ui/Primitives';
-import { isModelEligibleForRole } from '../../../server/model-routing';
 
 interface ModelsViewProps {
   snapshot: DashboardSnapshot;
@@ -55,6 +55,9 @@ export const ModelsView: React.FC<ModelsViewProps> = ({ snapshot, onSnapshot, on
   const [editCaps, setEditCaps] = useState<ModelCapability[]>([]);
   const [editRoles, setEditRoles] = useState<AgentRole[]>([]);
   const [editAssignedRole, setEditAssignedRole] = useState<ModelRecord['assignedRole']>('helper');
+  const [replacementRole, setReplacementRole] = useState<ModelRecord['assignedRole']>(null);
+  const [replacementModelId, setReplacementModelId] = useState('');
+  const [assigningReplacement, setAssigningReplacement] = useState(false);
 
   const usageByModel = new Map<string, { tokens: number; requests: number; errors: number }>();
   for (const row of snapshot.usage) {
@@ -139,11 +142,25 @@ export const ModelsView: React.FC<ModelsViewProps> = ({ snapshot, onSnapshot, on
     setEditCaps(model.capabilities);
     setEditRoles(model.preferredRoles);
     setEditAssignedRole(model.assignedRole);
+    setReplacementRole(null);
+    setReplacementModelId('');
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editTarget) return;
+    if (editAssignedRole) {
+      const incompatibility = getModelRoleIncompatibility({ modelId: editTarget.modelId, capabilities: editCaps }, editAssignedRole);
+      if (incompatibility) {
+        const alternatives = snapshot.models.filter((candidate) =>
+          candidate.id !== editTarget.id && candidate.enabled && candidate.available &&
+          isModelEligibleForRole(candidate, editAssignedRole),
+        );
+        setReplacementRole(editAssignedRole);
+        setReplacementModelId(alternatives[0]?.id ?? '');
+        return;
+      }
+    }
     try {
       const res = await api.updateModel(editTarget.id, {
         priority: editPriority,
@@ -154,8 +171,32 @@ export const ModelsView: React.FC<ModelsViewProps> = ({ snapshot, onSnapshot, on
       });
       onSnapshot(res.snapshot);
       setEditTarget(null);
+      setReplacementRole(null);
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : 'Update failed.');
+    }
+  };
+
+  const handleAssignReplacement = async () => {
+    if (!editTarget || !replacementRole || !replacementModelId) return;
+    setAssigningReplacement(true);
+    try {
+      const source = await api.updateModel(editTarget.id, {
+        priority: editPriority,
+        fallbackModelId: editFallback || null,
+        capabilities: editCaps,
+        preferredRoles: editRoles,
+        assignedRole: null,
+      });
+      const replacement = await api.updateModel(replacementModelId, { assignedRole: replacementRole });
+      onSnapshot(replacement.snapshot ?? source.snapshot);
+      setEditTarget(null);
+      setReplacementRole(null);
+      setFeedback(`${replacementRole} role assigned to ${replacement.model.displayName}; ${editTarget.displayName} remains available for its supported task type.`);
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Could not assign a compatible replacement model.');
+    } finally {
+      setAssigningReplacement(false);
     }
   };
 
@@ -518,6 +559,37 @@ export const ModelsView: React.FC<ModelsViewProps> = ({ snapshot, onSnapshot, on
               { value: 'unassigned', label: 'Unassigned (general fallback)' },
             ]} />
           </Field>
+          {replacementRole && (
+            <div className="rounded-md border border-border-strong bg-canvas p-3 space-y-3">
+              <div>
+                <p className="text-sm font-medium text-ink-primary">Choose a compatible model for {ALL_AGENT_ROLES.find((role) => role.id === replacementRole)?.label ?? 'Helper'}</p>
+                <p className="text-xs text-ink-muted mt-1">{getModelRoleIncompatibility({ modelId: editTarget?.modelId ?? '', capabilities: editCaps }, replacementRole)} The current model will remain in the registry but will not occupy an agent role.</p>
+              </div>
+              <Field label="Replacement model" htmlFor="replacement-model">
+                <Select
+                  id="replacement-model"
+                  value={replacementModelId}
+                  onChange={setReplacementModelId}
+                  options={snapshot.models.filter((candidate) =>
+                    candidate.id !== editTarget?.id && candidate.enabled && candidate.available &&
+                    isModelEligibleForRole(candidate, replacementRole),
+                  ).map((candidate) => ({
+                    value: candidate.id,
+                    label: `${candidate.displayName} · ${candidate.provider}${candidate.assignedRole && candidate.assignedRole !== 'helper' ? ` · currently ${candidate.assignedRole}` : ''}`,
+                  }))}
+                />
+              </Field>
+              {!snapshot.models.some((candidate) => candidate.id !== editTarget?.id && candidate.enabled && candidate.available && isModelEligibleForRole(candidate, replacementRole)) && (
+                <p className="text-xs text-amber-300">No enabled, available chat model is currently eligible. Discover or enable another model first.</p>
+              )}
+              <div className="flex justify-end gap-2">
+                <Button variant="ghost" size="sm" onClick={() => setReplacementRole(null)}>Back</Button>
+                <Button type="button" variant="primary" size="sm" disabled={!replacementModelId || assigningReplacement} onClick={() => void handleAssignReplacement()}>
+                  {assigningReplacement ? 'Assigning…' : 'Assign role to selected model'}
+                </Button>
+              </div>
+            </div>
+          )}
           <Field label="Preferred agent roles (legacy routing hints)">
             <div className="grid grid-cols-3 gap-2 pt-1">
               {ALL_AGENT_ROLES.map((role) => (

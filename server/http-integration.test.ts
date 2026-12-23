@@ -297,8 +297,8 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     const teamChat = await request('/api/terminal/chat', 'POST', { agentId: 'team', message: "Summarize the team's current status." });
     assert.equal(teamChat.response.status, 200);
     assert.equal(teamChat.payload?.ok, true);
-    assert.equal(teamChat.payload?.answers?.length, 1);
-    assert.equal(teamChat.payload?.answers?.[0]?.role, 'developer');
+    assert.equal(teamChat.payload?.answers?.length, 7);
+    assert.ok(teamChat.payload?.answers?.some((answer: { role: string }) => answer.role === 'developer'));
 
     const events = await fetch(baseUrl + '/api/events', { signal: AbortSignal.timeout(5000) });
     assert.equal(events.status, 200);
@@ -525,6 +525,13 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
       child.exitCode !== null ? Promise.resolve() : Promise.race([new Promise<void>((resolve) => child.once('exit', () => resolve())), new Promise<void>((resolve) => setTimeout(resolve, 3000))]),
       new Promise<void>((resolve) => provider.close(() => resolve())),
     ]);
-    fs.rmSync(root, { recursive: true, force: true });
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      try { fs.rmSync(root, { recursive: true, force: true }); break; }
+      catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (!['EPERM', 'EBUSY', 'ENOTEMPTY'].includes(code ?? '') || attempt === 5) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 200 * (attempt + 1)));
+      }
+    }
   }
 });
