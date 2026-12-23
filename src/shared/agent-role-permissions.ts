@@ -2,7 +2,7 @@ import type { AgentRole } from './types.ts';
 
 const coordinationTools = [
   'list_files', 'read_file',
-  'send_message', 'get_task_results', 'list_messages',
+  'send_message', 'get_task_results', 'list_messages', 'ack_message', 'handoff_task',
 ] as const;
 
 const specialistResearchTools = [
