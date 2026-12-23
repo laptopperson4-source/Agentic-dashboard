@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { store } from './store.ts';
-import { readProjectFile, writeProjectFile } from './project-executor.ts';
+import { createProjectFile, readProjectFile, writeProjectFile } from './project-executor.ts';
 
 test('project executor enforces scoped reads, writes, and symlink safety', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'agentic-project-test-'));
@@ -19,6 +19,18 @@ test('project executor enforces scoped reads, writes, and symlink safety', async
     settings.projectPermissions.allowFileReads = true;
     settings.projectPermissions.allowFileWrites = true;
     await fs.mkdir(path.join(root, 'src'));
+
+    const created = await createProjectFile('src/agentic.txt', 'Agentic Systems ✓\n');
+    assert.equal(created.path, 'src/agentic.txt');
+    assert.equal(created.beforeHash, null);
+    assert.equal(created.bytes, Buffer.byteLength('Agentic Systems ✓\n', 'utf8'));
+    assert.equal((await readProjectFile('src/agentic.txt')).content, 'Agentic Systems ✓\n');
+    await assert.rejects(() => createProjectFile('src/agentic.txt', 'must not replace'), /already exists/i);
+    assert.equal((await readProjectFile('src/agentic.txt')).content, 'Agentic Systems ✓\n');
+    await assert.rejects(() => createProjectFile('missing/new.txt', 'no parent'), /Parent directory must already exist/i);
+    await assert.rejects(() => createProjectFile('../escape.txt', 'unsafe'), /relative project path|permitted project file scope/i);
+    await assert.rejects(() => createProjectFile('.env', 'SECRET=value'), /permitted project file scope/i);
+    await assert.rejects(() => createProjectFile('src/oversized.txt', 'x'.repeat(1_000_001)), /limited to 1 MB/i);
 
     const written = await writeProjectFile('src/example.ts', 'export const value = 42;');
 
