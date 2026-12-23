@@ -68,6 +68,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
   let fallbackBackendToolCalls = 0;
   let fallbackHelperToolCalls = 0;
   let fallbackSynthesisSawEvidence = false;
+  let fallbackSynthesisToolCalls = 0;
   let hangingStarted = false;
   let observedAbort = false;
   let directiveWasApplied = false;
@@ -95,10 +96,14 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
           fallbackCoordinatorCalls++;
           content = 'I have prepared a plan, but I am deliberately not invoking orchestration tools.';
         } else if (mode === 'coordinator-fallback' && conversation.includes('Task: Synthesize objective results:')) {
-          fallbackSynthesisSawEvidence = conversation.includes('Fallback backend specialist result:') &&
-            conversation.includes('Fallback architecture specialist result:') &&
-            conversation.includes('Fallback Helper cross-check result:');
-          content = 'Fallback synthesis: all fallback specialist and Helper results were reviewed and integrated.';
+          if (fallbackSynthesisToolCalls++ === 0) {
+            content = JSON.stringify({ type: 'tool', name: 'get_task_results' });
+          } else {
+            fallbackSynthesisSawEvidence = conversation.includes('Fallback backend specialist result:') &&
+              conversation.includes('Fallback architecture specialist result:') &&
+              conversation.includes('Fallback Helper cross-check result:');
+            content = 'Fallback synthesis: all fallback specialist and Helper results were reviewed and integrated.';
+          }
         } else if (mode === 'coordinator-fallback' && conversation.includes('Task: Fallback backend specialist work')) {
           if (fallbackBackendToolCalls++ === 0) {
             content = JSON.stringify({ type: 'tool', name: 'write_file', path: 'fallback-backend-output.txt', content: 'Fallback backend implementation evidence.' });
