@@ -1069,7 +1069,7 @@ class AgentRuntime {
             ? await createProjectFile(rawPath, request.content ?? '')
             : await writeProjectFile(rawPath, request.content ?? '');
           recordFileWrite(evidence, lockPath, written.beforeHash, written.afterHash);
-          if (request.name === 'create_file') recordFileCreation(evidence, lockPath, written.absolutePath, written.bytes, written.afterHash);
+          if (request.name === 'create_file' && 'absolutePath' in written) recordFileCreation(evidence, lockPath, written.absolutePath, written.bytes, written.afterHash);
           store.commit();
           toolResult = written;
           if (rawPath.replace(/\\/g, '/').startsWith('.agentic/artifacts/')) {
