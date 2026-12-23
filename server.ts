@@ -1393,6 +1393,17 @@ async function startServer(): Promise<void> {
       return;
     }
     const state = store.getState();
+    const assignedAgent = parsed.data.assignedAgentId
+      ? state.agents.find((agent) => agent.id === parsed.data.assignedAgentId)
+      : null;
+    if (parsed.data.assignedAgentId && !assignedAgent) {
+      res.status(404).json({ error: 'The selected agent does not exist.' });
+      return;
+    }
+    if (assignedAgent && parsed.data.requiredRole && assignedAgent.role !== parsed.data.requiredRole) {
+      res.status(400).json({ error: 'Task role "' + parsed.data.requiredRole + '" does not match the assigned agent role "' + assignedAgent.role + '".' });
+      return;
+    }
     const dependencyValidation = validateTaskDependencies(state.tasks, parsed.data.objectiveId, null, parsed.data.dependsOnTaskIds);
     if (!dependencyValidation.valid) {
       res.status(400).json({ error: dependencyValidation.error });
@@ -1407,7 +1418,7 @@ async function startServer(): Promise<void> {
       status: parsed.data.status,
       assignedAgentId: parsed.data.assignedAgentId,
       dependsOnTaskIds: parsed.data.dependsOnTaskIds,
-      requiredRole: parsed.data.requiredRole,
+      requiredRole: assignedAgent?.role ?? parsed.data.requiredRole,
       inputTokens: 0,
       outputTokens: 0,
       lastError: null,
@@ -1416,9 +1427,9 @@ async function startServer(): Promise<void> {
       completedAt: parsed.data.status === 'completed' ? now : null,
     };
     state.tasks.unshift(task);
-    if (task.assignedAgentId) {
-      const agent = state.agents.find((a) => a.id === task.assignedAgentId);
-      if (agent) {
+    if (task.assignedAgentId && assignedAgent) {
+      const agent = assignedAgent;
+      {
         agent.currentTaskId = task.id;
         agent.lastAction = `Assigned task: ${task.title}`;
         agent.lastActivityAt = now;
