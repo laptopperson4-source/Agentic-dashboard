@@ -1800,8 +1800,6 @@ class AgentRuntime {
             o.status = getObjectiveStatus(s.tasks.filter((item) => item.objectiveId === o.id && !isSuperseded(item, s.tasks)));
             o.updatedAt = end;
           }
-            o.updatedAt = end;
-          }
         }
         store.commit();
         this.activeControllers.delete(task.id);
