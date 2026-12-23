@@ -45,11 +45,13 @@ test('verified creation evidence is included in completion summary', () => {
   assert.ok(summary?.includes('C:/project/agentic.txt'));
 });
 
-test('coordinator cannot complete without retrieving task results', () => {
+test('coordinator synthesis cannot complete without retrieving task results', () => {
   const evidence = createEvidence();
-  assert.match(evaluateCompletion('coordinator', evidence, 'Everything is complete.')!.reason, /get_task_results/);
+  const synthesis = { title: 'Synthesize objective results: F01', description: 'Review delegated task results.' };
+  assert.match(evaluateCompletion('coordinator', evidence, 'Everything is complete.', [], false, synthesis)!.reason, /get_task_results/);
   recordInspection(evidence, 'task-results');
-  assert.equal(evaluateCompletion('coordinator', evidence, 'Synthesis complete.'), null);
+  assert.equal(evaluateCompletion('coordinator', evidence, 'Synthesis complete.', [], false, synthesis), null);
+  assert.equal(evaluateCompletion('coordinator', createEvidence(), 'Delegation complete.', [], false, { title: 'Coordinate objective: F01', description: 'Delegate work.' }), null);
 });
 
 test('a change that is reverted does not count', () => {
