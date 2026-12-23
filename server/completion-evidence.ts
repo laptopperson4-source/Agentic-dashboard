@@ -128,9 +128,6 @@ export function evaluateCompletion(
     return missing('No task results were retrieved. Call get_task_results and base the synthesis only on the returned statuses, errors and verified evidence.');
   }
 
-  if (role === 'coordinator') {
-    return base + 'Before reporting an objective complete, call get_task_results and inspect the returned task statuses, errors and verified file evidence. Report exact created-file paths only when they appear in the evidence; clearly identify missing or failed work.';
-  }
   if (role === 'tester') {
     const latest = latestCommand(evidence, 'project-test');
     if (!latest) {
@@ -177,6 +174,9 @@ export function summarizeEvidence(role: AgentRole, evidence: TaskEvidence): stri
 
 export function completionInstructions(role: AgentRole): string {
   const base = '\n\nCOMPLETION RULES: the runtime checks your tool results, not your description. ';
+  if (role === 'coordinator') {
+    return base + 'Before reporting an objective complete, call get_task_results and inspect the returned task statuses, errors and verified file evidence. Report exact created-file paths only when they appear in the evidence; clearly identify missing or failed work.';
+  }
   if (role === 'developer' || role === 'debugger') {
     return base + 'This task only completes if you actually change at least one project file (files under .agentic/ do not count). For a request to create a new file, use create_file; for editing an existing file, use write_file. Never use write_file to create a new file. Do not claim success until the tool result confirms the saved path, byte count and content hash. State the exact path in your final response.';
   }
