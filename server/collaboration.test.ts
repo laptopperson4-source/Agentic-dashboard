@@ -134,12 +134,17 @@ test('Coordinator cannot finalize without specialist delegation and a Helper cro
   const root = { ...task('coordinator'), status: 'in-progress' as const };
   const specialist = { ...task('specialist'), parentTaskId: root.id, useHelperPool: false };
   const second = { ...task('second'), parentTaskId: root.id, useHelperPool: false };
-  const helper = { ...task('helper'), parentTaskId: root.id, useHelperPool: true };
+  const helperWithoutDependencies = { ...task('helper-without-dependencies'), parentTaskId: root.id, useHelperPool: true };
+  const helperForOne = { ...task('helper-for-one', [specialist.id]), parentTaskId: root.id, useHelperPool: true };
+  const helperForBoth = { ...task('helper-for-both', [specialist.id, second.id]), parentTaskId: root.id, useHelperPool: true };
+  const helperForOnlyOneOfTwo = { ...task('helper-for-only-one', [specialist.id]), parentTaskId: root.id, useHelperPool: true };
   assert.match(validateCoordinatorDelegation([root], root.id) ?? '', /at least one specialist/);
-  assert.match(validateCoordinatorDelegation([root, helper], root.id) ?? '', /at least one specialist/, 'A Helper-only delegation is not specialist execution.');
+  assert.match(validateCoordinatorDelegation([root, helperWithoutDependencies], root.id) ?? '', /at least one specialist/, 'A Helper-only delegation is not specialist execution.');
   assert.match(validateCoordinatorDelegation([root, specialist, second], root.id) ?? '', /Helper-pool/);
-  assert.equal(validateCoordinatorDelegation([root, specialist, helper], root.id), null, 'One specialist plus an independent Helper check is valid.');
-  assert.equal(validateCoordinatorDelegation([root, specialist, second, helper], root.id), null);
+  assert.match(validateCoordinatorDelegation([root, specialist, helperWithoutDependencies], root.id) ?? '', /depends on the specialist result/);
+  assert.equal(validateCoordinatorDelegation([root, specialist, helperForOne], root.id), null, 'One specialist plus a dependent Helper check is valid.');
+  assert.match(validateCoordinatorDelegation([root, specialist, second, helperForOnlyOneOfTwo], root.id) ?? '', /depends on every specialist/);
+  assert.equal(validateCoordinatorDelegation([root, specialist, second, helperForBoth], root.id), null, 'The Helper must depend on every specialist workstream.');
 });
 
 test('scheduler wait diagnostics explain dependencies, model eligibility, credentials, capacity and agent availability', () => {
@@ -188,7 +193,7 @@ test('Coordinator synthesis titles are recognized and excluded from specialist d
   const root = { ...task('coordinator'), status: 'in-progress' as const };
   const backend = { ...task('backend'), parentTaskId: root.id, useHelperPool: false };
   const frontend = { ...task('frontend'), parentTaskId: root.id, useHelperPool: false };
-  const helper = { ...task('helper'), parentTaskId: root.id, useHelperPool: true };
+  const helper = { ...task('helper', ['backend', 'frontend']), parentTaskId: root.id, useHelperPool: true };
   const synthesis = { ...task('synthesis'), title: 'Risk Synthesis & Reporting', parentTaskId: root.id, useHelperPool: false };
   assert.equal(validateCoordinatorDelegation([root, backend, frontend, helper, synthesis], root.id), null);
 });
