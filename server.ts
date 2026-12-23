@@ -54,6 +54,7 @@ import { searchWeb, openWeb, downloadWeb } from './server/web.ts';
 import { isSuperseded } from './server/completion-evidence.ts';
 import { getObjectiveStatus, getRetryBudget, validatePlanDependencyIndexes, validateTaskDependencies } from './server/collaboration.ts';
 import { isModelEligibleForRole, detachIneligibleAgents, ineligibleModelMessage, normalizeModelRoleAssignments } from './server/model-routing.ts';
+import { isModelEligibleForRole as isModelEligibleForAssignedRole } from './src/shared/model-role-eligibility.ts';
 
 const providerKindSchema = z.enum([
   'openai-compatible',
@@ -920,7 +921,7 @@ async function startServer(): Promise<void> {
     }
     const nextCapabilities = parsed.data.capabilities ?? model.capabilities;
     const nextRole = parsed.data.assignedRole !== undefined ? parsed.data.assignedRole : model.assignedRole;
-    if (nextRole && !isModelEligibleForRole({ ...model, capabilities: nextCapabilities }, nextRole)) {
+    if (nextRole && !isModelEligibleForAssignedRole({ modelId: model.modelId, capabilities: nextCapabilities }, nextRole)) {
       res.status(400).json({ error: 'This model is not compatible with agent roles. Keep it unassigned or choose an enabled chat model for the role.' });
       return;
     }
