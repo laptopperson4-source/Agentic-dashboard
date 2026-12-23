@@ -35,7 +35,7 @@ test('a change that is reverted does not count', () => {
 test('unresolved write failures and failing checks block completion', () => {
   const evidence = createEvidence();
   recordFileWrite(evidence, 'a.txt', null, 'h');
-  recordToolError(evidence, 'write_file', 'b.txt', 'denied');
+  recordToolError(evidence, 'create_file', 'b.txt', 'denied');
   assert.match(evaluateCompletion('developer', evidence, 'Done.')!.reason, /b\.txt/);
   recordFileWrite(evidence, 'b.txt', null, 'h');
   recordCommand(evidence, 'project-test', 1, 'boom');
