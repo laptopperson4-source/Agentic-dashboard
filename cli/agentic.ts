@@ -246,6 +246,7 @@ Commands:
   runtime info                         Show runtime state and execution settings
   runtime health                       Check backend health and runtime availability
   runtime restart                     Restart the server process when no agent is executing
+  runtime reset                       Clear runtime activity, agent logs and terminal messages
   web search <query>                  Search the public web
   web open <https-url>                Open a public HTML/text page
   web download <https-url>            Download a public resource
@@ -337,7 +338,10 @@ Commands:
   task update <id> [--title <t>] [--desc <d>] [--status <s>] [--agent <id|none>] [--role <r|none>] [--error <e>]
   task status <id> <status>
   task assign <id> <agentId|none>
+  task pause <id> | task resume <id>
+  tasks pause-all | tasks resume-all | tasks delete-all
   task delete <id>
+  clear                                Clear the terminal screen only
 
   usage [--by provider|credential|model|agent|task]
   pricing list
@@ -1764,8 +1768,16 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (cmd === 'clear') { process.stdout.write('\x1Bc'); return; }
+  if (cmd === 'runtime' && sub === 'reset') {
+    const result = await apiRequest<{ cleared: number }>('/api/runtime/reset', { method: 'POST' });
+    out(result, () => process.stdout.write('Cleared ' + result.cleared + ' runtime activity/log/message record(s). Tasks were not deleted.\n')); return;
+  }
   // Tasks
   if (cmd === 'task' || cmd === 'tasks') {
+    if (cmd === 'tasks' && sub === 'pause-all') { const result = await apiRequest('/api/tasks/pause-all', { method: 'POST' }); out(result, () => process.stdout.write('All tasks paused; active executions interrupted.\n')); return; }
+    if (cmd === 'tasks' && sub === 'resume-all') { const result = await apiRequest('/api/tasks/resume-all', { method: 'POST' }); out(result, () => process.stdout.write('Paused tasks requeued and dispatch resumed.\n')); return; }
+    if (cmd === 'tasks' && sub === 'delete-all') { const result = await apiRequest<{ deleted: number }>('/api/tasks', { method: 'DELETE' }); out(result, () => process.stdout.write('Permanently deleted ' + result.deleted + ' task record(s).\n')); return; }
     if (!sub || sub === 'list') {
       const snap = await apiRequest<DashboardSnapshot>('/api/state');
       const statusFilter = flagString(flags, 'status');
@@ -1800,7 +1812,12 @@ async function main(): Promise<void> {
       return;
     }
     const id = positionals[2];
-    if (!id) throw new Error(`Task ID required for "task ${sub}".`);
+    if (sub === 'pause' || sub === 'resume') {
+      if (!id) throw new Error('Task ID required for task ' + sub + '.');
+      const result = await apiRequest<{ message: string }>(`/api/tasks/${encodeURIComponent(id)}/${sub}`, { method: 'POST' });
+      out(result, () => process.stdout.write(result.message + '\n')); return;
+    }
+    if (!id) throw new Error('Task ID required for task ' + sub + '.');
     if (sub === 'status') {
       const next = positionals[3] as TaskStatus | undefined;
       if (!next) throw new Error('Usage: agentic task status <id> <queued|in-progress|blocked|completed|failed>');
