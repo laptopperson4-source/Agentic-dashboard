@@ -24,7 +24,6 @@ import {
   Select,
   StatusLabel,
 } from '../ui/Primitives';
-import { isModelEligibleForRole } from '../../../server/model-routing';
 
 interface ModelsViewProps {
   snapshot: DashboardSnapshot;
