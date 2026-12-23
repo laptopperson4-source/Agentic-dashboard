@@ -36,6 +36,7 @@ const clean = (v: string) => v.replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '').replace(/
 const agentList = () => (snap.agents ?? []).filter((a) => a.status !== 'retiring') as Agent[];
 const label = (a: Agent) => { const s = a.name.replace(/-[0-9a-f]{4,}$/, ''); return agentList().filter((o) => o.name.startsWith(s)).length > 1 ? a.name : s; };
 const isBusy = (a: Agent) => !['idle', 'offline'].includes(a.status);
+const isThinking = (a: Agent) => ['working', 'thinking', 'researching', 'testing'].includes(a.status);
 const pendingList = () => (snap.pendingApprovals ?? []).filter((a) => a.status === 'pending');
 
 function print(text: string, kind = 'note'): void {
@@ -297,7 +298,7 @@ function draw(): void {
   set(log, expanded + lines.map((l) => l.at + l.text).join() + agents.map(label).join(), () => lines.length ? battle(lines) : [el('p', 'note', 'Your party is ready. Type a quest, or /help.')]);
 
   // Render only observed runtime state: task status, agent logs and actual inter-agent messages.
-  const activeAgents = agents.filter(isBusy);
+  const activeAgents = agents.filter(isThinking);
   const completedLog = (snap.agentLogs ?? []).find((entry) => entry.summary.startsWith('Completed task:'));
   const showDone = activeAgents.length === 0 && Date.now() < cheerUntil && Boolean(completedLog);
   $('thinking').hidden = activeAgents.length === 0 && !showDone;
@@ -364,7 +365,7 @@ function draw(): void {
     const text = el('div');
     const name = el('b', '', label(a));
     text.append(name);
-    if (isBusy(a)) {
+    if (isThinking(a)) {
       const spinner = el('span', 'agent-thinking-spinner');
       spinner.title = label(a) + ' is thinking';
       spinner.setAttribute('role', 'img');
