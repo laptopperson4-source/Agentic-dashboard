@@ -55,7 +55,7 @@ export const ModelsView: React.FC<ModelsViewProps> = ({ snapshot, onSnapshot, on
   const [editCaps, setEditCaps] = useState<ModelCapability[]>([]);
   const [editRoles, setEditRoles] = useState<AgentRole[]>([]);
   const [editAssignedRole, setEditAssignedRole] = useState<ModelRecord['assignedRole']>('helper');
-  const [replacementRole, setReplacementRole] = useState<AgentRole | null>(null);
+  const [replacementRole, setReplacementRole] = useState<ModelRecord['assignedRole']>(null);
   const [replacementModelId, setReplacementModelId] = useState('');
   const [assigningReplacement, setAssigningReplacement] = useState(false);
 
@@ -149,7 +149,7 @@ export const ModelsView: React.FC<ModelsViewProps> = ({ snapshot, onSnapshot, on
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editTarget) return;
-    if (editAssignedRole && editAssignedRole !== 'helper') {
+    if (editAssignedRole) {
       const incompatibility = getModelRoleIncompatibility({ modelId: editTarget.modelId, capabilities: editCaps }, editAssignedRole);
       if (incompatibility) {
         const alternatives = snapshot.models.filter((candidate) =>
@@ -562,7 +562,7 @@ export const ModelsView: React.FC<ModelsViewProps> = ({ snapshot, onSnapshot, on
           {replacementRole && (
             <div className="rounded-md border border-border-strong bg-canvas p-3 space-y-3">
               <div>
-                <p className="text-sm font-medium text-ink-primary">Choose a compatible model for {ALL_AGENT_ROLES.find((role) => role.id === replacementRole)?.label}</p>
+                <p className="text-sm font-medium text-ink-primary">Choose a compatible model for {ALL_AGENT_ROLES.find((role) => role.id === replacementRole)?.label ?? 'Helper'}</p>
                 <p className="text-xs text-ink-muted mt-1">{getModelRoleIncompatibility({ modelId: editTarget?.modelId ?? '', capabilities: editCaps }, replacementRole)} The current model will remain in the registry but will not occupy an agent role.</p>
               </div>
               <Field label="Replacement model" htmlFor="replacement-model">
