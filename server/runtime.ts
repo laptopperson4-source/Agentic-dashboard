@@ -11,6 +11,7 @@ import {
   planFixCycle,
   recordCommand,
   recordFileWrite,
+  recordFileCreation,
   recordInspection,
   recordToolError,
   summarizeEvidence,
@@ -770,8 +771,9 @@ class AgentRuntime {
           toolResult = state.tasks.filter((item) => item.objectiveId === params.task.objectiveId).map((item) => ({
             id: item.id, title: item.title, status: item.status, requiredRole: item.requiredRole,
             result: item.result ?? null, lastError: item.lastError,
+            evidence: item.evidence ? { changedFiles: item.evidence.files.filter((file) => file.beforeHash !== file.afterHash && !file.path.toLowerCase().startsWith('.agentic/')).map((file) => file.path), createdFiles: item.evidence.createdFiles ?? [], commands: item.evidence.commands.map((command) => ({ command: command.command, exitCode: command.exitCode })) } : null,
           }));
-          if (state.tasks.some((item) => item.objectiveId === params.task.objectiveId && item.id !== params.task.id && item.result)) recordInspection(evidence, 'task-results');
+          recordInspection(evidence, 'task-results');
         } else if (request.name === 'list_messages') {
           const state = store.getState();
           const messages = visibleAgentMessages(state.agentMessages, params.task.objectiveId, params.agent.id, 100, params.task.id);
@@ -1067,6 +1069,7 @@ class AgentRuntime {
             ? await createProjectFile(rawPath, request.content ?? '')
             : await writeProjectFile(rawPath, request.content ?? '');
           recordFileWrite(evidence, lockPath, written.beforeHash, written.afterHash);
+          if (request.name === 'create_file') recordFileCreation(evidence, lockPath, written.absolutePath, written.bytes, written.afterHash);
           store.commit();
           toolResult = written;
           if (rawPath.replace(/\\/g, '/').startsWith('.agentic/artifacts/')) {
