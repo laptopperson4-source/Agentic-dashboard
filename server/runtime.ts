@@ -1516,11 +1516,11 @@ class AgentRuntime {
         }
         continue;
       }
-      let agent = t.assignedAgentId
+      let agent = !t.useHelperPool && t.assignedAgentId
         ? s.agents.find((a) => a.id === t.assignedAgentId && a.status === 'idle' && !a.paused)
         : undefined;
       const role = t.requiredRole ?? agent?.role ?? 'developer';
-      let model = agent?.assignedModelId
+      let model = !t.useHelperPool && agent?.assignedModelId
         ? s.models.find((m) => m.id === agent!.assignedModelId && m.enabled && m.available && m.healthStatus !== 'unreachable' && (this.modelCooldownUntil.get(m.id) ?? 0) <= Date.now() && (this.credentialCooldownUntil.get(m.credentialId) ?? 0) <= Date.now() && (this.activeByCredential.get(m.credentialId) ?? 0) === 0)
         : undefined;
       model = model && isModelEligibleForRole(model, role) ? model : undefined;
