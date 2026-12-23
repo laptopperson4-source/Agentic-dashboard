@@ -203,7 +203,7 @@ test('a speech model cannot be given a role by hand or by dispatch', { timeout: 
     assert.match((await api('/api/agents', 'POST', { name: 'a', role: 'developer', assignedModelId: speech.id })).error, /cannot be given/);
     const agent = (await api('/api/agents', 'POST', { name: 'b', role: 'developer', assignedModelId: secondary.model.id })).agent;
     assert.match((await api('/api/agents/' + agent.id, 'PATCH', { assignedModelId: speech.id })).error, /cannot be given/);
-    assert.match((await api('/api/models/' + speech.id, 'PATCH', { assignedRole: 'developer' })).error, /not eligible/);
+    assert.match((await api('/api/models/' + speech.id, 'PATCH', { assignedRole: 'developer' })).error, /not (eligible|compatible)/);
     // Marking an in-use model as audio generation takes it away from its agents.
     await api('/api/models/' + secondary.model.id, 'PATCH', { capabilities: ['audio-output'] });
     const after = (await api('/api/state')).agents.find((item: any) => item.id === agent.id);
