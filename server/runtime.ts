@@ -1416,7 +1416,11 @@ class AgentRuntime {
       return (this.activeByModel.get(model.id) ?? 0) < s.settings.runtime.maxInstancesPerModel &&
         (live.length < s.settings.runtime.maxInstancesPerModel || reusableIdle);
     };
-    const candidates = s.models.filter((model) => hasUsableCredential(model) && hasCapacity(model) && isModelEligibleForRole(model, role));
+    const eligibleModels = s.models.filter((model) => isModelEligibleForRole(model, role));
+    const helperPoolModels = eligibleModels.filter((model) => model.assignedRole === 'helper');
+    // A dedicated Helper-pool model must not silently be replaced by a model assigned to a specialist role.
+    const pool = helperFirst && helperPoolModels.length > 0 ? helperPoolModels : eligibleModels;
+    const candidates = pool.filter((model) => hasUsableCredential(model) && hasCapacity(model));
     const rank = (model: ModelRecord) => helperFirst
       ? model.assignedRole === 'helper' ? 0 : model.assignedRole === null ? 1 : model.assignedRole === role ? 2 : model.preferredRoles.includes(role) ? 3 : 4
       : model.assignedRole === role ? 0 : model.preferredRoles.includes(role) ? 1 : model.assignedRole === 'helper' ? 2 : model.assignedRole === null ? 3 : 4;
