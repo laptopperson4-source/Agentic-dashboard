@@ -49,7 +49,7 @@ async function waitForHealth(baseUrl: string, child: ChildProcess, getServerOutp
   throw new Error('Agentic test server did not become healthy: ' + lastError + '\nServer output:\n' + (getServerOutput() || '(no stdout/stderr captured)'));
 }
 
-test('local HTTP runtime, provider execution, tool writes and terminal controls work end to end', { timeout: 60_000 }, async () => {
+test('local HTTP runtime, provider execution, tool writes and terminal controls work end to end', { timeout: 100_000 }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agentic-http-integration-'));
   const artifactDirectory = path.join(root, '.agentic', 'artifacts');
   const port = await reservePort();
@@ -57,8 +57,10 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
   const repositoryRoot = process.cwd();
   const tsxCli = path.join(repositoryRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs');
   const serverEntry = path.join(repositoryRoot, 'server.ts');
-  let mode: 'answer' | 'tool' | 'hang' | 'tool-then-hang' = 'answer';
+  let mode: 'answer' | 'tool' | 'hang' | 'tool-then-hang' | 'coordinator' = 'answer';
   let toolCalls = 0;
+  let coordinatorCalls = 0;
+  let synthesisSawDelegatedEvidence = false;
   let hangingStarted = false;
   let observedAbort = false;
   let directiveWasApplied = false;
@@ -81,7 +83,33 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
           return;
         }
         let content: string;
-        if (mode === 'tool' || mode === 'tool-then-hang') {
+        const conversation = (request.messages ?? []).map((item) => item.content ?? '').join('\\n');
+        if (mode === 'coordinator' && conversation.includes('Task: Coordinate objective:')) {
+          const callIndex = coordinatorCalls++;
+          if (callIndex === 0) {
+            content = JSON.stringify({ type: 'tool', name: 'delegate_task', title: 'Backend specialist integration work', description: 'Produce a backend specialist result for the integration objective.', requiredRole: 'developer' });
+          } else if (callIndex === 1) {
+            content = JSON.stringify({ type: 'tool', name: 'delegate_task', title: 'Architecture specialist integration work', description: 'Produce an independent architecture specialist result for the integration objective.', requiredRole: 'architect' });
+          } else if (callIndex === 2) {
+            const specialistIds = [...new Set(Array.from(conversation.matchAll(/"id":"(tsk_[^"]+)"/g), (match) => match[1]))];
+            content = JSON.stringify({ type: 'tool', name: 'delegate_task', title: 'Independent Helper cross-check', description: 'Independently cross-check both specialist results and report evidence-backed findings.', requiredRole: 'reviewer', dependsOnTaskIds: specialistIds, useHelperPool: true });
+          } else if (callIndex === 3) {
+            content = JSON.stringify({ type: 'tool', name: 'finalize_objective' });
+          } else {
+            content = 'Coordinator delegated both specialist workstreams and the independent Helper cross-check, then queued final synthesis.';
+          }
+        } else if (mode === 'coordinator' && conversation.includes('Task: Synthesize objective results:')) {
+          synthesisSawDelegatedEvidence = conversation.includes('Backend specialist result:') &&
+            conversation.includes('Architecture specialist result:') &&
+            conversation.includes('Helper cross-check result:');
+          content = 'Integrated synthesis: both specialist workstreams completed and the independent Helper cross-check confirmed their findings.';
+        } else if (mode === 'coordinator' && conversation.includes('Task: Backend specialist integration work')) {
+          content = 'Backend specialist result: implemented and verified the backend workstream.';
+        } else if (mode === 'coordinator' && conversation.includes('Task: Architecture specialist integration work')) {
+          content = 'Architecture specialist result: independently reviewed the architecture and recorded findings.';
+        } else if (mode === 'coordinator' && conversation.includes('Task: Independent Helper cross-check')) {
+          content = 'Helper cross-check result: both specialist results were independently reviewed; no unresolved contradictions were found.';
+        } else if (mode === 'tool' || mode === 'tool-then-hang') {
           const callIndex = toolCalls++;
           if (callIndex === 0) {
             const targetPath = mode === 'tool' ? 'runtime-integration-output.txt' : 'cancel-integration-output.txt';
@@ -317,6 +345,56 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     assert.equal(cancelled.task?.lastError, 'Cancelled by user.');
     assert.equal(observedAbort, true);
     assert.equal(fs.readFileSync(path.join(root, 'cancel-integration-output.txt'), 'utf8'), 'written by the real Agentic runtime');
+
+    mode = 'coordinator';
+    coordinatorCalls = 0;
+    synthesisSawDelegatedEvidence = false;
+    const objectiveCreated = await request('/api/objectives', 'POST', {
+      title: 'Coordinator lifecycle integration objective',
+      description: 'Verify specialist delegation, independent Helper review, and evidence-gated final synthesis.',
+      manualTasks: [
+        { title: 'Backend specialist integration work', description: 'Complete backend implementation work.', requiredRole: 'developer' },
+        { title: 'Architecture specialist integration work', description: 'Complete an independent architecture review.', requiredRole: 'architect' },
+      ],
+    });
+    assert.equal(objectiveCreated.response.status, 201);
+    const objectiveId = objectiveCreated.payload?.objective?.id as string;
+    assert.ok(objectiveId);
+    const objectiveCompleted = await (async () => {
+      const started = Date.now();
+      while (Date.now() - started < 30_000) {
+        const latest = await request('/api/state');
+        const objective = latest.payload?.objectives?.find((item: { id: string }) => item.id === objectiveId);
+        const tasks = (latest.payload?.tasks ?? []).filter((item: { objectiveId: string }) => item.objectiveId === objectiveId);
+        if (objective?.status === 'completed' || objective?.status === 'failed') return { objective, tasks, state: latest.payload };
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+      const latest = await request('/api/state');
+      const tasks = (latest.payload?.tasks ?? []).filter((item: { objectiveId: string }) => item.objectiveId === objectiveId);
+      throw new Error('Coordinator lifecycle did not reach a terminal objective state: ' + JSON.stringify({ tasks, agents: latest.payload?.agents, logs: latest.payload?.agentLogs?.slice(-20), serverOutput }));
+    })();
+    assert.equal(objectiveCompleted.objective?.status, 'completed', JSON.stringify(objectiveCompleted.tasks));
+    const objectiveTasks = objectiveCompleted.tasks as Array<{ id: string; title: string; status: string; result: string | null; dependsOnTaskIds: string[]; useHelperPool?: boolean }>;
+    const coordinatorTask = objectiveTasks.find((item) => item.title.startsWith('Coordinate objective:'));
+    const backendTask = objectiveTasks.find((item) => item.title === 'Backend specialist integration work');
+    const architectureTask = objectiveTasks.find((item) => item.title === 'Architecture specialist integration work');
+    const helperTask = objectiveTasks.find((item) => item.title === 'Independent Helper cross-check');
+    const synthesisTask = objectiveTasks.find((item) => item.title.startsWith('Synthesize objective results:'));
+    assert.ok(coordinatorTask, 'The objective must have a Coordinator task.');
+    assert.ok(backendTask && architectureTask, 'Both specialist workstreams must be delegated.');
+    assert.ok(helperTask?.useHelperPool, 'The independent cross-check must execute through the Helper pool.');
+    assert.ok(synthesisTask, 'Final synthesis must be queued.');
+    for (const task of [coordinatorTask, backendTask, architectureTask, helperTask, synthesisTask]) {
+      assert.equal(task.status, 'completed', task.title + ' did not complete: ' + task.result);
+    }
+    assert.ok(helperTask.dependsOnTaskIds.includes(backendTask.id) && helperTask.dependsOnTaskIds.includes(architectureTask.id), 'Helper cross-check must depend on both specialist work products.');
+    assert.ok(synthesisTask.dependsOnTaskIds.includes(coordinatorTask.id));
+    for (const delegated of [backendTask, architectureTask, helperTask]) {
+      assert.ok(synthesisTask.dependsOnTaskIds.includes(delegated.id), 'Synthesis must wait for ' + delegated.title);
+    }
+    assert.equal(synthesisSawDelegatedEvidence, true, 'Final synthesis must receive the completed specialist and Helper results in its dependency context.');
+    assert.match(synthesisTask.result ?? '', /Integrated synthesis/);
+    assert.equal(coordinatorCalls, 4, 'Coordinator must delegate two specialists, delegate the Helper cross-check, and finalize exactly once.');
 
     const pausedRuntime = await request('/api/runtime/pause', 'POST');
     assert.equal(pausedRuntime.response.status, 200);
