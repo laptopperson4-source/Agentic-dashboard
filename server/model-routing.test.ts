@@ -36,9 +36,10 @@ test('role-aware eligibility excludes task-specific non-chat endpoints for every
   assert.equal(getModelRoleIncompatibility(model('audio-task-model', ['audio-output']), 'developer'), 'This model does not declare general-text chat capability.');
 });
 
-test('role capability scoring prefers coding models for developers and tool-aware models for coordinators', () => {
+test('role capability scoring prefers coding and tool-aware models and honors explicit role preferences', () => {
   assert.ok(roleCapabilityScore({ capabilities: ['coding'] }, 'developer') < roleCapabilityScore({ capabilities: ['general-text'] }, 'developer'));
   assert.ok(roleCapabilityScore({ capabilities: ['tool-calling'] }, 'coordinator') < roleCapabilityScore({ capabilities: ['general-text'] }, 'coordinator'));
+  assert.ok(roleCapabilityScore({ capabilities: ['general-text'], preferredRoles: ['developer'] }, 'developer') < roleCapabilityScore({ capabilities: ['coding'] }, 'researcher'));
 });
 
 test('provider failures are classified into credential, model, rate-limit and transient scopes', () => {
