@@ -15,7 +15,7 @@ export type VerificationFailure = {
 };
 
 export function createEvidence(): TaskEvidence {
-  return { files: [], commands: [], inspected: [], toolErrors: [], sequence: 0 };
+  return { files: [], createdFiles: [], commands: [], inspected: [], toolErrors: [], sequence: 0 };
 }
 
 export function recordFileWrite(evidence: TaskEvidence, path: string, beforeHash: string | null, afterHash: string): void {
@@ -30,7 +30,7 @@ export function recordFileWrite(evidence: TaskEvidence, path: string, beforeHash
   evidence.toolErrors = evidence.toolErrors.filter((error) => !(['write_file', 'create_file'].includes(error.tool) && error.target === path));
 }
 
-export function recordCommand(evidence: TaskEvidence, command: string, exitCode: number, output: string): void {
+export function recordFileCreation(evidence: TaskEvidence, path: string, absolutePath: string, bytes: number, sha256: string): void {\n  evidence.sequence += 1;\n  evidence.createdFiles ??= [];\n  evidence.createdFiles.push({ path, absolutePath, bytes, sha256, sequence: evidence.sequence });\n}\n\nexport function recordCommand(evidence: TaskEvidence, command: string, exitCode: number, output: string): void {
   evidence.sequence += 1;
   evidence.commands.push({ command, exitCode, sequence: evidence.sequence, outputTail: output.slice(-1500) });
 }
@@ -114,7 +114,7 @@ export function evaluateCompletion(
     return null;
   }
 
-  if (role === 'tester') {
+  if (role === 'coordinator' && !evidence.inspected.includes('task-results')) {\n    return missing('No task results were retrieved. Call get_task_results and base the synthesis only on the returned statuses, errors and verified evidence.');\n  }\n\n  if (role === 'tester') {
     const latest = latestCommand(evidence, 'project-test');
     if (!latest) {
       const blocked = evidence.toolErrors.filter((error) => error.tool === 'run_command').at(-1);
@@ -148,7 +148,7 @@ export function summarizeEvidence(role: AgentRole, evidence: TaskEvidence): stri
   if (role === 'coordinator') return null;
   if (role === 'researcher' || role === 'architect') return 'Analysis only; no implementation was verified.';
   const changed = changedFiles(evidence);
-  const commands = evidence.commands.map((item) => item.command + ' (exit ' + item.exitCode + ')');
+  const commands = evidence.commands.map((item) => item.command + ' (exit ' + item.exitCode + ')');\n  const created = (evidence.createdFiles ?? []).map((item) => 'created ' + item.path + ' (' + item.bytes + ' bytes; verified SHA-256 ' + item.sha256.slice(0, 12) + '; full path ' + item.absolutePath + ')');
   return 'Runtime evidence: ' + [
     changed.length ? 'changed ' + changed.join(', ') : 'no project files changed',
     commands.length ? 'ran ' + commands.join(', ') : 'no commands run',
@@ -159,7 +159,7 @@ export function summarizeEvidence(role: AgentRole, evidence: TaskEvidence): stri
 export function completionInstructions(role: AgentRole): string {
   const base = '\n\nCOMPLETION RULES: the runtime checks your tool results, not your description. ';
   if (role === 'developer' || role === 'debugger') {
-    return base + 'This task only completes if you actually change at least one project file with write_file (files under .agentic/ do not count). If you cannot or should not change anything, say why; the task will be reported as not completed.';
+    return base + 'This task only completes if you actually change at least one project file (files under .agentic/ do not count). For a request to create a new file, use create_file; for editing an existing file, use write_file. Never use write_file to create a new file. Do not claim success until the tool result confirms the saved path, byte count and content hash. State the exact path in your final response.';
   }
   if (role === 'tester') {
     return base + 'This task only completes if you run {"type":"tool","name":"run_command","command":"project-test"} and it exits with code 0. Report failures honestly.';
