@@ -13,6 +13,7 @@ type Script = (prompt: { task: string; turn: number; last: string }) => string;
 
 const tool = (name: string, extra: Record<string, unknown> = {}) => JSON.stringify({ type: 'tool', name, ...extra });
 const write = (file: string, content: string) => tool('write_file', { path: file, content });
+const create = (file: string, content: string) => tool('create_file', { path: file, content });
 const runTests = tool('run_command', { command: 'project-test' });
 
 async function freePort(): Promise<number> {
@@ -105,6 +106,7 @@ async function withServer(script: () => Script, run: (context: {
 
 test('unproven work is reported as failed, not completed', { timeout: 120_000 }, async () => {
   const script: Script = ({ task, turn }) => {
+    if (task === 'create new file') return turn === 0 ? create('created-by-agentic.txt', 'Created and verified by Agentic.\\n') : 'Created the requested file.';
     if (task === 'refusal') return 'I cannot do this. No files were changed.';
     if (task === 'prose tool call') return 'Sure: ' + write('x.txt', 'x');
     if (task === 'identical write') return turn === 0 ? write('same.txt', 'same') : 'Updated the file.';
@@ -116,6 +118,7 @@ test('unproven work is reported as failed, not completed', { timeout: 120_000 },
   await withServer(() => script, async ({ workspace, task, settle }) => {
     fs.writeFileSync(path.join(workspace, 'same.txt'), 'same');
     const cases: Array<[string, string, string, RegExp | null]> = [
+      ['create new file', 'developer', 'completed', null],
       ['refusal', 'developer', 'failed', /No project file was changed/],
       ['prose tool call', 'developer', 'failed', /No project file was changed/],
       ['identical write', 'developer', 'failed', /No project file was changed/],
@@ -131,6 +134,7 @@ test('unproven work is reported as failed, not completed', { timeout: 120_000 },
       if (error) assert.match(result.lastError, error, title);
       else assert.match(result.result, /^Runtime evidence: changed real\.txt/);
     }
+    assert.equal(fs.readFileSync(path.join(workspace, 'created-by-agentic.txt'), 'utf8'), 'Created and verified by Agentic.\\n');
     assert.equal(fs.existsSync(path.join(workspace, 'x.txt')), false);
   });
 });
