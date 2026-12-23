@@ -11,6 +11,7 @@ import {
   isSuperseded,
   recordCommand,
   recordFileWrite,
+  recordFileCreation,
   recordInspection,
   recordToolError,
   summarizeEvidence,
