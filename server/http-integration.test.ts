@@ -394,7 +394,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     }
     assert.equal(synthesisSawDelegatedEvidence, true, 'Final synthesis must receive the completed specialist and Helper results in its dependency context.');
     assert.match(synthesisTask.result ?? '', /Integrated synthesis/);
-    assert.equal(coordinatorCalls, 4, 'Coordinator must delegate two specialists, delegate the Helper cross-check, and finalize exactly once.');
+    assert.equal(coordinatorCalls, 5, 'Coordinator must make four orchestration tool calls and one final response.');
 
     const pausedRuntime = await request('/api/runtime/pause', 'POST');
     assert.equal(pausedRuntime.response.status, 200);
