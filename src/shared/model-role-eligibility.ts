@@ -10,7 +10,7 @@ export function getModelRoleIncompatibility(model: RoleEligibleModel, _role: Mod
   if (/embed|embedding|rerank/.test(id)) return 'This is an embedding or reranking model, not a conversational agent model.';
 
   const capabilities = new Set<ModelCapability>(model.capabilities);
-  const nonChatOnly = ['transcription', 'audio-output', 'classification', 'embeddings'].some((capability) => capabilities.has(capability as ModelCapability));
+  const nonChatOnly = ['audio-input', 'transcription', 'audio-output', 'classification', 'embeddings'].some((capability) => capabilities.has(capability as ModelCapability));
   if (nonChatOnly && !capabilities.has('general-text')) {
     return 'This model does not declare general-text chat capability.';
   }
