@@ -84,7 +84,6 @@ export const WorkforceView: React.FC<WorkforceViewProps> = ({
   const [name, setName] = useState('');
   const [role, setRole] = useState<AgentRole>('developer');
   const [assignedModelId, setAssignedModelId] = useState('');
-  const [initialStatus, setInitialStatus] = useState<AgentStatus>('idle');
   const [initialAction, setInitialAction] = useState('Awaiting objective assignment');
   const [spawnError, setSpawnError] = useState<string | null>(null);
 
@@ -118,7 +117,6 @@ export const WorkforceView: React.FC<WorkforceViewProps> = ({
         name: name.trim(),
         role,
         assignedModelId: assignedModelId || null,
-        status: initialStatus,
         initialAction: initialAction.trim() || 'Awaiting objective assignment',
       });
       onSnapshot(res.snapshot);
@@ -126,7 +124,6 @@ export const WorkforceView: React.FC<WorkforceViewProps> = ({
       setName('');
       setRole('developer');
       setAssignedModelId('');
-      setInitialStatus('idle');
       setInitialAction('Awaiting objective assignment');
     } catch (err) {
       setSpawnError(err instanceof Error ? err.message : 'Failed to spawn agent.');
@@ -335,14 +332,6 @@ export const WorkforceView: React.FC<WorkforceViewProps> = ({
                 value={role}
                 onChange={(next) => setRole(next as AgentRole)}
                 options={ALL_AGENT_ROLES.map((r) => ({ value: r.id, label: r.label }))}
-              />
-            </Field>
-            <Field label="Initial status" htmlFor="agt-status">
-              <Select
-                id="agt-status"
-                value={initialStatus}
-                onChange={(next) => setInitialStatus(next as AgentStatus)}
-                options={ALL_AGENT_STATUSES.map((s) => ({ value: s.id, label: s.label }))}
               />
             </Field>
           </div>
