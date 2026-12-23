@@ -35,7 +35,7 @@ test('role-aware eligibility excludes task-specific non-chat endpoints for every
   assert.equal(getModelRoleIncompatibility(model('whisper-large-v3'), 'developer'), 'This is a speech-transcription model, not a conversational agent model.');
   assert.equal(getModelRoleIncompatibility(model('audio-task-model', ['audio-output']), 'developer'), 'This model does not declare general-text chat capability.');
   assert.equal(isModelEligibleForRole(model('gpt-audio'), 'developer'), false);
-  assert.equal(isModelEligibleForRole(model('voice-tts'), 'helper'), false);
+  assert.ok(getModelRoleIncompatibility(model('voice-tts'), 'helper'));
 });
 
 test('role capability scoring prefers coding and tool-aware models and honors explicit role preferences', () => {
