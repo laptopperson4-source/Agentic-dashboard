@@ -183,7 +183,7 @@ export async function createProjectFile(relativePath: string, content: string): 
   activeWrites.add(target);
   const hash = (data: string | Buffer) => crypto.createHash('sha256').update(data).digest('hex');
   try {
-    let handle;
+    let handle: Awaited<ReturnType<typeof fs.open>>;
     try { handle = await fs.open(target, 'wx', 0o600); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('A file already exists at this location. Use the file-editing operation instead of replacing it.');
