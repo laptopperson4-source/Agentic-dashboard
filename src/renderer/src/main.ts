@@ -25,15 +25,37 @@ const clean = (value: string) => value.replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '').r
 
 /* Fox pet */
 const FOX = ['..O.......O', '.OOO.....OOO', '.OSOO...OOSO', '.OOOOOOOOOOO', 'OOOOOOOOOOOOO', 'OODOOOOOOODOO..WW', 'OODOOOOOOODOO..WW', 'WWWWOOOOOWWWW..OOO', '.WWWWWDWWWWW...OOO', '..WWWWWWWWW...OOO', '...OOWWWOO...OOO', '...OOWWWOOOOOOO', '...OOOOOOOOOOO', '...SS...SS'];
-const COLORS: Record<string, string> = { O: '#f5a623', W: '#f4efe6', D: '#11151c', S: '#b5701a' };
+const COLORS: Record<string, string> = { O: '#f5a623', W: '#f4efe6', D: '#0c0c0c', S: '#b5701a' };
 const fox = '<svg viewBox="0 0 18 14" width="36" height="28" shape-rendering="crispEdges" aria-hidden="true">'
   + FOX.map((row, y) => [...row].map((c, x) => COLORS[c] ? `<rect x="${x}" y="${y}" width="1.05" height="1.05" fill="${COLORS[c]}"/>` : '').join('')).join('') + '</svg>';
 
 root.innerHTML = `<header class="top">${fox}<strong>Agentic</strong><span id="cwd"></span><span class="grow"></span><span id="summary" role="status">connecting</span><button id="setup" hidden>Set up dashboard</button></header>
 <main id="grid"></main>
-<footer><label for="team">team ›</label><textarea id="team" rows="1" placeholder="Give the team a task, or type /help"></textarea><span>Alt+1–8 focus · Alt+Z zoom · Alt+A/D allow/deny</span></footer>`;
+<footer><label for="team">team &gt;</label><textarea id="team" rows="1" placeholder="Give the team a task, or type /help"></textarea><span>Alt+1–8 focus · Alt+Z zoom · Alt+A/D allow/deny</span></footer>`;
 const grid = root.querySelector<HTMLElement>('#grid')!;
 const team = root.querySelector<HTMLTextAreaElement>('#team')!;
+
+function brief(text: string): string {
+  const message = /"message"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(text)?.[1];
+  const out = message ? text.slice(0, text.indexOf('{')).replace(/Provider returned /, '') + message : text;
+  return out.length > 160 ? out.slice(0, 159) + '…' : out;
+}
+
+function condense(lines: Line[]): Line[] {
+  const out: Line[] = [];
+  let failed = 0;
+  for (const line of lines) {
+    if (/^Provider .+ failed; routing/.test(line.text)) {
+      const text = '↻ ' + (++failed) + (failed === 1 ? ' model' : ' models') + ' failed, trying another';
+      if (failed > 1) out.pop();
+      out.push({ ...line, kind: 'note', text });
+    } else {
+      failed = 0;
+      out.push(line.kind === 'error' ? { ...line, text: brief(line.text) } : line);
+    }
+  }
+  return out;
+}
 
 function print(id: string, text: string, kind = 'note'): void {
   const pane = panes.get(id) ?? [...panes.values()][0];
@@ -82,16 +104,19 @@ wireInput(team, 'team');
 function createPane(id: string, name: string, role: string): Pane {
   const el = node('section', 'pane ' + role);
   el.setAttribute('aria-label', name);
-  const head = node('h2', '', name);
+  const head = node('h2', '', name.replace(/-[0-9a-f]{4,}$/, ''));
+  head.title = name;
   const state = node('small');
   head.append(state);
   const log = node('div', 'log');
   const ask = node('div', 'ask');
   const input = node('textarea');
   input.rows = 1;
-  input.placeholder = 'Ask ' + name + ' (chat only)';
+  input.placeholder = 'chat';
   input.setAttribute('aria-label', 'Message ' + name);
-  el.append(head, log, ask, input);
+  const prompt = node('label', 'prompt', '>');
+  prompt.append(input);
+  el.append(head, log, ask, prompt);
   wireInput(input, id);
   const pane = { el, log, state, ask, input, local: [] };
   panes.set(id, pane);
@@ -105,7 +130,7 @@ shellPane.setAttribute('aria-label', 'Shell');
 const host = node('div', 'log');
 shellPane.append(node('h2', '', 'Shell'), host);
 grid.append(shellPane);
-const term = new Terminal({ cursorBlink: true, fontFamily: '"Cascadia Mono", Consolas, monospace', fontSize: 13, scrollback: 10000, theme: { background: '#11151c', foreground: '#e5e9f0', cursor: '#f5a623' } });
+const term = new Terminal({ cursorBlink: true, fontFamily: '"Cascadia Mono", Consolas, monospace', fontSize: 13, scrollback: 10000, theme: { background: '#0c0c0c', foreground: '#e5e9f0', cursor: '#f5a623' } });
 const fit = new FitAddon();
 term.loadAddon(fit);
 if (bridge) term.loadAddon(new WebLinksAddon((_e, uri) => { void bridge.openExternal(uri); }));
@@ -136,7 +161,7 @@ function draw(): void {
     pane.state.textContent = busy ? agent.status + (task ? ' ' + since(task.startedAt) : '') : agent.status;
     const logs = (snap.agentLogs ?? []).filter((l) => l.agentId === agent.id && l.kind !== 'thought')
       .map((l) => ({ at: Date.parse((l as { createdAt?: string }).createdAt ?? '') || 0, kind: l.kind, text: clean(l.kind === 'error' && l.content ? l.summary + '\n' + l.content : l.summary) }));
-    const lines = [...logs, ...pane.local].sort((a, b) => a.at - b.at).slice(-100);
+    const lines = condense([...logs, ...pane.local].sort((a, b) => a.at - b.at)).slice(-100);
     const key = lines.map((l) => l.at + l.text).join();
     if (pane.log.dataset.key !== key) {
       const atEnd = pane.log.scrollHeight - pane.log.scrollTop - pane.log.clientHeight < 30;
@@ -151,14 +176,15 @@ function draw(): void {
     if (pane.ask.dataset.key !== askKey) {
       pane.ask.dataset.key = askKey;
       pane.ask.replaceChildren(...mine.slice(0, 1).flatMap((p) => {
-        const allow = node('button', 'allow', 'Allow');
-        const deny = node('button', 'deny', 'Deny');
+        const allow = node('button', 'allow', '[Alt+A] allow');
+        const deny = node('button', 'deny', '[Alt+D] deny');
         allow.onclick = () => void submit(agent.id, '/approve ' + p.id);
         deny.onclick = () => void submit(agent.id, '/deny ' + p.id);
         return [node('p', '', clean(p.summary + (p.target ? ' · ' + p.target : ''))), allow, deny];
       }));
     }
   });
+  grid.style.setProperty('--cols', String(Math.max(2, Math.ceil(grid.children.length / 2))));
   root.querySelector('#summary')!.textContent = pending.length ? pending.length + ' need approval' : working + ' working';
   root.querySelector<HTMLElement>('#setup')!.hidden = snap.onboardingCompleted !== false && Boolean(snap.models?.length);
 }
