@@ -6,7 +6,6 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import { runSlashCommand } from './terminal-commands.ts';
 import { parseAddressedTaskInput, parseDirectChatInput } from '../../shared/terminal-chat.ts';
 import { findFoxIncompatibleAssignments, type AgentActivitySnapshot } from './terminal-activity.ts';
-import { isModelEligibleForRole } from '../../shared/model-role-eligibility.ts';
 import { FOX, sprite, logo } from './pixels.ts';
 
 type Line = { at: number; kind: string; text: string; agent?: string; model?: string; name?: string };
