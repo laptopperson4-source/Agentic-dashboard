@@ -39,6 +39,7 @@ import {
   readProjectFile,
   runProjectCommand,
   writeProjectFile,
+  createProjectFile,
 } from './project-executor.ts';
 
 const instructions: Record<AgentRole, string> = {
@@ -141,7 +142,7 @@ function parseToolRequest(
         path: typeof value.path === 'string' ? value.path : '',
       };
     }
-    if (value.name === 'write_file' && typeof value.path === 'string' && typeof value.content === 'string') {
+    if ((value.name === 'write_file' || value.name === 'create_file') && typeof value.path === 'string' && typeof value.content === 'string') {
       return { name: value.name, path: value.path, content: value.content };
     }
     if (value.name === 'run_command' && typeof value.command === 'string') {
@@ -455,7 +456,7 @@ class AgentRuntime {
           instructions[params.role] +
           completionInstructions(completionRole) +
           (canUseTools
-            ? '\n\nYou have a scoped project workspace tool interface. When an actual file or command operation is needed, respond with ONLY one JSON object: {"type":"tool","name":"list_files","path":""}, {"type":"tool","name":"read_file","path":"relative/path"}, {"type":"tool","name":"write_file","path":"relative/path","content":"complete file contents"}, or {"type":"tool","name":"run_command","command":"project-build"}. Approved command IDs are node-version, npm-version, project-build, project-lint, install-dependencies, git-status, git-diff, project-test. For manifest-aware setup, request {"type":"tool","name":"install_dependencies"}; it detects supported package manifests and installs dependencies only when the dependency-install permission is enabled. Paths are relative to the configured project root. Never use absolute paths, parent traversal, secrets, .env files, or hidden credential stores. Tool calls are executed under the user\'s project permissions and approval policy. After receiving a tool result, continue with the next tool call or return a concise final answer. Do not claim an operation succeeded unless its tool result confirms success. Limit changes to files required by the task; inspect before editing and verify after editing.'
+            ? '\n\nYou have a scoped project workspace tool interface. When an actual file or command operation is needed, respond with ONLY one JSON object: {"type":"tool","name":"list_files","path":""}, {"type":"tool","name":"read_file","path":"relative/path"}, {"type":"tool","name":"create_file","path":"relative/path","content":"complete new file contents (never overwrites)"}, {"type":"tool","name":"write_file","path":"relative/path","content":"complete replacement contents"}, or {"type":"tool","name":"run_command","command":"project-build"}. Approved command IDs are node-version, npm-version, project-build, project-lint, install-dependencies, git-status, git-diff, project-test. For manifest-aware setup, request {"type":"tool","name":"install_dependencies"}; it detects supported package manifests and installs dependencies only when the dependency-install permission is enabled. Paths are relative to the configured project root. Never use absolute paths, parent traversal, secrets, .env files, or hidden credential stores. Tool calls are executed under the user\'s project permissions and approval policy. After receiving a tool result, continue with the next tool call or return a concise final answer. Do not claim an operation succeeded unless its tool result confirms success. Limit changes to files required by the task; inspect before editing and verify after editing.'
             : '') +
           (canUseTools
             ? '\n\nAgentic artifact workspace: use .agentic/artifacts/ for durable task deliverables such as reports, plans, generated diagrams, and final handoff files; use .agentic/scratch/ only for temporary experiments; use .agentic/handoffs/ for concise cross-agent handoff notes. The .agentic directory is ignored by Git by default. Do not change that ignore rule or force-add artifacts unless the user explicitly asks. Do not place ordinary project source files in artifacts; edit the real source tree for implementation work. Browse existing artifacts with list_files and read_file before creating or replacing one. Keep outputs task-specific and avoid overwriting unrelated artifacts.'
@@ -1048,7 +1049,7 @@ class AgentRuntime {
           toolResult = await readProjectFile(request.path ?? '');
           recordInspection(evidence, normalizeWorkspaceLockPath(request.path ?? '') ?? request.path ?? '');
         }
-        else if (request.name === 'write_file') {
+        else if (request.name === 'write_file' || request.name === 'create_file') {
           const rawPath = request.path ?? '';
           const lockPath = normalizeWorkspaceLockPath(rawPath);
           if (!lockPath) throw new Error('File lock rejected an unsafe or non-relative path.');
@@ -1062,7 +1063,9 @@ class AgentRuntime {
             throw new Error(`File is currently locked by agent ${owner?.agentId ?? 'unknown'} for task ${owner?.taskId ?? 'unknown'}.`);
           }
           store.commit();
-          const written = await writeProjectFile(rawPath, request.content ?? '');
+          const written = request.name === 'create_file'
+            ? await createProjectFile(rawPath, request.content ?? '')
+            : await writeProjectFile(rawPath, request.content ?? '');
           recordFileWrite(evidence, lockPath, written.beforeHash, written.afterHash);
           store.commit();
           toolResult = written;
@@ -1099,7 +1102,7 @@ class AgentRuntime {
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Project tool failed.';
-        const target = request.name === 'write_file' ? normalizeWorkspaceLockPath(request.path ?? '') ?? request.path ?? '' : request.path ?? request.command ?? '';
+        const target = ['write_file', 'create_file'].includes(request.name) ? normalizeWorkspaceLockPath(request.path ?? '') ?? request.path ?? '' : request.path ?? request.command ?? '';
         recordToolError(evidence, request.name, target, message);
         toolResult = { error: message };
       }

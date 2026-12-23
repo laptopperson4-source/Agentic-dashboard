@@ -27,7 +27,7 @@ export function recordFileWrite(evidence: TaskEvidence, path: string, beforeHash
   } else {
     evidence.files.push({ path, beforeHash, afterHash, sequence: beforeHash === afterHash ? 0 : evidence.sequence });
   }
-  evidence.toolErrors = evidence.toolErrors.filter((error) => !(error.tool === 'write_file' && error.target === path));
+  evidence.toolErrors = evidence.toolErrors.filter((error) => !(['write_file', 'create_file'].includes(error.tool) && error.target === path));
 }
 
 export function recordCommand(evidence: TaskEvidence, command: string, exitCode: number, output: string): void {
@@ -101,7 +101,7 @@ export function evaluateCompletion(
   if (!reply.trim()) return missing('The result is empty.');
 
   if (role === 'developer' || role === 'debugger') {
-    const failedWrite = evidence.toolErrors.find((error) => error.tool === 'write_file');
+    const failedWrite = evidence.toolErrors.find((error) => ['write_file', 'create_file'].includes(error.tool));
     // A recovered write (for example to a corrected path) is reported, not fatal, once something changed.
     if (failedWrite && !(nudged && changedFiles(evidence).length > 0)) return missing('A file write never succeeded: ' + failedWrite.target + ' (' + failedWrite.message + ').');
     if (changedFiles(evidence).length === 0) return missing('No project file was changed by this task.');
