@@ -55,15 +55,19 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
   const repositoryRoot = process.cwd();
   const tsxCli = path.join(repositoryRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs');
   const serverEntry = path.join(repositoryRoot, 'server.ts');
-  let mode: 'answer' | 'tool' | 'hang' | 'tool-then-hang' = 'answer';
+  let mode: 'answer' | 'tool' | 'role-violation' | 'hang' | 'tool-then-hang' = 'answer';
   let toolCalls = 0;
   let hangingStarted = false;
   let observedAbort = false;
   let directiveWasApplied = false;
+  let coordinatorSawRoleDenial = false;
   const provider = createServer((req, res) => {
     if (req.method === 'GET' && req.url === '/v1/models') {
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ data: [{ id: 'agentic-integration-model', object: 'model' }] }));
+      res.end(JSON.stringify({ data: [
+        { id: 'agentic-integration-model', object: 'model' },
+        { id: 'agentic-integration-coordinator', object: 'model' },
+      ] }));
       return;
     }
     if (req.method === 'POST' && req.url === '/v1/chat/completions') {
@@ -79,11 +83,17 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
           return;
         }
         let content: string;
-        if (mode === 'tool' || mode === 'tool-then-hang') {
+        if (mode === 'tool' || mode === 'tool-then-hang' || mode === 'role-violation') {
           const callIndex = toolCalls++;
           if (callIndex === 0) {
-            const targetPath = mode === 'tool' ? 'runtime-integration-output.txt' : 'cancel-integration-output.txt';
+            const targetPath = mode === 'tool' ? 'runtime-integration-output.txt' : mode === 'role-violation' ? 'coordinator-must-not-write.txt' : 'cancel-integration-output.txt';
             content = JSON.stringify({ type: 'tool', name: 'write_file', path: targetPath, content: 'written by the real Agentic runtime' });
+          } else if (mode === 'role-violation') {
+            coordinatorSawRoleDenial = request.messages?.some((item) => {
+              const content = item.content ?? '';
+              return content.includes('not authorized to use tool') && content.includes('write_file');
+            }) ?? false;
+            content = 'I cannot write project files. The server rejected that action under the Coordinator role policy.';
           } else {
             if (request.messages?.some((item) => (item.content ?? '').includes('INTEGRATION DIRECTIVE FOR NEXT TURN'))) directiveWasApplied = true;
             content = 'The file write completed and the provider turn returned successfully.';
@@ -186,6 +196,20 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     assert.ok(agentId);
     assert.equal(createdAgent.payload?.agent?.status, 'idle');
 
+    const mismatchedRoleTask = await request('/api/tasks', 'POST', {
+      title: 'Reject mismatched agent role',
+      description: 'A developer agent must not receive a coordinator task.',
+      assignedAgentId: agentId,
+      requiredRole: 'coordinator',
+    });
+    assert.equal(mismatchedRoleTask.response.status, 400);
+    const invalidCoordinatorObjective = await request('/api/objectives', 'POST', {
+      title: 'Reject non-coordinator assignment',
+      description: 'Only a coordinator agent may own objective coordination.',
+      coordinatorAgentId: agentId,
+    });
+    assert.equal(invalidCoordinatorObjective.response.status, 400);
+
     const paused = await request('/api/terminal/control', 'POST', { action: 'pause-agent', agentId });
     assert.equal(paused.response.status, 200);
     assert.equal(paused.payload?.updated, true);
@@ -271,6 +295,51 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     assert.equal(fs.readFileSync(path.join(root, 'runtime-integration-output.txt'), 'utf8'), 'written by the real Agentic runtime');
     assert.ok(completed.state?.agentLogs?.some((item: { taskId: string; kind: string }) => item.taskId === taskId && item.kind === 'tool'));
 
+    const coordinatorModel = await request('/api/models', 'POST', {
+      provider: 'custom',
+      credentialId,
+      modelId: 'agentic-integration-coordinator',
+      displayName: 'Agentic Coordinator Integration Model',
+      capabilities: ['reasoning', 'general-text', 'tool-calling'],
+      preferredRoles: ['coordinator'],
+      priority: 20,
+      enabled: true,
+    });
+    assert.equal(coordinatorModel.response.status, 201);
+    const coordinator = await request('/api/agents', 'POST', {
+      name: 'coordinator-role-boundary-test',
+      role: 'coordinator',
+      assignedModelId: coordinatorModel.payload?.model?.id,
+    });
+    assert.equal(coordinator.response.status, 201);
+    const coordinatorId = coordinator.payload?.agent?.id as string;
+    assert.ok(coordinatorId);
+
+    mode = 'role-violation';
+    toolCalls = 0;
+    const forbiddenWrite = await request('/api/tasks', 'POST', {
+      title: 'Coordinator role boundary integration test',
+      description: 'Attempt to write a project file. The runtime must reject this tool for the coordinator role.',
+      status: 'queued',
+      assignedAgentId: coordinatorId,
+      requiredRole: 'coordinator',
+    });
+    assert.equal(forbiddenWrite.response.status, 201);
+    const forbiddenTaskId = forbiddenWrite.payload?.task?.id as string;
+    const rejected = await (async () => {
+      const started = Date.now();
+      while (Date.now() - started < 12_000) {
+        const latest = await request('/api/state');
+        const task = latest.payload?.tasks?.find((item: { id: string }) => item.id === forbiddenTaskId);
+        if (task?.status === 'failed' || task?.status === 'completed') return task;
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+      throw new Error('Coordinator role-boundary task did not reach a terminal state.');
+    })();
+    assert.ok(rejected?.status === 'failed' || rejected?.status === 'completed');
+    assert.equal(coordinatorSawRoleDenial, true, 'The Coordinator must receive the server-side role denial.');
+    assert.equal(fs.existsSync(path.join(root, 'coordinator-must-not-write.txt')), false);
+
     mode = 'tool-then-hang';
     toolCalls = 0;
     hangingStarted = false;
@@ -325,6 +394,18 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
       child.exitCode !== null ? Promise.resolve() : Promise.race([new Promise<void>((resolve) => child.once('exit', () => resolve())), new Promise<void>((resolve) => setTimeout(resolve, 3000))]),
       new Promise<void>((resolve) => provider.close(() => resolve())),
     ]);
-    fs.rmSync(root, { recursive: true, force: true });
+    // Windows may briefly retain directory handles after the child server exits
+    // (for example, while the filesystem or antivirus releases recently written files).
+    // Retry transient sharing violations so cleanup does not mask the actual test result.
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      try {
+        fs.rmSync(root, { recursive: true, force: true });
+        break;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (!['EPERM', 'EBUSY', 'ENOTEMPTY'].includes(code ?? '') || attempt === 5) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 200 * (attempt + 1)));
+      }
+    }
   }
 });
