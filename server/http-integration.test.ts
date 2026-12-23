@@ -296,9 +296,9 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     agent = state.payload?.agents?.find((item: { id: string }) => item.id === agentId);
     assert.equal(agent?.paused, false);
 
-    const directChatById = await request('/api/terminal/chat', 'POST', { agentId, message: 'Identify your assigned role and model.' });
-    assert.equal(directChatById.response.status, 404);
-    const directChat = await request('/api/terminal/chat', 'POST', { agentId: 'developer', message: 'Identify your assigned role and model.' });
+    const directChatById = await request('/api/terminal/chat', 'POST', { agentId, role: 'coordinator', message: 'Identify your assigned role and model.' });
+    assert.equal(directChatById.response.status, 409);
+    const directChat = await request('/api/terminal/chat', 'POST', { agentId, role: 'developer', message: 'Identify your assigned role and model.' });
     assert.equal(directChat.response.status, 200);
     assert.equal(directChat.payload?.ok, true);
     assert.match(directChat.payload?.answers?.[0]?.answer ?? '', /Direct message answered/);
@@ -309,7 +309,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     assert.ok(state.payload?.agentMessages?.some((item: { fromAgentId: string; toAgentId: string }) => item.fromAgentId === 'terminal:user' && item.toAgentId === respondingAgentId));
     assert.ok(state.payload?.agentMessages?.some((item: { fromAgentId: string; toAgentId: string }) => item.fromAgentId === respondingAgentId && item.toAgentId === 'terminal:user'));
 
-    const teamChat = await request('/api/terminal/chat', 'POST', { agentId: 'team', message: "Summarize the team's current status." });
+    const teamChat = await request('/api/terminal/chat', 'POST', { agentId: 'team', role: 'team', message: "Summarize the team's current status." });
     assert.equal(teamChat.response.status, 200);
     assert.equal(teamChat.payload?.ok, true);
     assert.equal(teamChat.payload?.answers?.length, 7);

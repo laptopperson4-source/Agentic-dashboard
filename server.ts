@@ -1732,19 +1732,32 @@ async function startServer(): Promise<void> {
     if (!isLocalProjectRequest(req)) { res.status(403).json({ ok: false, error: 'Terminal chat is restricted to local requests.' }); return; }
     const parsed = z.object({
       agentId: z.string().trim().min(1).max(160),
+      role: z.string().trim().min(1).max(40).optional(),
       message: z.string().trim().min(1).max(12000),
     }).safeParse(req.body);
     if (!parsed.success) { res.status(400).json({ ok: false, error: parsed.error.issues[0]?.message || 'Invalid terminal message.' }); return; }
 
     const state = store.getState();
-    const requested = parsed.data.agentId.toLowerCase();
-    let targets = requested === 'team'
+    const requested = (parsed.data.role ?? parsed.data.agentId).toLowerCase();
+    const explicitAgent = state.agents.find((agent) => agent.id === parsed.data.agentId);
+    let targets = requested === 'team' && !explicitAgent
       ? state.agents.filter((agent) => agent.status !== 'offline' && agent.status !== 'retiring' && agent.assignedModelId)
           .filter((agent, index, all) => all.findIndex((candidate) => candidate.role === agent.role) === index)
-      : state.agents.filter((agent) => agent.role === requested && agent.status !== 'offline' && agent.status !== 'retiring' && agent.assignedModelId)
-          .sort((a, b) => Number(a.status !== 'idle' || a.paused) - Number(b.status !== 'idle' || b.paused))
-          .slice(0, 1);
-    if (!targets.length) { res.status(404).json({ ok: false, error: requested === 'team' ? 'No available agents have assigned models.' : 'No matching agent was found.' }); return; }
+      : explicitAgent
+        ? explicitAgent.role === requested && explicitAgent.status !== 'offline' && explicitAgent.status !== 'retiring' && explicitAgent.assignedModelId
+          ? [explicitAgent] : []
+        : state.agents.filter((agent) => agent.role === requested && agent.status !== 'offline' && agent.status !== 'retiring' && agent.assignedModelId)
+            .sort((a, b) => Number(a.status !== 'idle' || a.paused) - Number(b.status !== 'idle' || b.paused))
+            .slice(0, 1);
+    if (!targets.length) {
+      res.status(explicitAgent ? 409 : 404).json({
+        ok: false,
+        error: explicitAgent
+          ? 'The selected agent is not assigned to the requested ' + requested + ' role. No other role will answer on its behalf.'
+          : requested === 'team' ? 'No available agents have assigned models.' : 'No matching agent was found.',
+      });
+      return;
+    }
 
     const answers: Array<{ agentId: string; agentName: string; role: string; model: string; answer: string; ok: boolean; error?: string }> = [];
     await Promise.all(targets.map(async (agent) => {
