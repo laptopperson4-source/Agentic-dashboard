@@ -391,7 +391,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
       throw new Error('Coordinator lifecycle did not reach a terminal objective state: ' + JSON.stringify({ tasks, agents: latest.payload?.agents, logs: latest.payload?.agentLogs?.slice(-20), serverOutput }));
     })();
     assert.equal(objectiveCompleted.objective?.status, 'completed', JSON.stringify(objectiveCompleted.tasks));
-    const objectiveTasks = objectiveCompleted.tasks as Array<{ id: string; title: string; status: string; result: string | null; dependsOnTaskIds: string[]; useHelperPool?: boolean }>;
+    const objectiveTasks = objectiveCompleted.tasks as Array<{ id: string; title: string; status: string; result: string | null; assignedAgentId: string | null; dependsOnTaskIds: string[]; useHelperPool?: boolean }>;
     const coordinatorTask = objectiveTasks.find((item) => item.title.startsWith('Coordinate objective:'));
     const backendTask = objectiveTasks.find((item) => item.title === 'Backend specialist integration work');
     const architectureTask = objectiveTasks.find((item) => item.title === 'Architecture specialist integration work');
