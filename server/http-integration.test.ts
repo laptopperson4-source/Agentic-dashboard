@@ -55,7 +55,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
   const repositoryRoot = process.cwd();
   const tsxCli = path.join(repositoryRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs');
   const serverEntry = path.join(repositoryRoot, 'server.ts');
-  let mode: 'answer' | 'tool' | 'hang' | 'tool-then-hang' = 'answer';
+  let mode: 'answer' | 'tool' | 'role-violation' | 'hang' | 'tool-then-hang' = 'answer';
   let toolCalls = 0;
   let hangingStarted = false;
   let observedAbort = false;
@@ -79,10 +79,10 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
           return;
         }
         let content: string;
-        if (mode === 'tool' || mode === 'tool-then-hang') {
+        if (mode === 'tool' || mode === 'tool-then-hang' || mode === 'role-violation') {
           const callIndex = toolCalls++;
           if (callIndex === 0) {
-            const targetPath = mode === 'tool' ? 'runtime-integration-output.txt' : 'cancel-integration-output.txt';
+            const targetPath = mode === 'tool' ? 'runtime-integration-output.txt' : mode === 'role-violation' ? 'coordinator-must-not-write.txt' : 'cancel-integration-output.txt';
             content = JSON.stringify({ type: 'tool', name: 'write_file', path: targetPath, content: 'written by the real Agentic runtime' });
           } else {
             if (request.messages?.some((item) => (item.content ?? '').includes('INTEGRATION DIRECTIVE FOR NEXT TURN'))) directiveWasApplied = true;
@@ -283,6 +283,51 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     assert.equal(directiveWasApplied, true, 'The directive should be injected into the next model turn after the tool result.');
     assert.equal(fs.readFileSync(path.join(root, 'runtime-integration-output.txt'), 'utf8'), 'written by the real Agentic runtime');
     assert.ok(completed.state?.agentLogs?.some((item: { taskId: string; kind: string }) => item.taskId === taskId && item.kind === 'tool'));
+
+    const coordinatorModel = await request('/api/models', 'POST', {
+      provider: 'custom',
+      credentialId,
+      modelId: 'agentic-integration-coordinator',
+      displayName: 'Agentic Coordinator Integration Model',
+      capabilities: ['reasoning', 'general-text', 'tool-calling'],
+      preferredRoles: ['coordinator'],
+      priority: 20,
+      enabled: true,
+    });
+    assert.equal(coordinatorModel.response.status, 201);
+    const coordinator = await request('/api/agents', 'POST', {
+      name: 'coordinator-role-boundary-test',
+      role: 'coordinator',
+      assignedModelId: coordinatorModel.payload?.model?.id,
+    });
+    assert.equal(coordinator.response.status, 201);
+    const coordinatorId = coordinator.payload?.agent?.id as string;
+    assert.ok(coordinatorId);
+
+    mode = 'role-violation';
+    toolCalls = 0;
+    const forbiddenWrite = await request('/api/tasks', 'POST', {
+      title: 'Coordinator role boundary integration test',
+      description: 'Attempt to write a project file. The runtime must reject this tool for the coordinator role.',
+      status: 'queued',
+      assignedAgentId: coordinatorId,
+      requiredRole: 'coordinator',
+    });
+    assert.equal(forbiddenWrite.response.status, 201);
+    const forbiddenTaskId = forbiddenWrite.payload?.task?.id as string;
+    const rejected = await (async () => {
+      const started = Date.now();
+      while (Date.now() - started < 12_000) {
+        const latest = await request('/api/state');
+        const task = latest.payload?.tasks?.find((item: { id: string }) => item.id === forbiddenTaskId);
+        if (task?.status === 'failed' || task?.status === 'completed') return task;
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+      throw new Error('Coordinator role-boundary task did not reach a terminal state.');
+    })();
+    assert.equal(rejected?.status, 'failed', 'Coordinator must not complete a file-write task.');
+    assert.match(rejected?.lastError ?? '', /not authorized to use tool "write_file"/);
+    assert.equal(fs.existsSync(path.join(root, 'coordinator-must-not-write.txt')), false);
 
     mode = 'tool-then-hang';
     toolCalls = 0;
