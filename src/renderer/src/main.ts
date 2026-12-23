@@ -47,6 +47,7 @@ function view(name: string): void {
 }
 
 async function submit(raw: string): Promise<void> {
+  if (raw === '/fox') return recap();
   if (/^\/view\b/.test(raw)) return view(raw.slice(5).trim());
   if (!bridge) return;
   viewing = '';
@@ -75,31 +76,84 @@ async function submit(raw: string): Promise<void> {
 }
 
 /* Prompt with a block cursor, completion and history */
-const COMMANDS = ['/view', '/help', '/agents', '/status', '/logs', '/approvals', '/pause', '/resume', '/stop', '/history', '/artifacts', '/preview'];
+const COMMANDS = ['/fox', '/view', '/help', '/agents', '/status', '/logs', '/approvals', '/pause', '/resume', '/stop', '/history', '/artifacts', '/preview'];
 function suggestions(): string[] {
   const v = input.value;
   const names = agentList().map(label);
   const all = v.startsWith('/view ') ? names.map((n) => '/view ' + n) : /^\/\S*$/.test(v) ? COMMANDS : /^@\S*$/.test(v) ? ['@team', ...agentList().map((a) => '@' + a.name)] : [];
-  return all.filter((item) => item.startsWith(v) && item !== v).slice(0, 7);
+  return all.filter((item) => item.startsWith(v) && item !== v);
 }
+let picked = 0;
 function echo(): void {
   const v = input.value, i = input.selectionStart;
   $('echo').replaceChildren(v.slice(0, i), el('span', 'block', v[i] && v[i] !== '\n' ? v[i] : ' '), v.slice(v[i] === '\n' ? i : i + 1));
-  $('menu').replaceChildren(...suggestions().map((item, n) => el('div', n ? '' : 'first', item)));
+  const items = suggestions();
+  picked = Math.min(picked, Math.max(0, items.length - 1));
+  $('menu').replaceChildren(...items.map((item, n) => {
+    const row = el('div', n === picked ? 'first' : '', item);
+    row.onmousedown = (e) => { e.preventDefault(); input.value = item + ' '; echo(); };
+    return row;
+  }));
+  $('menu').children[picked]?.scrollIntoView({ block: 'nearest' });
 }
+/* The fox watches the team: it flags what needs you and gives a recap when clicked. */
+const NOT_FOR_TASKS = /whisper|orpheus|guard|tts|speech/i;
+let petted = 0;
+const modelOf = (a: Agent) => { const m = ((snap.models ?? []) as { id?: string; name?: string; displayName?: string }[]).find((x) => x.id === a.assignedModelId); return m?.displayName ?? m?.name ?? ''; };
+function troubles() {
+  const logs = (snap.agentLogs ?? []) as unknown as { agentId: string; summary: string; content: string | null; kind: string; timestamp: string }[];
+  const recent = (ms: number) => logs.filter((l) => Date.now() - Date.parse(l.timestamp) < ms);
+  return {
+    wrong: agentList().filter((a) => NOT_FOR_TASKS.test(modelOf(a))),
+    limited: recent(60_000).some((l) => /rate limit|HTTP 429/i.test(l.summary + l.content)),
+    failed: recent(600_000).filter((l) => l.summary.startsWith('Task failed')),
+  };
+}
+function thought(): { mood: string; say: string } {
+  const waiting = pendingList()[0], busy = agentList().filter(isBusy), t = troubles();
+  if (Date.now() < petted) return { mood: 'cheer', say: 'Hehe. Thanks!' };
+  if (waiting) return { mood: 'alert', say: `${waiting.agentName ?? 'Someone'} needs a yes or no.` };
+  if (Date.now() < cheerUntil) return { mood: 'cheer', say: 'Quest cleared!' };
+  if (t.limited) return { mood: 'alert', say: 'Rate limit! Give it a minute.' };
+  if (busy.length) return { mood: 'type', say: busy.length === 1 ? `${label(busy[0])} is on it.` : `${busy.length} agents on the job.` };
+  if (t.wrong.length) return { mood: 'alert', say: `${label(t.wrong[0])} has the wrong kind of model. Click me.` };
+  if (t.failed.length) return { mood: 'alert', say: 'Something failed. Click me.' };
+  return { mood: 'sleep', say: 'z z z' };
+}
+function recap(): void {
+  petted = Date.now() + 2500;
+  const busy = agentList().filter(isBusy), waiting = pendingList(), t = troubles();
+  print([
+    'FOX REPORT',
+    busy.length ? 'Working: ' + busy.map(label).join(', ') : 'Nobody is working right now.',
+    ...waiting.map((w) => `Waiting on you: ${w.agentName ?? 'agent'} wants to ${w.summary}`),
+    ...t.failed.slice(0, 3).map((l) => l.summary.slice(0, 90)),
+    ...t.wrong.map((a) => `${label(a)} uses ${modelOf(a)}, which is not made for tasks. Change it in the dashboard.`),
+    t.limited ? 'A model hit its rate limit in the last minute.' : '',
+    !busy.length && !waiting.length ? 'Type a task, or @team to ask everyone.' : '',
+  ].filter(Boolean).join('\n'), 'user');
+  log.scrollTop = log.scrollHeight;
+}
+$('fox').onclick = recap;
+
 const history: string[] = [];
 let cursor = 0;
-input.addEventListener('input', echo);
+input.addEventListener('input', () => { picked = 0; echo(); });
 document.addEventListener('selectionchange', echo);
 input.addEventListener('keydown', (e) => {
   if (e.isComposing) return;
   const next = pendingList()[0];
-  const [first] = suggestions();
+  const items = suggestions();
   if (next && !input.value && ['ArrowLeft', 'ArrowRight', 'Enter'].includes(e.key)) {
     if (e.key !== 'Enter') choice = choice ? 0 : 1;
     else if (!e.repeat) void submit((choice ? '/deny ' : '/approve ') + next.id);
     draw();
-  } else if (e.key === 'Tab' && first) input.value = first + ' ';
+  } else if (items.length && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+    picked = (picked + (e.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length;
+  } else if (items.length && (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey))) {
+    input.value = items[picked] + ' ';
+    picked = 0;
+  }
   else if (e.key === 'Escape') { if (viewing) viewing = ''; else input.value = ''; draw(); }
   else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
     cursor = Math.max(0, Math.min(history.length, cursor + (e.key === 'ArrowUp' ? -1 : 1)));
@@ -218,11 +272,12 @@ function draw(): void {
   const total = events.filter((l) => l.text.startsWith('Completed task')).length;
   if (done >= 0 && total > done) cheerUntil = Date.now() + 3000;
   if (bridge && snap.agents) done = total;
-  const mood = Date.now() < cheerUntil ? 'cheer' : agents.some(isBusy) ? 'type' : 'sleep';
-  set($('fox'), mood, () => {
-    const box = el('div', mood);
-    box.innerHTML = sprite(mood === 'sleep' ? FOX.map((row) => row.replace(/D(?=O*D)|(?<=DO*)D/g, 'S')) : FOX, 90);
-    box.append(el('small', '', mood === 'sleep' ? 'z z z' : mood === 'type' ? 'tap tap' : 'hooray!'));
+  const { mood, say } = thought();
+  set($('fox'), mood + say, () => {
+    const box = el('button', mood);
+    box.title = 'Click for a recap (/fox)';
+    box.innerHTML = sprite(mood === 'sleep' ? FOX.map((row, y) => (y === 5 ? row.replace(/D/g, 'O') : y === 6 ? row.replace(/D/g, 'S') : row)) : FOX, 90);
+    box.prepend(el('small', 'bubble', say));
     return [box];
   });
   if (atEnd) log.scrollTop = log.scrollHeight;

@@ -50,3 +50,11 @@ section header { display: flex; gap: 2ch; align-items: baseline; }
 section small { color: var(--dim); }
 section p { color: var(--hi); }
 section.failed p { color: #ff6b5e; }
+#menu { max-height: 30vh; overflow: auto; }
+#menu div { cursor: pointer; }
+#menu .first::before { content: "▶ "; margin-left: -2ch; }
+#fox button { white-space: normal; margin: 0; width: 100%; color: inherit; }
+#fox .bubble { border: 2px solid var(--line); padding: 2px 1ch; margin-bottom: 8px; color: var(--hi); }
+#fox .alert .bubble { border-color: var(--fg); color: var(--fg); }
+#fox button:hover .bubble, #fox button:focus-visible .bubble { border-color: var(--hi); }
+.alert svg { animation: hop 1s steps(2) infinite; }
