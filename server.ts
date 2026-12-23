@@ -552,16 +552,16 @@ async function startServer(): Promise<void> {
     if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Task controls are restricted to local requests.' }); return; }
     const result = agentRuntime.resumeTask(getParamId(req)); res.status(result.updated ? 200 : 409).json({ ok: result.updated, ...result, snapshot: store.getSnapshot() });
   });
-  app.post('/api/runtime/pause', (req, res) => {
+  app.post('/api/runtime/pause', async (req, res) => {
     if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Runtime controls are restricted to local requests.' }); return; }
-    agentRuntime.pauseDispatch();
-    res.json({ dispatchPaused: true, note: 'Already-running provider calls are not interrupted.' });
+    const result = await agentRuntime.pauseAllTasks();
+    res.json({ dispatchPaused: true, ...result, snapshot: store.getSnapshot() });
   });
 
-  app.post('/api/runtime/resume', (req, res) => {
+  app.post('/api/runtime/resume', async (req, res) => {
     if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Runtime controls are restricted to local requests.' }); return; }
-    agentRuntime.resumeDispatch();
-    res.json({ dispatchPaused: false });
+    const result = await agentRuntime.resumeAllTasks();
+    res.json({ dispatchPaused: false, ...result, snapshot: store.getSnapshot() });
   });
 
   app.post('/api/runtime/restart', (req, res) => {

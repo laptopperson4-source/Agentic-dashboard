@@ -1769,6 +1769,14 @@ async function main(): Promise<void> {
   }
 
   if (cmd === 'clear') { process.stdout.write('\x1Bc'); return; }
+  if (cmd === 'runtime' && sub === 'pause') {
+    const result = await apiRequest<{ paused: number; interrupted: number }>('/api/runtime/pause', { method: 'POST' });
+    out(result, () => process.stdout.write('Runtime paused: ' + result.paused + ' task(s) suspended; ' + result.interrupted + ' active execution(s) interrupted.\n')); return;
+  }
+  if (cmd === 'runtime' && sub === 'resume') {
+    const result = await apiRequest<{ resumed: number }>('/api/runtime/resume', { method: 'POST' });
+    out(result, () => process.stdout.write('Runtime resumed; ' + result.resumed + ' paused task(s) requeued.\n')); return;
+  }
   if (cmd === 'runtime' && sub === 'reset') {
     const result = await apiRequest<{ cleared: number }>('/api/runtime/reset', { method: 'POST' });
     out(result, () => process.stdout.write('Cleared ' + result.cleared + ' runtime activity/log/message record(s). Tasks were not deleted.\n')); return;
