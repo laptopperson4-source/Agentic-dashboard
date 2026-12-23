@@ -5,6 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import * as pty from '@seydx/node-pty';
 import type { IPty } from '@seydx/node-pty';
+import { isTerminalApiRouteAllowed } from '../shared/terminal-api-routes.ts';
 
 process.env.AGENTIC_TERMINAL_SESSION = '1';
 
@@ -222,7 +223,7 @@ ipcMain.handle('terminal:clipboard:read', () => clipboard.readText());
 ipcMain.handle('terminal:clipboard:write', (_event, value: string) => { if (typeof value === 'string') clipboard.writeText(value); });
 ipcMain.handle('agentic:activity:get', () => latestAgentSnapshot);
 ipcMain.handle('agentic:request', async (_event, requestPath: string, method = 'GET', body?: unknown) => {
-  if (typeof requestPath !== 'string' || !/^\/api\/(state|objectives|runtime(?:\/(?:pause|resume))?|terminal\/comms|terminal\/chat(?:\/[A-Za-z0-9_-]+)?|terminal\/control|terminal\/artifacts(?:\/read)?|assistant\/ask|approvals(?:\/[A-Za-z0-9_-]+\/(?:approve|deny))?)(?:\?.*)?$/.test(requestPath)) throw new Error('This Agentic terminal API route is not permitted.');
+  if (typeof requestPath !== 'string' || !isTerminalApiRouteAllowed(requestPath)) throw new Error('This Agentic terminal API route is not permitted.');
   if (method !== 'GET' && method !== 'POST') throw new Error('Unsupported Agentic terminal request method.');
   const headers: Record<string, string> = { Accept: 'application/json' };
   const token = process.env.AGENTIC_API_TOKEN?.trim();
