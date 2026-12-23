@@ -1741,8 +1741,9 @@ async function startServer(): Promise<void> {
     let targets = requested === 'team'
       ? state.agents.filter((agent) => agent.status !== 'offline' && agent.status !== 'retiring' && agent.assignedModelId)
           .filter((agent, index, all) => all.findIndex((candidate) => candidate.role === agent.role) === index)
-      : state.agents.filter((agent) => agent.id === parsed.data.agentId || agent.name.toLowerCase() === requested || agent.role === requested);
-    if (requested !== 'team') targets = targets.slice(0, 1);
+      : state.agents.filter((agent) => agent.role === requested && agent.status !== 'offline' && agent.status !== 'retiring' && agent.assignedModelId)
+          .sort((a, b) => Number(a.status !== 'idle' || a.paused) - Number(b.status !== 'idle' || b.paused))
+          .slice(0, 1);
     if (!targets.length) { res.status(404).json({ ok: false, error: requested === 'team' ? 'No available agents have assigned models.' : 'No matching agent was found.' }); return; }
 
     const answers: Array<{ agentId: string; agentName: string; role: string; model: string; answer: string; ok: boolean; error?: string }> = [];
@@ -1790,6 +1791,8 @@ async function startServer(): Promise<void> {
         task ? 'Current task: ' + task.title + '\nTask description: ' + task.description : 'Current task: none.',
         'Other agents: ' + state.agents.map((item) => item.name + ' [' + item.role + '] ' + item.status).join('; '),
         'Recent tasks: ' + state.tasks.slice(0, 20).map((item) => item.title + ' [' + item.status + ']').join('; '),
+        'Recent task results and verified file evidence: ' + state.tasks.slice(0, 12).map((item) => JSON.stringify({ title: item.title, status: item.status, result: item.result ?? null, lastError: item.lastError, createdFiles: item.evidence?.createdFiles ?? [] })).join('\n'),
+        'When asked where a file was created, report only an exact path present in the verified createdFiles evidence or task result. Never infer a project root, filename location, or successful creation from a completed status alone. If no exact path is recorded, say the location is not verified.',
       ].join('\n\n');
       const result = await runAgentCompletionCall({
         provider: credential.provider, apiKey, baseUrl: credential.baseUrl, modelId: model.modelId,
