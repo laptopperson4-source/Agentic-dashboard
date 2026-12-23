@@ -154,6 +154,9 @@ async function implementTestAndReview(fixWorks: boolean): Promise<void> {
       objectiveStarted = true;
       return 'Here is my plan.';
     }
+    if (task.startsWith('Synthesize objective results:')) {
+      return turn === 0 ? tool('get_task_results', {}) : 'Summary based on the retrieved task results.';
+    }
     if (task === 'Implement sum') return turn === 0 ? write('sum.cjs', 'module.exports = (a, b) => a - b;\n') : 'Implemented.';
     if (task.startsWith('Fix ')) {
       const source = fixWorks ? 'module.exports = (a, b) => a + b;\n' : 'module.exports = () => ' + task.length + Math.random() + ';\n';

@@ -15,7 +15,7 @@ export type VerificationFailure = {
 };
 
 export function createEvidence(): TaskEvidence {
-  return { files: [], commands: [], inspected: [], toolErrors: [], sequence: 0 };
+  return { files: [], createdFiles: [], commands: [], inspected: [], toolErrors: [], sequence: 0 };
 }
 
 export function recordFileWrite(evidence: TaskEvidence, path: string, beforeHash: string | null, afterHash: string): void {
@@ -28,6 +28,12 @@ export function recordFileWrite(evidence: TaskEvidence, path: string, beforeHash
     evidence.files.push({ path, beforeHash, afterHash, sequence: beforeHash === afterHash ? 0 : evidence.sequence });
   }
   evidence.toolErrors = evidence.toolErrors.filter((error) => !(['write_file', 'create_file'].includes(error.tool) && error.target === path));
+}
+
+export function recordFileCreation(evidence: TaskEvidence, path: string, absolutePath: string, bytes: number, sha256: string): void {
+  evidence.sequence += 1;
+  evidence.createdFiles ??= [];
+  evidence.createdFiles.push({ path, absolutePath, bytes, sha256, sequence: evidence.sequence });
 }
 
 export function recordCommand(evidence: TaskEvidence, command: string, exitCode: number, output: string): void {
@@ -93,6 +99,7 @@ export function evaluateCompletion(
   underReview: string[] = [],
   /** The agent has already had its one corrective turn. */
   nudged = false,
+  task?: Pick<TaskRecord, 'title' | 'description'>,
 ): VerificationFailure | null {
   // After the corrective turn, a quoted tool request is report text; role evidence still applies.
   if (!nudged && containsUnexecutedToolCall(reply)) {
@@ -105,6 +112,9 @@ export function evaluateCompletion(
     // A recovered write (for example to a corrected path) is reported, not fatal, once something changed.
     if (failedWrite && !(nudged && changedFiles(evidence).length > 0)) return missing('A file write never succeeded: ' + failedWrite.target + ' (' + failedWrite.message + ').');
     if (changedFiles(evidence).length === 0) return missing('No project file was changed by this task.');
+    const requestsNewFile = /\b(?:create|make)\b[\s\S]{0,120}\b(?:file|[\w.-]+\.[a-z0-9]{1,8})\b/i.test((task?.title ?? '') + ' ' + (task?.description ?? ''))
+      || /\bnew file\b/i.test((task?.title ?? '') + ' ' + (task?.description ?? ''));
+    if (requestsNewFile && !(evidence.createdFiles?.length)) return missing('This task requests a new file, but no successful create_file operation was recorded. Use create_file and report its verified path.');
     for (const command of ['project-test', 'project-build', 'project-lint']) {
       const latest = latestCommand(evidence, command);
       if (!latest || latest.exitCode === 0 || isMissingScript(latest.outputTail)) continue;
@@ -112,6 +122,10 @@ export function evaluateCompletion(
       if (command === 'project-test' || !nudged) return missing(command + ' last exited with code ' + latest.exitCode + '.');
     }
     return null;
+  }
+
+  if (role === 'coordinator' && task?.title.startsWith('Synthesize objective results:') && !evidence.inspected.includes('task-results')) {
+    return missing('No task results were retrieved. Call get_task_results and base the synthesis only on the returned statuses, errors and verified evidence.');
   }
 
   if (role === 'tester') {
@@ -149,8 +163,10 @@ export function summarizeEvidence(role: AgentRole, evidence: TaskEvidence): stri
   if (role === 'researcher' || role === 'architect') return 'Analysis only; no implementation was verified.';
   const changed = changedFiles(evidence);
   const commands = evidence.commands.map((item) => item.command + ' (exit ' + item.exitCode + ')');
+  const created = (evidence.createdFiles ?? []).map((item) => 'created ' + item.path + ' (' + item.bytes + ' bytes; verified SHA-256 ' + item.sha256.slice(0, 12) + '; full path ' + item.absolutePath + ')');
   return 'Runtime evidence: ' + [
     changed.length ? 'changed ' + changed.join(', ') : 'no project files changed',
+    ...created,
     commands.length ? 'ran ' + commands.join(', ') : 'no commands run',
     ...(evidence.toolErrors.length ? ['failed operations: ' + evidence.toolErrors.map((error) => error.tool + ' ' + error.target).join(', ')] : []),
   ].join('; ') + '.';
@@ -159,7 +175,7 @@ export function summarizeEvidence(role: AgentRole, evidence: TaskEvidence): stri
 export function completionInstructions(role: AgentRole): string {
   const base = '\n\nCOMPLETION RULES: the runtime checks your tool results, not your description. ';
   if (role === 'developer' || role === 'debugger') {
-    return base + 'This task only completes if you actually change at least one project file with write_file (files under .agentic/ do not count). If you cannot or should not change anything, say why; the task will be reported as not completed.';
+    return base + 'This task only completes if you actually change at least one project file (files under .agentic/ do not count). For a request to create a new file, use create_file; for editing an existing file, use write_file. Never use write_file to create a new file. Do not claim success until the tool result confirms the saved path, byte count and content hash. State the exact path in your final response.';
   }
   if (role === 'tester') {
     return base + 'This task only completes if you run {"type":"tool","name":"run_command","command":"project-test"} and it exits with code 0. Report failures honestly.';

@@ -11,8 +11,10 @@ import {
   isSuperseded,
   recordCommand,
   recordFileWrite,
+  recordFileCreation,
   recordInspection,
   recordToolError,
+  summarizeEvidence,
 } from './completion-evidence.ts';
 
 test('developer needs a real project file change', () => {
@@ -23,6 +25,33 @@ test('developer needs a real project file change', () => {
   assert.ok(evaluateCompletion('developer', evidence, 'Done.'));
   recordFileWrite(evidence, 'b.txt', null, 'h');
   assert.equal(evaluateCompletion('developer', evidence, 'Done.'), null);
+});
+
+test('new-file requests require create_file rather than write_file', () => {
+  const evidence = createEvidence();
+  recordFileWrite(evidence, 'agentic.txt', null, 'sha256');
+  const task = { title: 'Create agentic.txt', description: 'Create a new file called agentic.txt' };
+  assert.match(evaluateCompletion('developer', evidence, 'Done.', [], false, task)!.reason, /create_file/);
+  recordFileCreation(evidence, 'agentic.txt', 'C:/project/agentic.txt', 23, 'sha256');
+  assert.equal(evaluateCompletion('developer', evidence, 'Created C:/project/agentic.txt.', [], false, task), null);
+});
+
+test('verified creation evidence is included in completion summary', () => {
+  const evidence = createEvidence();
+  recordFileWrite(evidence, 'agentic.txt', null, 'sha256');
+  recordFileCreation(evidence, 'agentic.txt', 'C:/project/agentic.txt', 23, 'sha256');
+  const summary = summarizeEvidence('developer', evidence);
+  assert.ok(summary?.includes('created agentic.txt'));
+  assert.ok(summary?.includes('C:/project/agentic.txt'));
+});
+
+test('coordinator synthesis cannot complete without retrieving task results', () => {
+  const evidence = createEvidence();
+  const synthesis = { title: 'Synthesize objective results: F01', description: 'Review delegated task results.' };
+  assert.match(evaluateCompletion('coordinator', evidence, 'Everything is complete.', [], false, synthesis)!.reason, /get_task_results/);
+  recordInspection(evidence, 'task-results');
+  assert.equal(evaluateCompletion('coordinator', evidence, 'Synthesis complete.', [], false, synthesis), null);
+  assert.equal(evaluateCompletion('coordinator', createEvidence(), 'Delegation complete.', [], false, { title: 'Coordinate objective: F01', description: 'Delegate work.' }), null);
 });
 
 test('a change that is reverted does not count', () => {

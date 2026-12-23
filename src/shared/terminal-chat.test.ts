@@ -11,10 +11,8 @@ test('parses team and agent mentions into direct terminal conversations', () => 
     agentId: 'developer',
     message: 'inspect the failing task',
   });
-  assert.deepEqual(parseAddressedChatInput('@agt_123 preserve spaces in this message'), {
-    agentId: 'agt_123',
-    message: 'preserve spaces in this message',
-  });
+  assert.equal(parseAddressedChatInput('@agt_123 preserve spaces in this message'), null);
+  assert.equal(parseAddressedChatInput('@NexaPulse inspect this'), null);
 });
 
 test('rejects incomplete or empty addressed messages', () => {
@@ -29,14 +27,16 @@ test('parses addressed terminal task directives separately from direct chat', ()
     target: 'team',
     task: 'refactor the task router',
   });
-  assert.deepEqual(parseAddressedTaskInput('@coordinator-7321f inspect and delegate this work'), {
-    target: 'coordinator-7321f',
+  assert.deepEqual(parseAddressedTaskInput('@coordinator inspect and delegate this work'), {
+    target: 'coordinator',
     task: 'inspect and delegate this work',
   });
-  assert.deepEqual(parseDirectChatInput('/chat @coordinator-7321f what are you working on?'), {
-    agentId: 'coordinator-7321f',
+  assert.equal(parseAddressedTaskInput('@coordinator-7321f inspect and delegate this work'), null);
+  assert.deepEqual(parseDirectChatInput('/chat @coordinator what are you working on?'), {
+    agentId: 'coordinator',
     message: 'what are you working on?',
   });
+  assert.equal(parseDirectChatInput('/chat @coordinator-7321f what are you working on?'), null);
   assert.equal(parseDirectChatInput('@coordinator-7321f inspect this'), null);
   assert.equal(parseAddressedTaskInput('/chat coordinator hello'), null);
 });

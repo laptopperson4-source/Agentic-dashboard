@@ -62,6 +62,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
   let coordinatorCalls = 0;
   let coordinatorBackendToolCalls = 0;
   let coordinatorHelperToolCalls = 0;
+  let coordinatorSynthesisToolCalls = 0;
   let synthesisSawDelegatedEvidence = false;
   let fallbackCoordinatorCalls = 0;
   let fallbackBackendToolCalls = 0;
@@ -127,10 +128,14 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
             content = 'Coordinator delegated both specialist workstreams and the independent Helper cross-check, then queued final synthesis.';
           }
         } else if (mode === 'coordinator' && conversation.includes('Task: Synthesize objective results:')) {
-          synthesisSawDelegatedEvidence = conversation.includes('Backend specialist result:') &&
-            conversation.includes('Architecture specialist result:') &&
-            conversation.includes('Helper cross-check result:');
-          content = 'Integrated synthesis: both specialist workstreams completed and the independent Helper cross-check confirmed their findings.';
+          if (coordinatorSynthesisToolCalls++ === 0) {
+            content = JSON.stringify({ type: 'tool', name: 'get_task_results' });
+          } else {
+            synthesisSawDelegatedEvidence = conversation.includes('Backend specialist result:') &&
+              conversation.includes('Architecture specialist result:') &&
+              conversation.includes('Helper cross-check result:');
+            content = 'Integrated synthesis: both specialist workstreams completed and the independent Helper cross-check confirmed their findings.';
+          }
         } else if (mode === 'coordinator' && conversation.includes('Task: Backend specialist integration work')) {
           if (coordinatorBackendToolCalls++ === 0) {
             content = JSON.stringify({ type: 'tool', name: 'write_file', path: 'coordinator-backend-output.txt', content: 'Backend implementation evidence.' });
@@ -149,7 +154,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
           const callIndex = toolCalls++;
           if (callIndex === 0) {
             const targetPath = mode === 'tool' ? 'runtime-integration-output.txt' : 'cancel-integration-output.txt';
-            content = JSON.stringify({ type: 'tool', name: 'write_file', path: targetPath, content: 'written by the real Agentic runtime' });
+            content = JSON.stringify({ type: 'tool', name: 'create_file', path: targetPath, content: 'written by the real Agentic runtime' });
           } else {
             if (request.messages?.some((item) => (item.content ?? '').includes('INTEGRATION DIRECTIVE FOR NEXT TURN'))) directiveWasApplied = true;
             content = 'The file write completed and the provider turn returned successfully.';
@@ -286,13 +291,18 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     agent = state.payload?.agents?.find((item: { id: string }) => item.id === agentId);
     assert.equal(agent?.paused, false);
 
-    const directChat = await request('/api/terminal/chat', 'POST', { agentId, message: 'Identify your assigned role and model.' });
+    const directChatById = await request('/api/terminal/chat', 'POST', { agentId, message: 'Identify your assigned role and model.' });
+    assert.equal(directChatById.response.status, 404);
+    const directChat = await request('/api/terminal/chat', 'POST', { agentId: 'developer', message: 'Identify your assigned role and model.' });
     assert.equal(directChat.response.status, 200);
     assert.equal(directChat.payload?.ok, true);
     assert.match(directChat.payload?.answers?.[0]?.answer ?? '', /Direct message answered/);
+    assert.equal(directChat.payload?.answers?.[0]?.role, 'developer');
+    assert.ok(directChat.payload?.answers?.[0]?.agentName);
+    const respondingAgentId = directChat.payload?.answers?.[0]?.agentId;
     state = await request('/api/state');
-    assert.ok(state.payload?.agentMessages?.some((item: { fromAgentId: string; toAgentId: string }) => item.fromAgentId === 'terminal:user' && item.toAgentId === agentId));
-    assert.ok(state.payload?.agentMessages?.some((item: { fromAgentId: string; toAgentId: string }) => item.fromAgentId === agentId && item.toAgentId === 'terminal:user'));
+    assert.ok(state.payload?.agentMessages?.some((item: { fromAgentId: string; toAgentId: string }) => item.fromAgentId === 'terminal:user' && item.toAgentId === respondingAgentId));
+    assert.ok(state.payload?.agentMessages?.some((item: { fromAgentId: string; toAgentId: string }) => item.fromAgentId === respondingAgentId && item.toAgentId === 'terminal:user'));
 
     const teamChat = await request('/api/terminal/chat', 'POST', { agentId: 'team', message: "Summarize the team's current status." });
     assert.equal(teamChat.response.status, 200);
@@ -313,7 +323,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     toolCalls = 0;
     const queued = await request('/api/tasks', 'POST', {
       title: 'Provider-backed file-write integration test',
-      description: 'Create the requested integration output file using the scoped write_file tool.',
+      description: 'Create the requested integration output file using the scoped create_file tool.',
       status: 'queued',
       assignedAgentId: agentId,
       requiredRole: 'developer',

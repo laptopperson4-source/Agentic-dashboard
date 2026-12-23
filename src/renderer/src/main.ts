@@ -75,15 +75,10 @@ async function submit(raw: string): Promise<void> {
         await bridge.request('/api/objectives', 'POST', { title: description.slice(0, 180), description: description.slice(0, 3000) });
         print('Objective created. The Coordinator will plan and delegate the work.');
       } else {
-        const candidates = agentList().filter((item) =>
-          item.id.toLowerCase() === target ||
-          item.name.toLowerCase() === target ||
-          item.role === target
-        );
-        const exactAgent = candidates.find((item) => item.id.toLowerCase() === target || item.name.toLowerCase() === target);
-        const agent = exactAgent ?? candidates.find((item) => item.status === 'idle' && !item.paused) ?? candidates[0];
+        const candidates = agentList().filter((item) => item.role === target);
+        const agent = candidates.find((item) => item.status === 'idle' && !item.paused && item.assignedModelId);
         if (!agent) {
-          print('No matching agent was found. Use /agents to inspect available agent names and roles.', 'error');
+          print('No idle agent is available for the ' + target + ' role. Check /agents or resume an agent assigned to that role.', 'error');
         } else if (agent.role === 'coordinator') {
           await bridge.request('/api/objectives', 'POST', {
             title: description.slice(0, 180),
@@ -103,7 +98,7 @@ async function submit(raw: string): Promise<void> {
         }
       }
     } else if (raw.startsWith('@')) {
-      print('Usage: @team <task> or @<agent-name|role|agent-id> <task>. Use /chat <agent> <message> for a direct conversation.', 'error');
+      print('Usage: @team <task> or @<role> <task>. Use /chat <role> <message> for a direct conversation.', 'error');
     } else if (raw.startsWith('/')) {
       await runSlashCommand(raw, {
         bridge, startShell, getMainShellId: () => shellId,
@@ -124,7 +119,8 @@ const COMMANDS = ['/dashboard', '/fox', '/view', '/help', '/agents', '/status', 
 function suggestions(): string[] {
   const v = input.value;
   const names = agentList().map(label);
-  const all = v.startsWith('/view ') ? names.map((n) => '/view ' + n) : /^\/\S*$/.test(v) ? COMMANDS : /^@\S*$/.test(v) ? ['@team', ...agentList().map((a) => '@' + a.name)] : [];
+  const roles = ['team', 'architect', 'researcher', 'developer', 'reviewer', 'tester', 'debugger', 'coordinator'];
+  const all = v.startsWith('/view ') ? names.map((n) => '/view ' + n) : /^\/\S*$/.test(v) ? COMMANDS : /^@\S*$/.test(v) ? roles.map((role) => '@' + role) : [];
   return all.filter((item) => item.startsWith(v) && item !== v);
 }
 let picked = 0;

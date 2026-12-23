@@ -378,6 +378,7 @@ export interface ObjectiveRecord {
 
 /** What the runtime observed while a task ran; used to decide completion. */
 export interface TaskEvidence {
+  createdFiles?: Array<{ path: string; absolutePath: string; bytes: number; sha256: string; sequence: number }>;
   files: Array<{ path: string; beforeHash: string | null; afterHash: string; sequence: number }>;
   commands: Array<{ command: string; exitCode: number; sequence: number; outputTail: string }>;
   inspected: string[];

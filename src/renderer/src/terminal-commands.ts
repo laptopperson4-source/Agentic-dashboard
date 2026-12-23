@@ -50,9 +50,9 @@ export async function runSlashCommand(raw: string, deps: SlashDeps): Promise<voi
         printLine('  /pause               Pause dispatch of queued tasks');
         printLine('  /resume              Resume queued-task dispatch');
         printLine('  /stop <task-id>      Alias for safe task cancellation');
-        printLine('  /chat <agent|role|team> <message>  Message a specific agent or the team');
+        printLine('  /chat <role|team> <message>  Message an agent by role or message the team');
         printLine('  @team <task>          Create a team objective for the Coordinator');
-        printLine('  @<agent> <task>       Assign executable work to that agent\'s role');
+        printLine('  @<role> <task>        Assign executable work to that role');
         printLine('  /team <message>      Ask one available agent per core role');
         printLine('  /inject <agent> <message>  Queue a directive for the agent next turn');
         printLine('  /pause-agent <agent>      Pause future task dispatch to an agent');
@@ -126,7 +126,7 @@ export async function runSlashCommand(raw: string, deps: SlashDeps): Promise<voi
         const separator = args.indexOf(' ');
         const agentId = command === '/team' ? 'team' : (separator < 0 ? '' : args.slice(0, separator).replace(/^@/, ''));
         const message = command === '/team' ? args : (separator < 0 ? '' : args.slice(separator + 1).trim());
-        if (!agentId || !message) { printLine('Usage: /chat <agent-name|role|agent-id> <message>  or  /team <message>'); break; }
+        if (!agentId || !message) { printLine('Usage: /chat <role> <message>  or  /team <message>'); break; }
         const result = await bridge?.request('/api/terminal/chat', 'POST', { agentId, message });
         const answers = result && typeof result === 'object' && Array.isArray((result as { answers?: unknown[] }).answers)
           ? (result as { answers: Array<{ agentId: string; agentName: string; role: string; model: string; answer: string; ok: boolean; error?: string }> }).answers : [];

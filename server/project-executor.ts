@@ -174,7 +174,7 @@ export async function writeProjectFile(relativePath: string, content: string): P
 }
 
 /** Creates a new project file atomically. Existing files are never overwritten. */
-export async function createProjectFile(relativePath: string, content: string): Promise<{ path: string; bytes: number; beforeHash: null; afterHash: string }> {
+export async function createProjectFile(relativePath: string, content: string): Promise<{ path: string; absolutePath: string; bytes: number; beforeHash: null; afterHash: string }> {
   if (!store.getState().settings.projectPermissions.allowFileWrites) throw new Error('Project file writes are disabled in Settings.');
   const bytes = Buffer.byteLength(content, 'utf8');
   if (bytes > MAX_WRITE_BYTES) throw new Error('File creation is limited to 1 MB per operation.');
@@ -204,7 +204,7 @@ export async function createProjectFile(relativePath: string, content: string): 
       await fs.rm(target, { force: true }).catch(() => undefined);
       throw new Error('File creation verification failed: saved content does not match the requested content.');
     }
-    return { path: relativePath, bytes, beforeHash: null, afterHash };
+    return { path: relativePath, absolutePath: target, bytes, beforeHash: null, afterHash };
   } finally { activeWrites.delete(target); }
 }
 
