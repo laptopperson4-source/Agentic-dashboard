@@ -27,10 +27,11 @@ test('parses addressed terminal task directives separately from direct chat', ()
     target: 'team',
     task: 'refactor the task router',
   });
-  assert.deepEqual(parseAddressedTaskInput('@coordinator-7321f inspect and delegate this work'), {
-    target: 'coordinator-7321f',
+  assert.deepEqual(parseAddressedTaskInput('@coordinator inspect and delegate this work'), {
+    target: 'coordinator',
     task: 'inspect and delegate this work',
   });
+  assert.equal(parseAddressedTaskInput('@coordinator-7321f inspect and delegate this work'), null);
   assert.deepEqual(parseDirectChatInput('/chat @coordinator what are you working on?'), {
     agentId: 'coordinator',
     message: 'what are you working on?',
