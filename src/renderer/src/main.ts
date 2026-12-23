@@ -4,11 +4,12 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { runSlashCommand } from './terminal-commands.ts';
+import { parseAddressedTaskInput, parseDirectChatInput } from '../../shared/terminal-chat.ts';
 import type { AgentActivitySnapshot } from './terminal-activity.ts';
 import { FOX, sprite, logo } from './pixels.ts';
 
 type Line = { at: number; kind: string; text: string; agent?: string; model?: string; name?: string };
-type Agent = NonNullable<AgentActivitySnapshot['agents']>[number] & { assignedModelId?: string | null; inputTokens?: number; outputTokens?: number };
+type Agent = NonNullable<AgentActivitySnapshot['agents']>[number] & { assignedModelId?: string | null; paused?: boolean; inputTokens?: number; outputTokens?: number };
 
 const bridge = window.agenticTerminal;
 const root = document.querySelector<HTMLDivElement>('#app')!;
@@ -58,15 +59,52 @@ async function submit(raw: string): Promise<void> {
   if (!bridge) return;
   viewing = '';
   if (!/^\/(approve|deny)/.test(raw)) print('> ' + raw, 'user');
-  const chat = /^(?:@(\S+)|\/team|\/chat\s+@?(\S+))\s+([\s\S]+)$/.exec(raw);
+  const directChat = parseDirectChatInput(raw);
+  const addressedTask = parseAddressedTaskInput(raw);
   try {
-    if (chat) {
+    if (directChat) {
       print('waiting for replies...');
-      const result = await bridge.request('/api/terminal/chat', 'POST', { agentId: chat[1] ?? chat[2] ?? 'team', message: chat[3] }) as { answers?: { agentId: string; agentName: string; model: string; answer: string; ok: boolean; error?: string }[] };
+      const result = await bridge.request('/api/terminal/chat', 'POST', { agentId: directChat.agentId, message: directChat.message }) as { answers?: { agentId: string; agentName: string; model: string; answer: string; ok: boolean; error?: string }[] };
       for (const a of result.answers ?? []) local.push({ at: Date.now(), kind: a.ok ? 'reply' : 'reply failed', agent: a.agentId, name: a.agentName, model: a.model, text: clean(a.ok ? a.answer : a.error ?? 'No answer.') });
       if (!result.answers?.length) print('No agent replied.', 'error');
       draw();
-    } else if (raw.startsWith('/') || raw.startsWith('@')) {
+    } else if (addressedTask) {
+      const target = addressedTask.target.toLowerCase();
+      const description = addressedTask.task;
+      if (target === 'team') {
+        await bridge.request('/api/objectives', 'POST', { title: description.slice(0, 180), description: description.slice(0, 3000) });
+        print('Objective created. The Coordinator will plan and delegate the work.');
+      } else {
+        const candidates = agentList().filter((item) =>
+          item.id.toLowerCase() === target ||
+          item.name.toLowerCase() === target ||
+          item.role === target
+        );
+        const exactAgent = candidates.find((item) => item.id.toLowerCase() === target || item.name.toLowerCase() === target);
+        const agent = exactAgent ?? candidates.find((item) => item.status === 'idle' && !item.paused) ?? candidates[0];
+        if (!agent) {
+          print('No matching agent was found. Use /agents to inspect available agent names and roles.', 'error');
+        } else if (agent.role === 'coordinator') {
+          await bridge.request('/api/objectives', 'POST', {
+            title: description.slice(0, 180),
+            description: description.slice(0, 3000),
+            coordinatorAgentId: agent.id,
+          });
+          print('Objective assigned to ' + agent.name + '. The Coordinator will delegate implementation to the appropriate specialist roles.');
+        } else {
+          await bridge.request('/api/tasks', 'POST', {
+            title: description.slice(0, 160),
+            description: description.slice(0, 2000),
+            assignedAgentId: agent.id,
+            requiredRole: agent.role,
+            status: 'queued',
+          });
+          print('Task assigned to ' + agent.name + ' [' + agent.role + '].');
+        }
+      }
+    } else if (raw.startsWith('@')) {
+      print('Usage: @team <task> or @<agent-name|role|agent-id> <task>. Use /chat <agent> <message> for a direct conversation.', 'error');
+    } else if (raw.startsWith('/')) {
       await runSlashCommand(raw, {
         bridge, startShell, getMainShellId: () => shellId,
         printLine: (value = '') => print(value),
@@ -76,7 +114,7 @@ async function submit(raw: string): Promise<void> {
       });
     } else {
       await bridge.request('/api/objectives', 'POST', { title: raw.slice(0, 180), description: raw.slice(0, 3000) });
-      print('The whole team takes the quest!');
+      print('Objective created. The Coordinator will plan and delegate the work.');
     }
   } catch (error) { print(error instanceof Error ? error.message : String(error), 'error'); }
 }
