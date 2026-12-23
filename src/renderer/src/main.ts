@@ -48,6 +48,12 @@ function view(name: string): void {
 
 async function submit(raw: string): Promise<void> {
   if (raw === '/fox') return recap();
+  if (raw === '/dashboard') {
+    print('> ' + raw, 'user');
+    try { const url = await bridge!.getDashboardUrl(); await bridge!.openExternal(url); print('Opened ' + url); }
+    catch (error) { print('Could not open the dashboard: ' + String(error), 'error'); }
+    return;
+  }
   if (/^\/view\b/.test(raw)) return view(raw.slice(5).trim());
   if (!bridge) return;
   viewing = '';
@@ -76,7 +82,7 @@ async function submit(raw: string): Promise<void> {
 }
 
 /* Prompt with a block cursor, completion and history */
-const COMMANDS = ['/fox', '/view', '/help', '/agents', '/status', '/logs', '/approvals', '/pause', '/resume', '/stop', '/history', '/artifacts', '/preview'];
+const COMMANDS = ['/dashboard', '/fox', '/view', '/help', '/agents', '/status', '/logs', '/approvals', '/pause', '/resume', '/stop', '/history', '/artifacts', '/preview'];
 function suggestions(): string[] {
   const v = input.value;
   const names = agentList().map(label);
@@ -326,8 +332,17 @@ try { title.hidden = localStorage.getItem('title-day') === today; localStorage.s
 
 if (bridge) {
   bridge.onAgentActivity(update);
-  void bridge.request('/api/state').then((value) => { update(value); if (snap.onboardingCompleted === false || !snap.models?.length) void bridge.getDashboardUrl().then((url) => print('Finish setup in the dashboard: ' + url)); })
-    .catch((error) => print('Server unreachable: ' + String(error), 'error'));
+  let warned = false;
+  const load = (): void => void bridge.request('/api/state').then((value) => {
+    update(value);
+    if (warned) print('Connected.');
+    if (snap.onboardingCompleted === false || !snap.models?.length) void bridge.getDashboardUrl().then((url) => print('Finish setup in the dashboard: ' + url));
+  }).catch(() => {
+    if (!warned) print('The server is slow to answer. Retrying...');
+    warned = true;
+    if (!snap.agents) setTimeout(load, 5000);
+  });
+  load();
   void bridge.getShells().then(async (shells) => {
     const shell = shells.find((s) => s.id === 'pwsh') ?? shells[0];
     if (!shell) return term.write('No supported shell was found.');
