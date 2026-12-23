@@ -1291,6 +1291,10 @@ async function startServer(): Promise<void> {
       res.status(400).json({ error: 'The selected coordinator agent does not exist or does not have the coordinator role.' });
       return;
     }
+    if (coordinatorAgent && (coordinatorAgent.status !== 'idle' || coordinatorAgent.paused)) {
+      res.status(409).json({ error: 'The selected coordinator is not available. Choose an idle, unpaused coordinator.' });
+      return;
+    }
     const now = new Date().toISOString();
     const objectiveId = `obj_${crypto.randomUUID().slice(0, 10)}`;
 
@@ -1404,6 +1408,10 @@ async function startServer(): Promise<void> {
       res.status(400).json({ error: 'Task role "' + parsed.data.requiredRole + '" does not match the assigned agent role "' + assignedAgent.role + '".' });
       return;
     }
+    if (assignedAgent && (assignedAgent.status !== 'idle' || assignedAgent.paused)) {
+      res.status(409).json({ error: 'The selected agent is not available. Choose an idle, unpaused agent.' });
+      return;
+    }
     const dependencyValidation = validateTaskDependencies(state.tasks, parsed.data.objectiveId, null, parsed.data.dependsOnTaskIds);
     if (!dependencyValidation.valid) {
       res.status(400).json({ error: dependencyValidation.error });
@@ -1430,23 +1438,23 @@ async function startServer(): Promise<void> {
     if (task.assignedAgentId && assignedAgent) {
       const agent = assignedAgent;
       agent.currentTaskId = task.id;
-        agent.lastAction = `Assigned task: ${task.title}`;
-        agent.lastActivityAt = now;
-        agent.taskHistory.unshift({
-          taskId: task.id,
-          title: task.title,
-          status: task.status,
-          startedAt: now,
-          endedAt: null,
-          tokensUsed: 0,
-        });
-        store.recordAgentLog({
-          agentId: agent.id,
-          taskId: task.id,
-          kind: 'system',
-          summary: `Assigned task: ${task.title}`,
-          content: task.description || null,
-        });
+      agent.lastAction = `Assigned task: ${task.title}`;
+      agent.lastActivityAt = now;
+      agent.taskHistory.unshift({
+        taskId: task.id,
+        title: task.title,
+        status: task.status,
+        startedAt: now,
+        endedAt: null,
+        tokensUsed: 0,
+      });
+      store.recordAgentLog({
+        agentId: agent.id,
+        taskId: task.id,
+        kind: 'system',
+        summary: `Assigned task: ${task.title}`,
+        content: task.description || null,
+      });
     }
     store.recordActivity({
       type: 'task.created',
