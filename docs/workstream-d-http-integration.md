@@ -27,9 +27,9 @@ The HTTP integration test starts the actual server in a temporary workspace and 
 - Health startup and API-only server operation.
 - Credential and model setup, agent creation, provider-backed tool execution, file-write approval, and terminal directives.
 - Provider cancellation and runtime pause/resume controls.
-- A Coordinator lifecycle with two specialist tasks, a separately routed Helper-pool model, Helper dependency ordering, and final synthesis.
+- Both normal tool-driven Coordinator orchestration and deterministic fallback after repeated prose-only Coordinator turns; each path verifies two specialist tasks, a separately routed Helper-pool model, Helper dependency ordering, and final synthesis.
 - Assertions that synthesis receives the completed specialist and Helper results before returning and that the objective reaches completed only after the entire successful lifecycle finishes.
 
 ## Verification
 
-The implementation at commit `19d8a8b67e64d27d3b0ee75298bb3af76070223f` passed both GitHub Actions jobs: Linux type-check, all 78 tests, dashboard build, and Electron terminal build; and Windows type-check, all 78 tests, and Electron terminal build. A documentation-only update follows that verified implementation and is being rechecked by CI.
+The implementation at commit `77367266751064e1ab4d424e21c2be2f66d74179` passed both GitHub Actions jobs: Linux type-check, all 78 tests, dashboard build, and Electron terminal build; and Windows type-check, all 78 tests, and Electron terminal build.
