@@ -21,3 +21,19 @@ const roleTools: Record<AgentRole, ReadonlySet<string>> = {
 export function isAgentToolAllowed(role: AgentRole, toolName: string): boolean {
   return roleTools[role].has(toolName);
 }
+
+const developerCommands = new Set([
+  'node-version', 'npm-version', 'project-build', 'project-lint',
+  'project-test', 'install-dependencies', 'git-status', 'git-diff',
+]);
+const diagnosticCommands = new Set([
+  'node-version', 'npm-version', 'project-build', 'project-lint',
+  'project-test', 'git-status', 'git-diff',
+]);
+
+/** Command-level restriction prevents read-only roles using run_command to reach install commands. */
+export function isAgentCommandAllowed(role: AgentRole, commandId: string): boolean {
+  if (role === 'developer') return developerCommands.has(commandId);
+  if (role === 'tester' || role === 'debugger') return diagnosticCommands.has(commandId);
+  return false;
+}
