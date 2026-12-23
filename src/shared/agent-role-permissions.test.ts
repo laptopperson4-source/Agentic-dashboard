@@ -6,6 +6,10 @@ test('coordinator can coordinate but cannot implement or execute project command
   assert.equal(isAgentToolAllowed('coordinator', 'delegate_task'), true);
   assert.equal(isAgentToolAllowed('coordinator', 'finalize_objective'), true);
   assert.equal(isAgentToolAllowed('coordinator', 'read_file'), true);
+  assert.equal(isAgentToolAllowed('coordinator', 'send_message'), true);
+  assert.equal(isAgentToolAllowed('coordinator', 'web_search'), false);
+  assert.equal(isAgentToolAllowed('coordinator', 'inspect_media'), false);
+  assert.equal(isAgentToolAllowed('coordinator', 'read_skill'), false);
   assert.equal(isAgentToolAllowed('coordinator', 'write_file'), false);
   assert.equal(isAgentToolAllowed('coordinator', 'run_command'), false);
   assert.equal(isAgentToolAllowed('coordinator', 'install_dependencies'), false);
