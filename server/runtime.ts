@@ -589,6 +589,37 @@ class AgentRuntime {
       toolSteps += 1;
       messages.push({ role: 'assistant', content: last.text });
       let toolResult: unknown;
+      const toolPath = ['create_file', 'write_file', 'read_file', 'list_files'].includes(request.name)
+        ? normalizeWorkspaceLockPath(request.path ?? '') ?? (request.path ?? '')
+        : '';
+      const toolAction = ({
+        create_file: 'Creating file',
+        write_file: 'Writing file',
+        read_file: 'Reading file',
+        list_files: 'Listing files',
+        run_command: 'Running approved command',
+        send_message: 'Sending a message',
+        delegate_task: 'Delegating task',
+        handoff_task: 'Handing off task',
+        web_search: 'Searching the web',
+        open_web: 'Opening a web page',
+        inspect_media: 'Inspecting media',
+        watch_video: 'Analyzing video',
+        get_task_results: 'Retrieving task results',
+        list_messages: 'Checking team messages',
+      } as Record<string, string>)[request.name] ?? ('Running ' + request.name.replace(/_/g, ' '));
+      const actionLabel = toolPath ? toolAction + ': ' + toolPath : toolAction;
+      const actionStartedAt = new Date().toISOString();
+      params.agent.lastAction = actionLabel;
+      params.agent.lastActivityAt = actionStartedAt;
+      params.agent.updatedAt = actionStartedAt;
+      store.recordAgentLog({
+        agentId: params.agent.id,
+        taskId: params.task.id,
+        kind: 'tool',
+        summary: 'Started: ' + actionLabel,
+      });
+      store.commit();
 
       try {
         if (!isAgentToolAllowed(params.role, request.name)) throw new Error(`Role "${params.role}" is not authorized to use tool "${request.name}".`);
@@ -1109,6 +1140,24 @@ class AgentRuntime {
         recordToolError(evidence, request.name, target, message);
         toolResult = { error: message };
       }
+
+      const resultRecord = toolResult && typeof toolResult === 'object' ? toolResult as Record<string, unknown> : {};
+      const toolError = typeof resultRecord.error === 'string' ? resultRecord.error : null;
+      const toolFinishedAt = new Date().toISOString();
+      params.agent.lastAction = toolError ? 'Blocked or failed: ' + actionLabel : 'Finished: ' + actionLabel;
+      params.agent.lastActivityAt = toolFinishedAt;
+      params.agent.updatedAt = toolFinishedAt;
+      const completionDetail = request.name === 'create_file' && typeof resultRecord.absolutePath === 'string'
+        ? 'Created ' + resultRecord.absolutePath + (typeof resultRecord.bytes === 'number' ? ' (' + resultRecord.bytes + ' bytes).' : '.')
+        : toolError ? toolError.slice(0, 1000) : 'Tool completed successfully.';
+      store.recordAgentLog({
+        agentId: params.agent.id,
+        taskId: params.task.id,
+        kind: toolError ? 'error' : 'tool',
+        summary: (toolError ? 'Failed: ' : 'Finished: ') + actionLabel,
+        content: completionDetail,
+      });
+      store.commit();
 
       const externalResearchTool = ['web_search', 'open_web', 'watch_video'].includes(request.name);
       messages.push({
