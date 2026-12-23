@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isAgentToolAllowed } from './agent-role-permissions.ts';
+import { isAgentCommandAllowed, isAgentToolAllowed } from './agent-role-permissions.ts';
 
 test('coordinator can coordinate but cannot implement or execute project commands', () => {
   assert.equal(isAgentToolAllowed('coordinator', 'delegate_task'), true);
@@ -39,7 +39,6 @@ test('only the coordinator may delegate or finalize objective work', () => {
   }
 });
 
-import { isAgentCommandAllowed } from './agent-role-permissions.ts';
 
 test('tester and debugger can run checks but cannot install dependencies through run_command', () => {
   for (const role of ['tester', 'debugger'] as const) {
