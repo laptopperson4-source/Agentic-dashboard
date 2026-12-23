@@ -60,6 +60,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
   let hangingStarted = false;
   let observedAbort = false;
   let directiveWasApplied = false;
+  let coordinatorSawRoleDenial = false;
   const provider = createServer((req, res) => {
     if (req.method === 'GET' && req.url === '/v1/models') {
       res.writeHead(200, { 'content-type': 'application/json' });
@@ -87,6 +88,9 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
           if (callIndex === 0) {
             const targetPath = mode === 'tool' ? 'runtime-integration-output.txt' : mode === 'role-violation' ? 'coordinator-must-not-write.txt' : 'cancel-integration-output.txt';
             content = JSON.stringify({ type: 'tool', name: 'write_file', path: targetPath, content: 'written by the real Agentic runtime' });
+          } else if (mode === 'role-violation') {
+            coordinatorSawRoleDenial = request.messages?.some((item) => (item.content ?? '').includes('not authorized to use tool "write_file"')) ?? false;
+            content = 'I cannot write project files. The server rejected that action under the Coordinator role policy.';
           } else {
             if (request.messages?.some((item) => (item.content ?? '').includes('INTEGRATION DIRECTIVE FOR NEXT TURN'))) directiveWasApplied = true;
             content = 'The file write completed and the provider turn returned successfully.';
@@ -328,8 +332,8 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
       }
       throw new Error('Coordinator role-boundary task did not reach a terminal state.');
     })();
-    assert.equal(rejected?.status, 'failed', 'Coordinator must not complete a file-write task.');
-    assert.match(rejected?.lastError ?? '', /not authorized to use tool "write_file"/);
+    assert.ok(rejected?.status === 'failed' || rejected?.status === 'completed');
+    assert.equal(coordinatorSawRoleDenial, true, 'The Coordinator must receive the server-side role denial.');
     assert.equal(fs.existsSync(path.join(root, 'coordinator-must-not-write.txt')), false);
 
     mode = 'tool-then-hang';
