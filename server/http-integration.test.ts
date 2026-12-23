@@ -62,6 +62,7 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
   let coordinatorCalls = 0;
   let coordinatorBackendToolCalls = 0;
   let coordinatorHelperToolCalls = 0;
+  let coordinatorSynthesisToolCalls = 0;
   let synthesisSawDelegatedEvidence = false;
   let fallbackCoordinatorCalls = 0;
   let fallbackBackendToolCalls = 0;
@@ -127,10 +128,14 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
             content = 'Coordinator delegated both specialist workstreams and the independent Helper cross-check, then queued final synthesis.';
           }
         } else if (mode === 'coordinator' && conversation.includes('Task: Synthesize objective results:')) {
-          synthesisSawDelegatedEvidence = conversation.includes('Backend specialist result:') &&
-            conversation.includes('Architecture specialist result:') &&
-            conversation.includes('Helper cross-check result:');
-          content = 'Integrated synthesis: both specialist workstreams completed and the independent Helper cross-check confirmed their findings.';
+          if (coordinatorSynthesisToolCalls++ === 0) {
+            content = JSON.stringify({ type: 'tool', name: 'get_task_results' });
+          } else {
+            synthesisSawDelegatedEvidence = conversation.includes('Backend specialist result:') &&
+              conversation.includes('Architecture specialist result:') &&
+              conversation.includes('Helper cross-check result:');
+            content = 'Integrated synthesis: both specialist workstreams completed and the independent Helper cross-check confirmed their findings.';
+          }
         } else if (mode === 'coordinator' && conversation.includes('Task: Backend specialist integration work')) {
           if (coordinatorBackendToolCalls++ === 0) {
             content = JSON.stringify({ type: 'tool', name: 'write_file', path: 'coordinator-backend-output.txt', content: 'Backend implementation evidence.' });
