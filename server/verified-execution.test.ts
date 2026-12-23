@@ -132,6 +132,7 @@ test('unproven work is reported as failed, not completed', { timeout: 120_000 },
       const result = state.tasks.find((item: any) => item.id === created.id);
       assert.equal(result.status, status, title + ': ' + result.lastError);
       if (error) assert.match(result.lastError, error, title);
+      else if (title === 'create new file') assert.match(result.result, /^Runtime evidence: changed created-by-agentic\.txt/);
       else assert.match(result.result, /^Runtime evidence: changed real\.txt/);
     }
     assert.equal(fs.readFileSync(path.join(workspace, 'created-by-agentic.txt'), 'utf8'), 'Created and verified by Agentic.\\n');
