@@ -16,7 +16,7 @@ import {
   runAgentSkillScript,
 } from './skills.ts';
 import { calculateUsageCost, classifyAgentActionSafety } from '../src/shared/logic.ts';
-import { isAgentToolAllowed } from '../src/shared/agent-role-permissions.ts';
+import { isAgentCommandAllowed, isAgentToolAllowed } from '../src/shared/agent-role-permissions.ts';
 import type { AgentInstance, AgentRole, ModelRecord, TaskRecord } from '../src/shared/types.ts';
 import {
   installProjectDependencies,
@@ -540,6 +540,9 @@ class AgentRuntime {
       try {
         if (!isAgentToolAllowed(params.role, request.name)) {
           throw new Error('Role "' + params.role + '" is not authorized to use tool "' + request.name + '".');
+        }
+        if (request.name === 'run_command' && !isAgentCommandAllowed(params.role, request.command ?? '')) {
+          throw new Error('Role "' + params.role + '" is not authorized to run command "' + (request.command ?? '') + '".');
         }
 
         const internalCollaborationTool = ['delegate_task', 'send_message', 'get_task_results', 'list_messages', 'finalize_objective'].includes(request.name);
