@@ -209,8 +209,8 @@ test('local HTTP runtime, provider execution, tool writes and terminal controls 
     const teamChat = await request('/api/terminal/chat', 'POST', { agentId: 'team', message: "Summarize the team's current status." });
     assert.equal(teamChat.response.status, 200);
     assert.equal(teamChat.payload?.ok, true);
-    assert.equal(teamChat.payload?.answers?.length, 1);
-    assert.equal(teamChat.payload?.answers?.[0]?.role, 'developer');
+    assert.equal(teamChat.payload?.answers?.length, 7); // one per default role
+    assert.ok(teamChat.payload?.answers?.some((item: { role: string }) => item.role === 'developer'));
 
     const events = await fetch(baseUrl + '/api/events', { signal: AbortSignal.timeout(5000) });
     assert.equal(events.status, 200);

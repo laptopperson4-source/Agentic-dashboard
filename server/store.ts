@@ -60,7 +60,7 @@ export function createDefaultSettings(): AppSettings {
     defaultLocalPort: 7331,
     runtime: {
       maxConcurrentAgents: 12,
-      maxInstancesPerModel: 4,
+      maxInstancesPerModel: 7,
       autoSpawn: true,
       autoRoleSwitch: true,
       persistentRecovery: true,
@@ -113,6 +113,21 @@ export function createDefaultSettings(): AppSettings {
   };
 }
 
+const TEAM = ['coordinator', 'architect', 'researcher', 'developer', 'reviewer', 'tester', 'debugger'] as const;
+
+function seedTeam(state: PersistedState): void {
+  if (state.agents.length || state.objectives.length) return;
+  const now = new Date().toISOString();
+  state.agents = TEAM.map((role) => ({
+    id: 'agt_default_' + role, name: role[0].toUpperCase() + role.slice(1), role,
+    assignedModelId: null, assignedCredentialId: null, currentTaskId: null,
+    status: 'idle', paused: false, contextNamespace: 'agent/agt_default_' + role,
+    inputTokens: 0, outputTokens: 0, cachedTokens: 0, startedAt: now, executionDurationMs: 0,
+    lastActivityAt: now, lastAction: 'Awaiting objective assignment', taskHistory: [],
+    createdAt: now, updatedAt: now,
+  }));
+}
+
 function createInitialState(): PersistedState {
   return {
     schemaVersion: 1,
@@ -149,6 +164,7 @@ export class AgenticStore {
 
   constructor() {
     this.state = this.load();
+    seedTeam(this.state);
   }
 
   setServerBinding(host: string, port: number): void {
@@ -270,6 +286,13 @@ export class AgenticStore {
   }
 
   commit(): void {
+    // Default agents adopt the first usable model until the user picks another.
+    const model = this.state.models.find((item) => item.enabled && item.available);
+    for (const agent of this.state.agents) {
+      if (!model || agent.assignedModelId || !agent.id.startsWith('agt_default_')) continue;
+      agent.assignedModelId = model.id;
+      agent.assignedCredentialId = model.credentialId;
+    }
     this.persist();
     this.broadcast('state:updated', this.getSnapshot());
   }
