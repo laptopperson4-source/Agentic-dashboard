@@ -20,7 +20,7 @@ let shellId = '', expanded = false, viewing = '', choice = 1, seen = '', done = 
 root.innerHTML = `<div id="bar"></div><div id="screen"><div id="stage"><div id="log" role="log"></div><div id="card" hidden></div></div>
 <aside><ul id="party" aria-label="Agents"></ul><div id="fox"></div></aside></div>
 <div id="dock"><div id="ask" role="alertdialog" aria-label="Approval request" hidden></div>
-<div id="thinking" hidden><button id="thinking-toggle" type="button" aria-expanded="false" aria-controls="thinking-panel"><span class="thinking-spinner" aria-hidden="true"></span><span id="thinking-label">thinking</span><span class="thinking-chevron" aria-hidden="true">▾</span></button><div id="thinking-panel" hidden></div></div>
+<div id="thinking" hidden><button id="thinking-toggle" type="button" aria-expanded="false" aria-controls="thinking-panel"><span id="thinking-label">Agent activity</span><span class="thinking-chevron" aria-hidden="true">▾</span></button><div id="thinking-panel" hidden></div></div>
 <div id="prompt">&gt;<div class="field"><div id="echo" aria-hidden="true"></div><textarea id="input" aria-label="Task or command" spellcheck="false"></textarea></div></div>
 <div id="menu"></div></div>
 <div id="shell" hidden></div>
@@ -68,8 +68,17 @@ async function submit(raw: string): Promise<void> {
   try {
     if (directChat) {
       print('waiting for replies...');
-      const result = await bridge.request('/api/terminal/chat', 'POST', { agentId: directChat.agentId, message: directChat.message }) as { answers?: { agentId: string; agentName: string; model: string; answer: string; ok: boolean; error?: string }[] };
-      for (const a of result.answers ?? []) local.push({ at: Date.now(), kind: a.ok ? 'reply' : 'reply failed', agent: a.agentId, name: a.agentName, model: a.model, text: clean(a.ok ? a.answer : a.error ?? 'No answer.') });
+      const target = directChat.agentId === 'team' ? null : agentList()
+        .filter((item) => item.role === directChat.agentId && item.status !== 'offline' && item.status !== 'retiring' && item.assignedModelId)
+        .sort((a, b) => Number(a.status !== 'idle' || a.paused) - Number(b.status !== 'idle' || b.paused))[0];
+      if (directChat.agentId !== 'team' && !target) {
+        print('No agent is currently assigned to the ' + directChat.agentId + ' role.', 'error');
+        return;
+      }
+      const result = await bridge.request('/api/terminal/chat', 'POST', {
+        agentId: target?.id ?? 'team', role: directChat.agentId, message: directChat.message,
+      }) as { answers?: { agentId: string; agentName: string; role: string; model: string; answer: string; ok: boolean; error?: string }[] };
+      for (const a of result.answers ?? []) local.push({ at: Date.now(), kind: a.ok ? 'reply' : 'reply failed', agent: a.agentId, name: a.agentName + (a.role ? ' [' + a.role + ']' : ''), model: a.model, text: clean(a.ok ? a.answer : a.error ?? 'No answer.') });
       if (!result.answers?.length) print('No agent replied.', 'error');
       draw();
     } else if (addressedTask) {
@@ -293,11 +302,11 @@ function draw(): void {
   const showDone = activeAgents.length === 0 && Date.now() < cheerUntil && Boolean(completedLog);
   $('thinking').hidden = activeAgents.length === 0 && !showDone;
   if (activeAgents.length) {
-    thinkingLabel.textContent = activeAgents.length === 1 ? 'thinking · ' + label(activeAgents[0]) : 'thinking · ' + activeAgents.length + ' agents';
+    thinkingLabel.textContent = activeAgents.length === 1 ? 'Agent activity · ' + label(activeAgents[0]) : 'Agent activity · ' + activeAgents.length + ' agents working';
     thinkingToggle.classList.add('is-thinking');
     thinkingToggle.classList.remove('is-done');
   } else if (showDone) {
-    thinkingLabel.textContent = 'done · ' + (completedLog?.summary.replace(/^Completed task:\s*/, '') ?? 'Task completed');
+    thinkingLabel.textContent = 'Last activity · ' + (completedLog?.summary.replace(/^Completed task:\s*/, '') ?? 'Task completed');
     thinkingToggle.classList.remove('is-thinking');
     thinkingToggle.classList.add('is-done');
   }
@@ -353,7 +362,18 @@ function draw(): void {
     const item = el('li', a.role ?? '');
     item.innerHTML = sprite(['.XXXX.', 'XXXXXX', 'X.XX.X', 'XXXXXX', '.X..X.'], 18);
     const text = el('div');
-    text.append(el('b', '', label(a)), el('span', isBusy(a) ? 'dot on' : 'dot', isBusy(a) ? ' ●' : ' ○'), el('small', '', modelName(a)));
+    const name = el('b', '', label(a));
+    text.append(name);
+    if (isBusy(a)) {
+      const spinner = el('span', 'agent-thinking-spinner');
+      spinner.title = label(a) + ' is thinking';
+      spinner.setAttribute('role', 'img');
+      spinner.setAttribute('aria-label', 'Thinking');
+      text.append(spinner);
+    } else {
+      text.append(el('span', 'dot', '○'));
+    }
+    text.append(el('small', '', modelName(a)));
     item.append(text);
     return item;
   }));

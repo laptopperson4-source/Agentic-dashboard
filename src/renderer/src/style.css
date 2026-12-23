@@ -28,10 +28,8 @@ b { color: var(--c, var(--fg)); }
 #thinking { margin: 0 0 8px; }
 #thinking-toggle { display: flex; align-items: center; gap: 1ch; width: 100%; margin: 0; padding: 5px 1ch; text-align: left; border: 1px solid var(--line); color: var(--hi); }
 #thinking-toggle.is-done { color: #9bd89b; border-color: #426b42; }
-.thinking-spinner { display: inline-block; width: 1em; height: 1em; flex: none; border: 2px solid var(--dim); border-top-color: var(--hi); border-radius: 50%; animation: thinking-spin .8s linear infinite; }
-#thinking-toggle.is-done .thinking-spinner { border: 0; border-radius: 0; animation: none; }
-#thinking-toggle.is-done .thinking-spinner::after { content: "✓"; color: #9bd89b; }
-#thinking-toggle.is-done .thinking-spinner { font-size: 1em; }
+.agent-thinking-spinner { display: inline-block; width: .78em; height: .78em; flex: none; margin-left: .55ch; border: 2px solid var(--dim); border-top-color: var(--hi); border-radius: 50%; vertical-align: .05em; animation: thinking-spin .8s linear infinite; }
+#thinking-toggle.is-done::before { content: "✓"; color: #9bd89b; }
 .thinking-chevron { margin-left: auto; }
 #thinking-panel { max-height: 32vh; overflow: auto; border: 1px solid var(--line); border-top: 0; padding: 8px 1ch; }
 .thinking-agent { margin: 0 0 10px; padding: 0 0 8px 1ch; border-left: 2px solid var(--c, var(--line)); border-bottom: 1px solid var(--line); }
