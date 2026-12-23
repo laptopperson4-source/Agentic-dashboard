@@ -1168,9 +1168,6 @@ class AgentRuntime {
       }
     }
     let primaryTasks = children.filter((item) => !item.useHelperPool);
-    for (const helper of children.filter((item) => item.useHelperPool)) {
-      helper.dependsOnTaskIds = [...new Set([...helper.dependsOnTaskIds, ...primaryTasks.map((item) => item.id)])];
-    }
     if (primaryTasks.length === 0) {
       const id = 'tsk_' + crypto.randomUUID().slice(0, 10);
       const fallbackTask: TaskRecord = {
@@ -1199,6 +1196,9 @@ class AgentRuntime {
       children.push(fallbackTask);
       primaryTasks = [fallbackTask];
       store.recordActivity({ type: 'task.created', summary: 'Coordinator fallback created a specialist analysis task', taskId: id, agentId: agent.id });
+    }
+    for (const helper of children.filter((item) => item.useHelperPool)) {
+      helper.dependsOnTaskIds = [...new Set([...helper.dependsOnTaskIds, ...primaryTasks.map((item) => item.id)])];
     }
     if (primaryTasks.length >= 2 && !children.some((item) => item.useHelperPool)) {
       const id = 'tsk_' + crypto.randomUUID().slice(0, 10);
