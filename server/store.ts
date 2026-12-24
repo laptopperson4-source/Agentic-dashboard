@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Response } from 'express';
 import { detachIneligibleAgents, normalizeModelRoleAssignments } from './model-routing.ts';
+import { isModelEligibleForRole } from '../src/shared/model-role-eligibility.ts';
 import { acknowledgeAgentMessage, markAgentMessagesDelivered } from './collaboration.ts';
 import type {
   ActivityEvent,
@@ -116,17 +117,24 @@ export function createDefaultSettings(): AppSettings {
 
 const TEAM = ['coordinator', 'architect', 'researcher', 'developer', 'reviewer', 'tester', 'debugger'] as const;
 
-function seedTeam(state: PersistedState): void {
-  if (state.agents.length || state.objectives.length) return;
+/** Every core role always has an agent, so a task never stalls because a role is empty. */
+export function seedTeam(state: PersistedState): boolean {
+  const missing = TEAM.filter((role) => !state.agents.some((agent) => agent.role === role && agent.status !== 'retiring'));
+  if (!missing.length) return false;
   const now = new Date().toISOString();
-  state.agents = TEAM.map((role) => ({
-    id: 'agt_default_' + role, name: role[0].toUpperCase() + role.slice(1), role,
+  state.agents.push(...missing.map((role): PersistedState['agents'][number] => {
+    let id = 'agt_default_' + role;
+    while (state.agents.some((agent) => agent.id === id)) id += '_new';
+    return {
+    id, name: role[0].toUpperCase() + role.slice(1), role,
     assignedModelId: null, assignedCredentialId: null, currentTaskId: null,
-    status: 'idle', paused: false, contextNamespace: 'agent/agt_default_' + role,
+    status: 'idle', paused: false, contextNamespace: 'agent/' + id,
     inputTokens: 0, outputTokens: 0, cachedTokens: 0, startedAt: now, executionDurationMs: 0,
     lastActivityAt: now, lastAction: 'Awaiting objective assignment', taskHistory: [],
     createdAt: now, updatedAt: now,
+    };
   }));
+  return true;
 }
 
 function createInitialState(): PersistedState {
@@ -165,7 +173,7 @@ export class AgenticStore {
 
   constructor() {
     this.state = this.load();
-    seedTeam(this.state);
+    if (seedTeam(this.state)) this.commit();
   }
 
   setServerBinding(host: string, port: number): void {
@@ -289,8 +297,8 @@ export class AgenticStore {
 
   commit(): void {
     // Default agents adopt the first usable model until the user picks another.
-    const model = this.state.models.find((item) => item.enabled && item.available);
     for (const agent of this.state.agents) {
+      const model = this.state.models.find((item) => item.enabled && item.available && isModelEligibleForRole(item, agent.role));
       if (!model || agent.assignedModelId || !agent.id.startsWith('agt_default_')) continue;
       agent.assignedModelId = model.id;
       agent.assignedCredentialId = model.credentialId;

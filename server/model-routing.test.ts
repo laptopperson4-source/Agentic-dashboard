@@ -142,3 +142,12 @@ test('a limited or oversized model is set aside without benching the whole key',
   assert.equal(classify(429, 'Rate limit reached for model `a`', true).modelScoped, true);
   assert.equal(classify(429, 'Request too large for model `a`', true).retryable, false);
 });
+
+test('a missing core role is filled without touching existing agents', async () => {
+  const { seedTeam } = await import('./store.ts');
+  const state = { agents: [{ id: 'x', name: 'developer-a', role: 'tester', status: 'idle' }] } as unknown as Parameters<typeof seedTeam>[0];
+  assert.equal(seedTeam(state), true);
+  assert.equal(state.agents.filter((agent) => agent.role === 'developer').length, 1);
+  assert.equal(state.agents.filter((agent) => agent.role === 'tester').length, 1);
+  assert.equal(seedTeam(state), false);
+});
