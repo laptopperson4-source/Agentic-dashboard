@@ -1,3 +1,4 @@
+import { projectRoot } from './workspace.ts';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -406,10 +407,12 @@ export class AgenticStore {
   }
 
   acquireWorkspaceLock(entry: Omit<WorkspaceFileLock, 'acquiredAt'>): { acquired: boolean; lock: WorkspaceFileLock | null } {
-    const existing = this.state.workspaceLocks.find((lock) => lock.path === entry.path);
-    if (!canAcquireWorkspaceLock(this.state.workspaceLocks, entry.path, entry.taskId)) return { acquired: false, lock: existing ?? null };
+    const folder = projectRoot();
+    const inThisFolder = this.state.workspaceLocks.filter((lock) => lock.folder === folder);
+    const existing = inThisFolder.find((lock) => lock.path === entry.path);
+    if (!canAcquireWorkspaceLock(inThisFolder, entry.path, entry.taskId)) return { acquired: false, lock: existing ?? null };
     if (existing) return { acquired: true, lock: existing };
-    const lock: WorkspaceFileLock = { ...entry, acquiredAt: new Date().toISOString() };
+    const lock: WorkspaceFileLock = { ...entry, folder, acquiredAt: new Date().toISOString() };
     this.state.workspaceLocks.push(lock);
     return { acquired: true, lock };
   }

@@ -360,6 +360,7 @@ export interface AgentMessageRecord {
 }
 
 export interface WorkspaceFileLock {
+  folder?: string;
   path: string;
   taskId: string;
   agentId: string;
@@ -367,6 +368,8 @@ export interface WorkspaceFileLock {
 }
 
 export interface ObjectiveRecord {
+  /** Folder this task and its follow-up work is confined to. */
+  projectRoot?: string;
   id: string;
   title: string;
   description: string;

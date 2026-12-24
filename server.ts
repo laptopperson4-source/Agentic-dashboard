@@ -1,3 +1,4 @@
+import { checkFolder, inFolder, projectRoot } from './server/workspace.ts';
 import { runFileRequest } from './server/file-requests.ts';
 import 'dotenv/config';
 import crypto from 'node:crypto';
@@ -172,6 +173,7 @@ const updateTaskSchema = z.object({
 });
 
 const createObjectiveSchema = z.object({
+  projectRoot: z.string().trim().max(2000).optional(),
   title: z.string().trim().min(1, 'Objective title is required.').max(180),
   description: z.string().trim().max(3000).optional().default(''),
   coordinatorAgentId: z.string().trim().nullable().optional().default(null),
@@ -1347,6 +1349,12 @@ async function startServer(): Promise<void> {
       return;
     }
     const now = new Date().toISOString();
+    let folder = projectRoot();
+    if (parsed.data.projectRoot) {
+      if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Choosing a task folder is restricted to local requests.' }); return; }
+      try { folder = checkFolder(parsed.data.projectRoot); } catch (error) { res.status(400).json({ error: (error as Error).message }); return; }
+    }
+
     const objectiveId = `obj_${crypto.randomUUID().slice(0, 10)}`;
 
     let decompositionMode: ObjectiveRecord['decompositionMode'] = 'manual';
@@ -1416,6 +1424,7 @@ async function startServer(): Promise<void> {
     createdTasks.splice(0, createdTasks.length, coordinatorTask);
     const objective: ObjectiveRecord = {
       id: objectiveId,
+      projectRoot: folder,
       title: parsed.data.title,
       description: parsed.data.description,
       decompositionMode,
@@ -1765,9 +1774,11 @@ async function startServer(): Promise<void> {
   // instance per core role without changing model assignments or priorities.
   app.post('/api/terminal/do', async (req, res) => {
     if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'File requests are restricted to local requests.' }); return; }
-    const parsed = z.object({ message: z.string().trim().min(1).max(8000), last: z.string().max(500).default(''), cwd: z.string().max(500).default('') }).safeParse(req.body);
+    const parsed = z.object({ message: z.string().trim().min(1).max(8000), last: z.string().max(500).default(''), cwd: z.string().max(500).default(''), projectRoot: z.string().max(2000).optional() }).safeParse(req.body);
     if (!parsed.success) { res.status(400).json({ error: 'A message is required.' }); return; }
-    res.json(await runFileRequest(parsed.data.message, parsed.data.last, async (instruction, current) => {
+    let folder = projectRoot();
+    try { if (parsed.data.projectRoot) folder = checkFolder(parsed.data.projectRoot); } catch (error) { res.status(400).json({ error: (error as Error).message }); return; }
+    res.json(await inFolder(folder, () => runFileRequest(parsed.data.message, parsed.data.last, async (instruction, current) => {
       const state = store.getState();
       const agents = [...state.agents].sort((a, b) => Number(b.role === 'developer') - Number(a.role === 'developer'));
       let failure = 'No agent has a usable text model.';
@@ -1790,7 +1801,7 @@ async function startServer(): Promise<void> {
         failure = result.error ?? 'The model returned nothing.';
       }
       throw new Error(failure.slice(0, 200));
-    }, parsed.data.cwd));
+    }, parsed.data.cwd)));
   });
 
   app.post('/api/terminal/chat', async (req, res) => {
