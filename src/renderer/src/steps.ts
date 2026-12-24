@@ -7,7 +7,7 @@ const short = (text: string, max = 100) => (text.length > max ? text.slice(0, ma
 const decode = (text: string) => text.replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/\\\\/g, '\\');
 
 export function describeStep(summary: string, content: string): { title: string; lines: string[] } {
-  const [tool, ...rest] = summary.trim().split(' ');
+  const [tool, ...rest] = summary.trim().replace(/^Finished: /, '').split(' ');
   const title = `${VERBS[tool] ?? tool.replace(/_/g, ' ')} ${rest.join(' ')}`.trim();
   const tasks = [...content.matchAll(/"title":"((?:[^"\\]|\\.)*)","status":"([\w-]+)"/g)];
   if (tasks.length) {

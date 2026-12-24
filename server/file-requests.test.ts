@@ -26,6 +26,15 @@ test('plain language creates, opens and edits files', async () => {
     assert.equal(await fs.readFile(path.join(root, 'f01.txt'), 'utf8'), 'F01 file creation test');
     await run('create a folder called Agentic testing');
     assert.ok((await fs.stat(path.join(root, 'Agentic testing'))).isDirectory());
+    const go = (m: string, cwd = '') => runFileRequest(m, '', writer, cwd);
+    const into = await go('go into Agentic testing');
+    assert.equal(into.handled && 'cwd' in into && into.cwd, 'Agentic testing');
+    await go('create a file called notes', 'Agentic testing');
+    assert.ok((await fs.stat(path.join(root, 'Agentic testing', 'notes.txt'))).isFile());
+    const back = await go('go back', 'Agentic testing');
+    assert.equal('cwd' in back && back.cwd, '');
+    const outside = await go('cd ../..');
+    assert.equal('ok' in outside && outside.ok, false);
     for (const other of ['create a file upload feature', 'fix the login bug', 'show me the plan', 'add dark mode']) assert.equal(parseFileRequest(other), null, other);
   } finally {
     settings.projectRootPath = before;

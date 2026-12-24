@@ -106,7 +106,7 @@ function parseOpenAiStyleModels(payload: unknown): DiscoveredModel[] {
       id?: string;
       name?: string;
       context_length?: number;
-      architecture?: { modality?: string; input_modalities?: string[] };
+      architecture?: { modality?: string; input_modalities?: string[]; output_modalities?: string[] };
       supported_parameters?: string[];
     };
     if (!rec.id) continue;
@@ -125,6 +125,11 @@ function parseOpenAiStyleModels(payload: unknown): DiscoveredModel[] {
       reported = true;
       if (rec.architecture.input_modalities.includes('image')) caps.push('vision');
       if (rec.architecture.input_modalities.includes('text')) caps.push('general-text');
+    }
+    const outputs = rec.architecture?.output_modalities;
+    if (Array.isArray(outputs) && outputs.includes('audio')) {
+      reported = true;
+      caps.push('audio-output');
     }
     if (typeof rec.context_length === 'number' && rec.context_length >= 100_000) {
       reported = true;

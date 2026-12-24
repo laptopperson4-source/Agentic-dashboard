@@ -12,7 +12,7 @@
     "lint": "tsc --noEmit",
     "agentic": "tsx cli/agentic.ts",
     "postinstall": "node scripts/install-agentic-dependencies.mjs",
-    "test": "node --check scripts/install-video-tools.mjs && tsx --test src/shared/logic.test.ts server/project-executor.test.ts server/f01-file-creation.test.ts server/file-requests.test.ts server/vault.test.ts server/web.test.ts server/media-perception.test.ts server/video-source.test.ts server/video-toolchain.test.ts server/providers.test.ts server/collaboration.test.ts server/model-routing.test.ts server/http-integration.test.ts cli/command-routing.test.ts src/shared/terminal-chat.test.ts",
+    "test": "node --check scripts/install-video-tools.mjs && tsx --test src/shared/logic.test.ts server/project-executor.test.ts server/file-requests.test.ts server/vault.test.ts server/web.test.ts server/media-perception.test.ts server/video-source.test.ts server/video-toolchain.test.ts server/providers.test.ts server/collaboration.test.ts server/model-routing.test.ts server/http-integration.test.ts server/completion-evidence.test.ts server/model-eligibility.test.ts server/verified-execution.test.ts cli/command-routing.test.ts src/shared/terminal-chat.test.ts src/shared/terminal-api-routes.test.ts src/renderer/src/terminal-activity.test.ts src/renderer/src/terminal-commands.test.ts",
     "terminal:dev": "electron-vite dev",
     "terminal:build": "electron-vite build",
     "terminal:preview": "electron-vite preview"

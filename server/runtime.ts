@@ -1,7 +1,22 @@
-import { checkCreatedFile } from './file-evidence.ts';
 import crypto from 'node:crypto';
-import { canAcquireWorkspaceMutationLease, canWriteWithWorkspaceLease, dependencyResultContext, evaluateTaskDependencies, getDispatchWaitReason, getRetryBudget, normalizeWorkspaceLockPath, isHelperCrossCheckTitle, isCoordinatorSynthesisTitle, normalizeCoordinatorPlan, recoverInterruptedWork, validateCoordinatorDelegation, validateTaskDependencies, visibleAgentMessages } from './collaboration.ts';
+import { canAcquireWorkspaceMutationLease, canWriteWithWorkspaceLease, dependencyResultContext, evaluateTaskDependencies, getDispatchWaitReason, getRetryBudget, getObjectiveStatus, normalizeWorkspaceLockPath, isHelperCrossCheckTitle, isCoordinatorSynthesisTitle, normalizeCoordinatorPlan, recoverInterruptedWork, validateCoordinatorDelegation, validateTaskDependencies, visibleAgentMessages } from './collaboration.ts';
 import { store } from './store.ts';
+import {
+  completionInstructions,
+  currentTaskId,
+  isSuperseded,
+  createEvidence,
+  evaluateCompletion,
+  filesUnderReview,
+  planFixCycle,
+  recordCommand,
+  recordFileWrite,
+  recordFileCreation,
+  recordInspection,
+  recordToolError,
+  summarizeEvidence,
+  type VerificationFailure,
+} from './completion-evidence.ts';
 import { getSecret } from './vault.ts';
 import { runAgentCompletionCall, runAudioTranscriptionCall, type ProviderMessagePart } from './providers.ts';
 import { prepareProjectMedia, prepareVideoFile } from './media-perception.ts';
@@ -17,6 +32,7 @@ import {
   runAgentSkillScript,
 } from './skills.ts';
 import { calculateUsageCost, classifyAgentActionSafety } from '../src/shared/logic.ts';
+import { isAgentCommandAllowed, isAgentToolAllowed } from '../src/shared/agent-role-permissions.ts';
 import type { AgentInstance, AgentRole, ModelRecord, TaskRecord } from '../src/shared/types.ts';
 import {
   installProjectDependencies,
@@ -24,6 +40,7 @@ import {
   readProjectFile,
   runProjectCommand,
   writeProjectFile,
+  createProjectFile,
 } from './project-executor.ts';
 
 const instructions: Record<AgentRole, string> = {
@@ -43,6 +60,8 @@ const instructions: Record<AgentRole, string> = {
     'You are the objective Coordinator. You own the execution plan, not the implementation. Review the supplied plan, delegate independent work to specialist agents using delegate_task, set task dependencies where needed, and for every non-trivial objective delegate at least one independent research, review or test cross-check through the Helper pool using useHelperPool=true. Helpers are separate task executions, not just model failover. Share important findings through send_message. After all work has been delegated, call finalize_objective exactly once to create the final synthesis task. Do not claim delegated work is complete until get_task_results confirms it.',
 };
 
+type AgentTurnResult = Awaited<ReturnType<typeof runAgentCompletionCall>> & { verificationFailure?: VerificationFailure };
+
 type RuntimeMessage = { role: 'system' | 'user' | 'assistant'; content: string | ProviderMessagePart[] };
 
 function parseToolRequest(
@@ -50,7 +69,7 @@ function parseToolRequest(
 ): {
   name: string;
   path?: string;
-  content?: string; overwrite?: boolean;
+  content?: string;
   command?: string;
   skill?: string;
   url?: string;
@@ -65,6 +84,9 @@ function parseToolRequest(
   useHelperPool?: boolean;
   messageKind?: 'finding' | 'question' | 'answer' | 'status';
   toAgentId?: string | null;
+  messageId?: string;
+  usageNote?: string;
+  toTaskId?: string;
 } | null {
   try {
     const candidate = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
@@ -121,8 +143,8 @@ function parseToolRequest(
         path: typeof value.path === 'string' ? value.path : '',
       };
     }
-    if (value.name === 'write_file' && typeof value.path === 'string' && typeof value.content === 'string') {
-      return { name: value.name, path: value.path, content: value.content, overwrite: value.overwrite === true };
+    if ((value.name === 'write_file' || value.name === 'create_file') && typeof value.path === 'string' && typeof value.content === 'string') {
+      return { name: value.name, path: value.path, content: value.content };
     }
     if (value.name === 'run_command' && typeof value.command === 'string') {
       return { name: value.name, command: value.command };
@@ -139,6 +161,12 @@ function parseToolRequest(
           ? value.dependsOnTaskIds.filter((id): id is string => typeof id === 'string').slice(0, 20) : [],
         useHelperPool: value.useHelperPool === true,
       };
+    }
+    if (value.name === 'ack_message' && typeof value.messageId === 'string' && value.messageId.trim() && typeof value.usageNote === 'string') {
+      return { name: value.name, messageId: value.messageId.trim().slice(0, 100), usageNote: value.usageNote.trim().slice(0, 1000) };
+    }
+    if (value.name === 'handoff_task' && typeof value.toAgentId === 'string' && typeof value.toTaskId === 'string' && typeof value.content === 'string') {
+      return { name: value.name, toAgentId: value.toAgentId.trim().slice(0, 100), toTaskId: value.toTaskId.trim().slice(0, 100), content: value.content.trim().slice(0, 12000) };
     }
     if (value.name === 'send_message' && typeof value.content === 'string') {
       const kinds = ['finding', 'question', 'answer', 'status'];
@@ -173,6 +201,7 @@ class AgentRuntime {
   private dispatchPaused = false;
   private pendingTerminalInstructions = new Map<string, Array<{ taskId: string; message: string }>>();
   private activeControllers = new Map<string, AbortController>();
+  private pauseRequested = new Set<string>();
 
   queueTerminalInstruction(agentId: string, message: string): { queued: boolean; agentName?: string; message?: string } {
     const agent = store.getState().agents.find((item) => item.id === agentId || item.name.toLowerCase() === agentId.toLowerCase() || item.role === agentId.toLowerCase());
@@ -205,6 +234,85 @@ class AgentRuntime {
     }
   }
 
+  private markTaskPaused(task: TaskRecord): void {
+    const now = new Date().toISOString();
+    task.status = 'paused'; task.lastError = null; task.completedAt = null; task.updatedAt = now;
+    store.releaseWorkspaceLocks(task.id);
+    const agent = store.getState().agents.find((item) => item.id === task.assignedAgentId);
+    if (agent) {
+      const history = agent.taskHistory.find((item) => item.taskId === task.id);
+      if (history) { history.status = 'paused'; history.endedAt = null; }
+      if (agent.currentTaskId === task.id) agent.currentTaskId = null;
+      if (agent.status !== 'retiring' && agent.status !== 'offline') agent.status = 'idle';
+      agent.lastAction = 'Paused: ' + task.title; agent.lastActivityAt = now; agent.updatedAt = now;
+    }
+    store.recordAgentLog({ agentId: agent?.id ?? 'system', taskId: task.id, kind: 'system', summary: 'Task paused: ' + task.title, content: 'Execution stopped by user. Resume to requeue the task.' });
+    store.recordActivity({ type: 'task.updated', summary: 'Paused task: ' + task.title, taskId: task.id, agentId: agent?.id ?? null });
+    store.commit();
+  }
+
+  private async waitForTasksToStop(ids: string[]): Promise<void> {
+    while (ids.some((id) => this.active.has(id))) await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+
+  async pauseTask(id: string): Promise<{ updated: boolean; message: string }> {
+    const task = store.getState().tasks.find((item) => item.id === id);
+    if (!task) return { updated: false, message: 'Task not found.' };
+    if (task.status === 'paused') return { updated: true, message: 'Task is already paused.' };
+    if (task.status === 'queued') { this.markTaskPaused(task); return { updated: true, message: 'Queued task paused.' }; }
+    if (task.status !== 'in-progress') return { updated: false, message: 'Only queued or running tasks can be paused.' };
+    this.pauseRequested.add(id);
+    const controller = this.activeControllers.get(id);
+    if (controller) controller.abort();
+    else if (!this.active.has(id)) { this.pauseRequested.delete(id); this.markTaskPaused(task); return { updated: true, message: 'Task paused before execution began.' }; }
+    store.recordActivity({ type: 'task.updated', severity: 'warning', summary: 'Immediate pause requested: ' + task.title, taskId: id, agentId: task.assignedAgentId }); store.commit();
+    await this.waitForTasksToStop([id]);
+    const statusAfterStop = store.getState().tasks.find((item) => item.id === id)?.status;
+    return { updated: statusAfterStop === 'paused', message: statusAfterStop === 'paused' ? 'Execution stopped and task paused.' : 'Task state changed before pause completed.' };
+  }
+
+  async pauseAllTasks(): Promise<{ paused: number; interrupted: number }> {
+    this.dispatchPaused = true;
+    const state = store.getState();
+    const queued = state.tasks.filter((task) => task.status === 'queued');
+    const running = state.tasks.filter((task) => task.status === 'in-progress');
+    for (const task of queued) this.markTaskPaused(task);
+    for (const task of running) { this.pauseRequested.add(task.id); this.activeControllers.get(task.id)?.abort(); }
+    store.recordActivity({ type: 'config.updated', summary: 'All tasks paused; active executions interrupted' }); store.commit();
+    await this.waitForTasksToStop(running.filter((task) => this.active.has(task.id)).map((task) => task.id));
+    for (const task of running) if (task.status === 'in-progress' && !this.active.has(task.id)) { this.pauseRequested.delete(task.id); this.markTaskPaused(task); }
+    return { paused: queued.length + running.filter((task) => task.status === 'paused').length, interrupted: running.length };
+  }
+
+  resumeTask(id: string): { updated: boolean; message: string } {
+    const state = store.getState(); const task = state.tasks.find((item) => item.id === id);
+    if (!task) return { updated: false, message: 'Task not found.' };
+    if (task.status !== 'paused') return { updated: false, message: 'Task is not paused.' };
+    const now = new Date().toISOString(); task.status = 'queued'; task.updatedAt = now; task.lastError = null;
+    const agent = state.agents.find((item) => item.id === task.assignedAgentId);
+    if (agent) { const h = agent.taskHistory.find((item) => item.taskId === id); if (h) { h.status = 'queued'; h.endedAt = null; } if (agent.currentTaskId === id) agent.currentTaskId = null; if (!['offline','retiring'].includes(agent.status)) agent.status = 'idle'; agent.updatedAt = now; }
+    store.recordActivity({ type: 'task.updated', summary: 'Resumed task: ' + task.title, taskId: id, agentId: task.assignedAgentId }); store.commit();
+    if (!this.dispatchPaused) void this.tick(); return { updated: true, message: 'Task requeued.' };
+  }
+
+  async resumeAllTasks(): Promise<{ resumed: number }> {
+    const paused = store.getState().tasks.filter((task) => task.status === 'paused');
+    for (const task of paused) this.resumeTask(task.id);
+    this.resumeDispatch(); return { resumed: paused.length };
+  }
+
+  async deleteAllTasks(): Promise<{ deleted: number }> {
+    await this.pauseAllTasks(); const state = store.getState(); const ids = new Set(state.tasks.map((task) => task.id)); const deleted = state.tasks.length;
+    state.tasks = []; state.workspaceLocks = state.workspaceLocks.filter((lock) => !lock.taskId || !ids.has(lock.taskId));
+    state.pendingApprovals = state.pendingApprovals.filter((item) => !item.taskId || !ids.has(item.taskId));
+    for (const agent of state.agents) { agent.taskHistory = agent.taskHistory.filter((item) => !ids.has(item.taskId)); if (agent.currentTaskId && ids.has(agent.currentTaskId)) agent.currentTaskId = null; if (!['offline','retiring'].includes(agent.status)) agent.status = 'idle'; agent.updatedAt = new Date().toISOString(); }
+    store.recordActivity({ type: 'config.updated', severity: 'warning', summary: 'All task records deleted', detail: deleted + ' task record(s) removed after active execution stopped.' }); store.commit(); this.resumeDispatch(); return { deleted };
+  }
+
+  resetRuntimeActivity(): { cleared: number } {
+    const state = store.getState(); const cleared = state.activity.length + state.agentLogs.length + state.agentMessages.length;
+    state.activity = []; state.agentLogs = []; state.agentMessages = []; this.pendingTerminalInstructions.clear(); store.commit(); return { cleared };
+  }
   pauseDispatch(): void {
     this.dispatchPaused = true;
     store.recordActivity({ type: 'config.updated', summary: 'Queued-task dispatch paused from Agentic Terminal' });
@@ -391,10 +499,13 @@ class AgentRuntime {
 
   private buildCollaborationContext(task: TaskRecord): string {
     const state = store.getState();
-    const relatedMessages = visibleAgentMessages(state.agentMessages, task.objectiveId, task.assignedAgentId ?? '', 15);
+    const recipientAgentId = task.assignedAgentId ?? '';
+    const relatedMessages = visibleAgentMessages(state.agentMessages, task.objectiveId, recipientAgentId, 15, task.id);
+    const deliveredCount = store.markAgentMessagesDelivered(relatedMessages.map((message) => message.id), recipientAgentId, task.id);
+    if (deliveredCount > 0) store.commit();
     const dependencyText = dependencyResultContext(state.tasks, task);
     const messageText = relatedMessages.length
-      ? relatedMessages.map((message) => '- ' + message.kind + ' from ' + message.fromAgentId + ': ' + message.content.slice(0, 1000)).join('\n').slice(0, 8000)
+      ? relatedMessages.map((message) => '- ' + message.kind + ' from ' + message.fromAgentId + ' [' + (message.deliveryStatus ?? 'pending') + ']: ' + message.content.slice(0, 1000)).join('\n').slice(0, 8000)
       : 'None';
     return '\n\nSHARED COLLABORATION CONTEXT\nDependency results:\n' + dependencyText + '\n\nShared agent messages:\n' + messageText;
   }
@@ -410,7 +521,9 @@ class AgentRuntime {
     allowLoopback: boolean;
     timeoutMs: number;
     signal?: AbortSignal;
-  }): Promise<Awaited<ReturnType<typeof runAgentCompletionCall>>> {
+  }): Promise<AgentTurnResult> {
+    const completionRole = params.task.requiredRole ?? params.role;
+    const evidence = params.task.evidence ?? (params.task.evidence = createEvidence());
     const canUseTools = ['developer', 'tester', 'debugger', 'reviewer'].includes(params.role);
     const canCoordinate = params.role === 'coordinator';
     const canUseCollaboration = true;
@@ -422,14 +535,15 @@ class AgentRuntime {
         role: 'system',
         content:
           instructions[params.role] +
+          completionInstructions(completionRole) +
           (canUseTools
-            ? '\n\nYou have a scoped project workspace tool interface. When an actual file or command operation is needed, respond with ONLY one JSON object: {"type":"tool","name":"list_files","path":""}, {"type":"tool","name":"read_file","path":"relative/path"}, {"type":"tool","name":"write_file","path":"relative/path","content":"complete file contents"} (add "overwrite":true only to replace a file you have read), or {"type":"tool","name":"run_command","command":"project-build"}. Approved command IDs are node-version, npm-version, project-build, project-lint, install-dependencies, git-status, git-diff. For manifest-aware setup, request {"type":"tool","name":"install_dependencies"}; it detects supported package manifests and installs dependencies only when the dependency-install permission is enabled. Paths are relative to the configured project root. Never use absolute paths, parent traversal, secrets, .env files, or hidden credential stores. Tool calls are executed under the user\'s project permissions and approval policy. After receiving a tool result, continue with the next tool call or return a concise final answer. Do not claim an operation succeeded unless its tool result confirms success. Limit changes to files required by the task; inspect before editing and verify after editing.'
+            ? '\n\nYou have a scoped project workspace tool interface. When an actual file or command operation is needed, respond with ONLY one JSON object: {"type":"tool","name":"list_files","path":""}, {"type":"tool","name":"read_file","path":"relative/path"}, {"type":"tool","name":"create_file","path":"relative/path","content":"complete new file contents (never overwrites)"}, {"type":"tool","name":"write_file","path":"relative/path","content":"complete replacement contents"}, or {"type":"tool","name":"run_command","command":"project-build"}. Approved command IDs are node-version, npm-version, project-build, project-lint, install-dependencies, git-status, git-diff, project-test. For manifest-aware setup, request {"type":"tool","name":"install_dependencies"}; it detects supported package manifests and installs dependencies only when the dependency-install permission is enabled. Paths are relative to the configured project root. Never use absolute paths, parent traversal, secrets, .env files, or hidden credential stores. Tool calls are executed under the user\'s project permissions and approval policy. After receiving a tool result, continue with the next tool call or return a concise final answer. Do not claim an operation succeeded unless its tool result confirms success. Limit changes to files required by the task; inspect before editing and verify after editing.'
             : '') +
           (canUseTools
             ? '\n\nAgentic artifact workspace: use .agentic/artifacts/ for durable task deliverables such as reports, plans, generated diagrams, and final handoff files; use .agentic/scratch/ only for temporary experiments; use .agentic/handoffs/ for concise cross-agent handoff notes. The .agentic directory is ignored by Git by default. Do not change that ignore rule or force-add artifacts unless the user explicitly asks. Do not place ordinary project source files in artifacts; edit the real source tree for implementation work. Browse existing artifacts with list_files and read_file before creating or replacing one. Keep outputs task-specific and avoid overwriting unrelated artifacts.'
             : '') +
           (canUseCollaboration
-            ? '\n\nCollaboration tools: {"type":"tool","name":"send_message","kind":"finding|question|answer|status","content":"...","toAgentId":null} shares durable findings; {"type":"tool","name":"get_task_results"} reads objective task status and results; {"type":"tool","name":"list_messages"} reads messages. The Coordinator alone may delegate with {"type":"tool","name":"delegate_task","title":"...","description":"...","requiredRole":"researcher|developer|reviewer|tester|debugger|architect","dependsOnTaskIds":[],"useHelperPool":true}. After delegating all work, call {"type":"tool","name":"finalize_objective"} exactly once to queue the final Coordinator synthesis task. Delegated tasks execute independently. Do not duplicate work already delegated; inspect results before finalizing.'
+            ? '\n\nCollaboration tools: {"type":"tool","name":"send_message","kind":"finding|question|answer|status","content":"...","toAgentId":null} shares durable findings; {"type":"tool","name":"get_task_results"} reads objective task status and results; {"type":"tool","name":"list_messages"} reads messages; {"type":"tool","name":"handoff_task","toAgentId":"agent-id","toTaskId":"task-id","content":"specific findings, decisions and next steps"} creates a task-scoped handoff only to the agent assigned to that task. Unacknowledged direct messages and handoffs are redelivered on each recipient turn until acknowledged. After receiving and applying a message, use {"type":"tool","name":"ack_message","messageId":"msg_...","usageNote":"Explain concretely how the finding changed your implementation or decision (at least 12 characters)."}. Acknowledgement records the recipient-supplied usage note; it is an audit assertion, not independent proof. The Coordinator alone may delegate with {"type":"tool","name":"delegate_task","title":"...","description":"...","requiredRole":"researcher|developer|reviewer|tester|debugger|architect","dependsOnTaskIds":[],"useHelperPool":true}. After delegating all work, call {"type":"tool","name":"finalize_objective"} exactly once to queue the final Coordinator synthesis task. Delegated tasks execute independently. Do not duplicate work already delegated; inspect results before finalizing.'
             : '') +
           (params.role === 'coordinator' && params.task.title.startsWith('Synthesize objective results:')
             ? '\n\nThis is the final synthesis task. Do not delegate or create more tasks. Read all task results and shared messages, resolve contradictions, and produce the complete integrated deliverable.'
@@ -498,7 +612,9 @@ class AgentRuntime {
     let cachedTokens = last.cachedTokens;
 
     let coordinationNudgeSent = false;
-    for (let step = 0; step < 40; step++) {
+    let verificationNudgeSent = false;
+    let toolSteps = 0;
+    for (;;) {
       if (params.signal?.aborted) return { ...last, ok: false, text: null, error: 'Cancelled by user.', inputTokens, outputTokens, cachedTokens };
       const request = parseToolRequest(last.text);
       if (!request) {
@@ -537,12 +653,64 @@ class AgentRuntime {
         if (initialCoordinator && (!synthesisQueued || delegationError)) {
           return { ...last, ok: false, text: null, error: delegationError ?? 'Coordinator returned without queuing final synthesis.', inputTokens, outputTokens, cachedTokens };
         }
-        return { ...last, inputTokens, outputTokens, cachedTokens };
+        const failure = evaluateCompletion(completionRole, evidence, last.text, filesUnderReview(store.getState().tasks, params.task), verificationNudgeSent, params.task);
+        if (!failure) return { ...last, inputTokens, outputTokens, cachedTokens };
+        if (failure.kind === 'rejected' || verificationNudgeSent) {
+          return { ...last, verificationFailure: failure, inputTokens, outputTokens, cachedTokens };
+        }
+        verificationNudgeSent = true;
+        messages.push({ role: 'assistant', content: last.text });
+        messages.push({ role: 'user', content: 'The task cannot be marked complete: ' + failure.reason + ' Use the tools to do the missing work, then give your final result. If you cannot, say why.' });
+        this.applyPendingTerminalInstructions(params.agent.id, messages);
+        last = await think({
+          provider: params.provider, apiKey: params.apiKey, baseUrl: params.baseUrl,
+          modelId: params.modelId, messages, allowLoopback: params.allowLoopback, timeoutMs: params.timeoutMs, signal: params.signal,
+        });
+        inputTokens += last.inputTokens;
+        outputTokens += last.outputTokens;
+        cachedTokens += last.cachedTokens;
+        if (!last.ok || !last.text) return { ...last, inputTokens, outputTokens, cachedTokens };
+        continue;
       }
+      if (toolSteps >= 40) break;
+      toolSteps += 1;
       messages.push({ role: 'assistant', content: last.text });
       let toolResult: unknown;
+      const toolPath = ['create_file', 'write_file', 'read_file', 'list_files'].includes(request.name)
+        ? normalizeWorkspaceLockPath(request.path ?? '') ?? (request.path ?? '')
+        : '';
+      const toolAction = ({
+        create_file: 'Creating file',
+        write_file: 'Writing file',
+        read_file: 'Reading file',
+        list_files: 'Listing files',
+        run_command: 'Running approved command',
+        send_message: 'Sending a message',
+        delegate_task: 'Delegating task',
+        handoff_task: 'Handing off task',
+        web_search: 'Searching the web',
+        open_web: 'Opening a web page',
+        inspect_media: 'Inspecting media',
+        watch_video: 'Analyzing video',
+        get_task_results: 'Retrieving task results',
+        list_messages: 'Checking team messages',
+      } as Record<string, string>)[request.name] ?? ('Running ' + request.name.replace(/_/g, ' '));
+      const actionLabel = toolPath ? toolAction + ': ' + toolPath : toolAction;
+      const actionStartedAt = new Date().toISOString();
+      params.agent.lastAction = actionLabel;
+      params.agent.lastActivityAt = actionStartedAt;
+      params.agent.updatedAt = actionStartedAt;
+      store.recordAgentLog({
+        agentId: params.agent.id,
+        taskId: params.task.id,
+        kind: 'tool',
+        summary: 'Started: ' + actionLabel,
+      });
+      store.commit();
 
       try {
+        if (!isAgentToolAllowed(params.role, request.name)) throw new Error(`Role "${params.role}" is not authorized to use tool "${request.name}".`);
+        if (request.name === 'run_command' && !isAgentCommandAllowed(params.role, request.command ?? '')) throw new Error(`Role "${params.role}" is not authorized to run command "${request.command ?? ''}".`);
         if (
           ![
             'inspect_media',
@@ -556,13 +724,13 @@ class AgentRuntime {
             'install_dependencies',
             'install_skill_dependencies',
           ].includes(request.name) &&
-          !canUseTools && !['send_message', 'get_task_results', 'list_messages'].includes(request.name) &&
+          !canUseTools && !['send_message', 'get_task_results', 'list_messages', 'ack_message', 'handoff_task'].includes(request.name) &&
           !(canCoordinate && ['delegate_task', 'finalize_objective'].includes(request.name))
         ) {
           throw new Error('This agent role is not authorized to use project editing, installation or command tools.');
         }
 
-        const internalCollaborationTool = ['delegate_task', 'send_message', 'get_task_results', 'list_messages', 'finalize_objective'].includes(request.name);
+        const internalCollaborationTool = ['delegate_task', 'send_message', 'get_task_results', 'list_messages', 'ack_message', 'handoff_task', 'finalize_objective'].includes(request.name);
         const permissions = store.getState().settings.projectPermissions;
         const safety = internalCollaborationTool
           ? { permitted: true, requiresApproval: false, actionType: 'read_file' as const, summary: 'Internal collaboration operation', target: 'Agentic shared state', destructive: false, reason: 'Internal orchestration operation.', blockedReason: null }
@@ -652,7 +820,7 @@ class AgentRuntime {
           } else {
             const objectiveTasks = state.tasks.filter((item) => item.objectiveId === params.task.objectiveId);
             if (objectiveTasks.length >= 100) throw new Error('Objective task limit reached (100).');
-            const dependencies = request.dependsOnTaskIds ?? [];
+            const dependencies = [...new Set((request.dependsOnTaskIds ?? []).map((id) => currentTaskId(state.tasks, id)))];
           const dependencyValidation = validateTaskDependencies(state.tasks, params.task.objectiveId, null, dependencies);
           if (!dependencyValidation.valid) throw new Error(dependencyValidation.error ?? 'Invalid task dependencies.');
           const now = new Date().toISOString();
@@ -705,18 +873,36 @@ class AgentRuntime {
           store.recordAgentLog({ agentId: params.agent.id, taskId: params.task.id, kind: 'message', summary: 'Shared ' + message.kind, content: message.content });
           store.commit();
           toolResult = { message };
+        } else if (request.name === 'handoff_task') {
+          const state = store.getState();
+          const recipient = state.agents.find((item) => item.id === request.toAgentId);
+          const targetTask = state.tasks.find((item) => item.id === request.toTaskId && item.objectiveId === params.task.objectiveId);
+          if (!recipient || !targetTask || targetTask.assignedAgentId !== recipient.id || recipient.id === params.agent.id) {
+            throw new Error('A handoff must target an existing task in this objective assigned to another agent.');
+          }
+          const message = store.recordAgentMessage({ objectiveId: params.task.objectiveId, taskId: params.task.id, toTaskId: targetTask.id, fromAgentId: params.agent.id, toAgentId: recipient.id, kind: 'handoff', content: request.content ?? '' });
+          store.recordAgentLog({ agentId: params.agent.id, taskId: params.task.id, kind: 'message', summary: 'Handed off findings to ' + recipient.name, content: message.content });
+          store.commit();
+          toolResult = { message, recipientTask: targetTask.id };
         } else if (request.name === 'get_task_results') {
           const state = store.getState();
           toolResult = state.tasks.filter((item) => item.objectiveId === params.task.objectiveId).map((item) => ({
             id: item.id, title: item.title, status: item.status, requiredRole: item.requiredRole,
             result: item.result ?? null, lastError: item.lastError,
+            evidence: item.evidence ? { changedFiles: item.evidence.files.filter((file) => file.beforeHash !== file.afterHash && !file.path.toLowerCase().startsWith('.agentic/')).map((file) => file.path), createdFiles: item.evidence.createdFiles ?? [], commands: item.evidence.commands.map((command) => ({ command: command.command, exitCode: command.exitCode })) } : null,
           }));
+          recordInspection(evidence, 'task-results');
         } else if (request.name === 'list_messages') {
           const state = store.getState();
-          toolResult = state.agentMessages.filter((message) =>
-            message.objectiveId === params.task.objectiveId &&
-            (!message.toAgentId || message.toAgentId === params.agent.id || message.fromAgentId === params.agent.id)
-          ).slice(0, 100);
+          const messages = visibleAgentMessages(state.agentMessages, params.task.objectiveId, params.agent.id, 100, params.task.id);
+          const deliveredCount = store.markAgentMessagesDelivered(messages.map((message) => message.id), params.agent.id, params.task.id);
+          if (deliveredCount > 0) store.commit();
+          toolResult = messages;
+        } else if (request.name === 'ack_message') {
+          const messageId = request.messageId ?? '';
+          if (!store.acknowledgeAgentMessage(messageId, params.agent.id, request.usageNote ?? '', params.task.id)) throw new Error('Message must have been delivered to this agent and acknowledgement must include a concrete usage note of at least 12 characters.');
+          store.commit();
+          toolResult = { acknowledged: true, messageId };
         } else if (request.name === 'list_skills') toolResult = await listAgentSkills();
         else if (request.name === 'read_skill') toolResult = await readAgentSkill(request.skill ?? '');
         else if (request.name === 'install_skill_dependencies') {
@@ -979,8 +1165,11 @@ class AgentRuntime {
             ],
           });
         } else if (request.name === 'list_files') toolResult = await listProjectFiles(request.path ?? '');
-        else if (request.name === 'read_file') toolResult = await readProjectFile(request.path ?? '');
-        else if (request.name === 'write_file') {
+        else if (request.name === 'read_file') {
+          toolResult = await readProjectFile(request.path ?? '');
+          recordInspection(evidence, normalizeWorkspaceLockPath(request.path ?? '') ?? request.path ?? '');
+        }
+        else if (request.name === 'write_file' || request.name === 'create_file') {
           const rawPath = request.path ?? '';
           const lockPath = normalizeWorkspaceLockPath(rawPath);
           if (!lockPath) throw new Error('File lock rejected an unsafe or non-relative path.');
@@ -994,7 +1183,13 @@ class AgentRuntime {
             throw new Error(`File is currently locked by agent ${owner?.agentId ?? 'unknown'} for task ${owner?.taskId ?? 'unknown'}.`);
           }
           store.commit();
-          toolResult = await writeProjectFile(rawPath, request.content ?? '', { overwrite: request.overwrite });
+          const written = request.name === 'create_file'
+            ? await createProjectFile(rawPath, request.content ?? '')
+            : await writeProjectFile(rawPath, request.content ?? '');
+          recordFileWrite(evidence, lockPath, written.beforeHash, written.afterHash);
+          if (request.name === 'create_file' && 'absolutePath' in written && typeof written.absolutePath === 'string') recordFileCreation(evidence, lockPath, written.absolutePath, written.bytes, written.afterHash);
+          store.commit();
+          toolResult = written;
           if (rawPath.replace(/\\/g, '/').startsWith('.agentic/artifacts/')) {
             store.recordActivity({
               type: 'agent.logged',
@@ -1007,6 +1202,11 @@ class AgentRuntime {
           }
         } else if (request.name === 'run_command') {
           if (['project-build', 'project-lint', 'project-test', 'install-dependencies'].includes(request.command ?? '')) {
+            const waitUntil = Date.now() + 120_000;
+            while (!canAcquireWorkspaceMutationLease(store.getState().workspaceLocks, params.task.id) && Date.now() < waitUntil && !params.signal?.aborted) {
+              await new Promise((resolve) => setTimeout(resolve, 500));
+            }
+            if (params.signal?.aborted) throw new Error('Cancelled by user.');
             this.acquireWorkspaceMutationLease(params.task, params.agent);
           } else {
             if (!canWriteWithWorkspaceLease(store.getState().workspaceLocks, params.task.id)) {
@@ -1014,19 +1214,35 @@ class AgentRuntime {
               throw new Error('Command blocked while task ' + (globalLease?.taskId ?? 'another task') + ' holds the workspace mutation lease.');
             }
           }
-          toolResult = await runProjectCommand(request.command ?? '');
+          const outcome = await runProjectCommand(request.command ?? '');
+          recordCommand(evidence, outcome.command, outcome.exitCode, outcome.stdout + '\n' + outcome.stderr);
+          if (outcome.command === 'git-diff' && outcome.exitCode === 0 && outcome.stdout.trim()) recordInspection(evidence, 'git-diff');
+          toolResult = outcome;
         } else {
           toolResult = { error: 'Unknown tool.' };
         }
       } catch (error) {
-        toolResult = { error: error instanceof Error ? error.message : 'Project tool failed.' };
+        const message = error instanceof Error ? error.message : 'Project tool failed.';
+        const target = ['write_file', 'create_file'].includes(request.name) ? normalizeWorkspaceLockPath(request.path ?? '') ?? request.path ?? '' : request.path ?? request.command ?? '';
+        recordToolError(evidence, request.name, target, message);
+        toolResult = { error: message };
       }
 
-      const target = request as { path?: string; command?: string; query?: string; url?: string };
+      const resultRecord = toolResult && typeof toolResult === 'object' ? toolResult as Record<string, unknown> : {};
+      const toolError = typeof resultRecord.error === 'string' ? resultRecord.error : null;
+      const toolFinishedAt = new Date().toISOString();
+      params.agent.lastAction = toolError ? 'Blocked or failed: ' + actionLabel : 'Finished: ' + actionLabel;
+      params.agent.lastActivityAt = toolFinishedAt;
+      params.agent.updatedAt = toolFinishedAt;
+      const completionDetail = request.name === 'create_file' && typeof resultRecord.absolutePath === 'string'
+        ? 'Created ' + resultRecord.absolutePath + (typeof resultRecord.bytes === 'number' ? ' (' + resultRecord.bytes + ' bytes).' : '.')
+        : toolError ? toolError.slice(0, 1000) : 'Tool completed successfully.';
       store.recordAgentLog({
-        agentId: params.agent.id, taskId: params.task.id, kind: 'tool',
-        summary: request.name + ' ' + (target.path || target.command || target.query || target.url || ''),
-        content: JSON.stringify(toolResult).slice(0, 2000),
+        agentId: params.agent.id,
+        taskId: params.task.id,
+        kind: toolError ? 'error' : 'tool',
+        summary: (toolError ? 'Failed: ' : 'Finished: ') + actionLabel,
+        content: toolError ? completionDetail : completionDetail + '\n' + JSON.stringify(toolResult ?? '').slice(0, 2000),
       });
       store.commit();
 
@@ -1068,7 +1284,7 @@ class AgentRuntime {
     }
     return {
       ...last,
-      text: 'Execution stopped after reaching the 40-step tool limit. Last model response: ' + (last.text ?? ''),
+      verificationFailure: { kind: 'missing', reason: 'Execution stopped at the 40-step tool limit without a final result.' },
       inputTokens,
       outputTokens,
       cachedTokens,
@@ -1213,6 +1429,9 @@ class AgentRuntime {
       primaryTasks = [fallbackTask];
       store.recordActivity({ type: 'task.created', summary: 'Coordinator fallback created a specialist analysis task', taskId: id, agentId: agent.id });
     }
+    for (const helper of children.filter((item) => item.useHelperPool)) {
+      helper.dependsOnTaskIds = [...new Set([...helper.dependsOnTaskIds, ...primaryTasks.map((item) => item.id)])];
+    }
     if (primaryTasks.length >= 2 && !children.some((item) => item.useHelperPool)) {
       const id = 'tsk_' + crypto.randomUUID().slice(0, 10);
       const helper: TaskRecord = {
@@ -1339,7 +1558,11 @@ class AgentRuntime {
       return (this.activeByModel.get(model.id) ?? 0) < s.settings.runtime.maxInstancesPerModel &&
         (live.length < s.settings.runtime.maxInstancesPerModel || reusableIdle);
     };
-    const candidates = s.models.filter((model) => hasUsableCredential(model) && hasCapacity(model) && isModelEligibleForRole(model, role));
+    const eligibleModels = s.models.filter((model) => isModelEligibleForRole(model, role));
+    const helperPoolModels = eligibleModels.filter((model) => model.assignedRole === 'helper');
+    // A dedicated Helper-pool model must not silently be replaced by a model assigned to a specialist role.
+    const pool = helperFirst && helperPoolModels.length > 0 ? helperPoolModels : eligibleModels;
+    const candidates = pool.filter((model) => hasUsableCredential(model) && hasCapacity(model));
     const rank = (model: ModelRecord) => helperFirst
       ? model.assignedRole === 'helper' ? 0 : model.assignedRole === null ? 1 : model.assignedRole === role ? 2 : model.preferredRoles.includes(role) ? 3 : 4
       : model.assignedRole === role ? 0 : model.preferredRoles.includes(role) ? 1 : model.assignedRole === 'helper' ? 2 : model.assignedRole === null ? 3 : 4;
@@ -1439,11 +1662,11 @@ class AgentRuntime {
         }
         continue;
       }
-      let agent = t.assignedAgentId
+      let agent = !t.useHelperPool && t.assignedAgentId
         ? s.agents.find((a) => a.id === t.assignedAgentId && a.status === 'idle' && !a.paused)
         : undefined;
       const role = t.requiredRole ?? agent?.role ?? 'developer';
-      let model = agent?.assignedModelId
+      let model = !t.useHelperPool && agent?.assignedModelId
         ? s.models.find((m) => m.id === agent!.assignedModelId && m.enabled && m.available && m.healthStatus !== 'unreachable' && (this.modelCooldownUntil.get(m.id) ?? 0) <= Date.now() && (this.credentialCooldownUntil.get(m.credentialId) ?? 0) <= Date.now() && (this.activeByCredential.get(m.credentialId) ?? 0) === 0)
         : undefined;
       model = model && isModelEligibleForRole(model, role) ? model : undefined;
@@ -1520,6 +1743,8 @@ class AgentRuntime {
     const s = store.getState();
     const now = new Date().toISOString();
     task.status = 'in-progress';
+    // Keep what was already observed when resuming work interrupted by a restart.
+    if (!task.lastError?.startsWith('Recovered after runtime restart')) task.evidence = createEvidence();
     task.assignedAgentId = agent.id;
     task.maxAttempts = getRetryBudget(s.settings.runtime.retryMaxAttempts);
     task.updatedAt = now;
@@ -1570,8 +1795,10 @@ class AgentRuntime {
     const failedCredentials = new Set<string>();
     const controller = new AbortController();
     this.activeControllers.set(task.id, controller);
+    if (this.pauseRequested.has(task.id)) controller.abort();
+    let rejection: VerificationFailure | null = null;
     // Skipped models do not count as attempts.
-    for (let turn = 0; attempts < maxAttempts && turn < models.length * maxAttempts; turn++) {
+    for (let turn = 0; attempts < maxAttempts && turn < models.length * maxAttempts && !controller.signal.aborted; turn++) {
       const restingUntil = models
         .filter((x) => !nonRetryableModels.has(x.id) && !failedCredentials.has(x.credentialId))
         .map((x) => Math.max(this.modelCooldownUntil.get(x.id) ?? 0, this.credentialCooldownUntil.get(x.credentialId) ?? 0));
@@ -1613,8 +1840,7 @@ class AgentRuntime {
       task.maxAttempts = maxAttempts;
       store.commit();
 
-      const turnStartedAt = Date.now();
-      let result = await this.executeAgentTurn({
+      const result = await this.executeAgentTurn({
         agent,
         provider: c.provider,
         apiKey: key,
@@ -1659,10 +1885,13 @@ class AgentRuntime {
         errorMessage: result.error,
       });
 
-      if (result.ok && result.text && !/^(Coordinate objective|Synthesize objective results):/.test(task.title)) {
-        const check = await checkCreatedFile(task.title + '\n' + task.description, store.getState().settings.projectRootPath, turnStartedAt);
-        if (check.error) result = { ...result, ok: false, text: null, error: check.error };
-        else if (check.evidence) result = { ...result, text: result.text + '\n\n' + check.evidence };
+      if (result.ok && result.verificationFailure) {
+        // The provider worked; the task did not. Do not penalise the model or retry on another one.
+        rejection = result.verificationFailure;
+        error = 'Completion not verified: ' + rejection.reason;
+        c.status = 'connected';
+        c.lastSuccessAt = new Date().toISOString();
+        break;
       }
 
       if (result.ok && result.text) {
@@ -1674,7 +1903,8 @@ class AgentRuntime {
         m.lastCheckedAt = end;
         m.lastError = null;
         task.status = 'completed';
-        task.result = result.text.slice(0, 20000);
+        const header = summarizeEvidence(task.requiredRole ?? agent.role, task.evidence ?? createEvidence());
+        task.result = ((header ? header + '\n\n' : '') + result.text).slice(0, 20000);
         task.lastError = null;
         task.inputTokens = result.inputTokens;
         task.outputTokens = result.outputTokens;
@@ -1723,8 +1953,8 @@ class AgentRuntime {
         });
         if (task.objectiveId) {
           const o = s.objectives.find((x) => x.id === task.objectiveId);
-          if (o && s.tasks.filter((x) => x.objectiveId === o.id).every((x) => x.status === 'completed')) {
-            o.status = 'completed';
+          if (o) {
+            o.status = getObjectiveStatus(s.tasks.filter((item) => item.objectiveId === o.id && !isSuperseded(item, s.tasks)));
             o.updatedAt = end;
           }
         }
@@ -1811,6 +2041,7 @@ class AgentRuntime {
     }
 
     const cancelled = controller.signal.aborted;
+    if (this.pauseRequested.has(task.id)) { this.pauseRequested.delete(task.id); this.markTaskPaused(task); this.activeControllers.delete(task.id); return; }
     if (cancelled) error = 'Cancelled by user.';
     const end = new Date().toISOString();
     store.releaseWorkspaceLocks(task.id);
@@ -1818,7 +2049,8 @@ class AgentRuntime {
     task.lastError = error;
     task.updatedAt = end;
     task.completedAt = end;
-    agent.status = cancelled ? 'idle' : 'blocked';
+    // An unverified result is the task's failure; the agent stays usable.
+    agent.status = cancelled || rejection ? 'idle' : 'blocked';
     agent.currentTaskId = null;
     agent.lastAction = (cancelled ? 'Cancelled: ' : 'Blocked: ') + task.title;
     agent.lastActivityAt = end;
@@ -1835,6 +2067,13 @@ class AgentRuntime {
       summary: cancelled ? 'Task cancellation confirmed: ' + task.title : 'Task failed: ' + task.title,
       content: error,
     });
+    if (task.objectiveId) {
+      const objective = s.objectives.find((item) => item.id === task.objectiveId);
+      if (objective) {
+        objective.status = getObjectiveStatus(s.tasks.filter((item) => item.objectiveId === objective.id));
+        objective.updatedAt = end;
+      }
+    }
     store.recordActivity({
       type: 'task.failed',
       severity: cancelled ? 'warning' : 'error',
@@ -1843,7 +2082,13 @@ class AgentRuntime {
       agentId: agent.id,
       taskId: task.id,
     });
-    if (task.objectiveId) {
+    const fixCycle = !cancelled && rejection?.kind === 'rejected'
+      ? planFixCycle(s.tasks, task, rejection.reason, () => 'tsk_' + crypto.randomUUID().slice(0, 10))
+      : null;
+    if (fixCycle) {
+      store.recordActivity({ type: 'task.created', severity: 'warning', summary: 'Queued "' + fixCycle.fix.title + '" and a re-check', detail: error, taskId: fixCycle.fix.id });
+    }
+    if (task.objectiveId && !fixCycle && !isSuperseded(task, s.tasks)) {
       const o = s.objectives.find((x) => x.id === task.objectiveId);
       if (o) {
         o.status = 'failed';

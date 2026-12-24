@@ -1,37 +1,43 @@
 import './style.css';
+import { describeStep, isNoise } from './steps.ts';
 import '@xterm/xterm/css/xterm.css';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { runSlashCommand } from './terminal-commands.ts';
-import type { AgentActivitySnapshot } from './terminal-activity.ts';
-import { describeStep, isNoise } from './steps.ts';
+import { parseAddressedTaskInput, parseDirectChatInput } from '../../shared/terminal-chat.ts';
+import { findFoxIncompatibleAssignments, type AgentActivitySnapshot } from './terminal-activity.ts';
 import { FOX, sprite, logo } from './pixels.ts';
 
 type Line = { at: number; kind: string; text: string; agent?: string; model?: string; name?: string; detail?: string };
-type Agent = NonNullable<AgentActivitySnapshot['agents']>[number] & { assignedModelId?: string | null; inputTokens?: number; outputTokens?: number };
+type Agent = NonNullable<AgentActivitySnapshot['agents']>[number] & { assignedModelId?: string | null; paused?: boolean; inputTokens?: number; outputTokens?: number };
 
 const bridge = window.agenticTerminal;
 const root = document.querySelector<HTMLDivElement>('#app')!;
 const local: Line[] = [];
 let snap: AgentActivitySnapshot & { onboardingCompleted?: boolean } = {};
-let lastFile = '', shellId = '', expanded = false, viewing = '', choice = 1, seen = '', done = -1, cheerUntil = 0;
+let cwd = '', lastFile = '', shellId = '', expanded = false, viewing = '', choice = 1, seen = '', done = -1, cheerUntil = 0;
 
 root.innerHTML = `<div id="bar"></div><div id="screen"><div id="stage"><div id="log" role="log"></div><div id="card" hidden></div></div>
 <aside><ul id="party" aria-label="Agents"></ul><div id="fox"></div></aside></div>
 <div id="dock"><div id="ask" role="alertdialog" aria-label="Approval request" hidden></div>
-<div id="prompt">&gt;<div class="field"><div id="echo" aria-hidden="true"></div><textarea id="input" aria-label="Task or command" spellcheck="false"></textarea></div></div>
+<div id="thinking" hidden><button id="thinking-toggle" type="button" aria-expanded="false" aria-controls="thinking-panel"><span id="thinking-label">Agent activity</span><span class="thinking-chevron" aria-hidden="true">▾</span></button><div id="thinking-panel" hidden></div></div>
+<div id="prompt"><span id="where"></span>&gt;<div class="field"><div id="echo" aria-hidden="true"></div><textarea id="input" aria-label="Task or command" spellcheck="false"></textarea></div></div>
 <div id="menu"></div></div>
 <div id="shell" hidden></div>
 <div id="title" hidden>${logo('AGENTIC')}${sprite(FOX, 144)}<p>PRESS ENTER</p></div>`;
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => root.querySelector<T>('#' + id)!;
 const input = $<HTMLTextAreaElement>('input'), log = $('log'), host = $('shell'), title = $('title');
+const thinkingToggle = $<HTMLButtonElement>('thinking-toggle'), thinkingLabel = $('thinking-label'), thinkingPanel = $('thinking-panel');
+let thinkingExpanded = false;
+thinkingToggle.addEventListener('click', () => { thinkingExpanded = !thinkingExpanded; thinkingToggle.setAttribute('aria-expanded', String(thinkingExpanded)); thinkingPanel.hidden = !thinkingExpanded; });
 
 const el = (tag: string, cls = '', text = '') => { const n = document.createElement(tag); n.className = cls; n.textContent = text; return n; };
 const clean = (v: string) => v.replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\x00-\x08\x0B-\x1F\x7F]/g, '');
 const agentList = () => (snap.agents ?? []).filter((a) => a.status !== 'retiring') as Agent[];
 const label = (a: Agent) => { const s = a.name.replace(/-[0-9a-f]{4,}$/, ''); return agentList().filter((o) => o.name.startsWith(s)).length > 1 ? a.name : s; };
 const isBusy = (a: Agent) => !['idle', 'offline'].includes(a.status);
+const isThinking = (a: Agent) => ['working', 'thinking', 'researching', 'testing'].includes(a.status);
 const pendingList = () => (snap.pendingApprovals ?? []).filter((a) => a.status === 'pending');
 
 function print(text: string, kind = 'note'): void {
@@ -48,7 +54,7 @@ function view(name: string): void {
 }
 
 async function submit(raw: string): Promise<void> {
-  if (raw === '/fox') return recap();
+  if (/^\/fox(?:\s|$)/i.test(raw)) return recap();
   if (raw === '/dashboard') {
     print('> ' + raw, 'user');
     try { const url = await bridge!.getDashboardUrl(); await bridge!.openExternal(url); print('Opened ' + url); }
@@ -59,15 +65,56 @@ async function submit(raw: string): Promise<void> {
   if (!bridge) return;
   viewing = '';
   if (!/^\/(approve|deny)/.test(raw)) print('> ' + raw, 'user');
-  const chat = /^(?:@(\S+)|\/team|\/chat\s+@?(\S+))\s+([\s\S]+)$/.exec(raw);
+  const directChat = parseDirectChatInput(raw);
+  const addressedTask = parseAddressedTaskInput(raw);
   try {
-    if (chat) {
+    if (directChat) {
       print('waiting for replies...');
-      const result = await bridge.request('/api/terminal/chat', 'POST', { agentId: chat[1] ?? chat[2] ?? 'team', message: chat[3] }) as { answers?: { agentId: string; agentName: string; model: string; answer: string; ok: boolean; error?: string }[] };
-      for (const a of result.answers ?? []) local.push({ at: Date.now(), kind: a.ok ? 'reply' : 'reply failed', agent: a.agentId, name: a.agentName, model: a.model, text: clean(a.ok ? a.answer : a.error ?? 'No answer.') });
+      const target = directChat.agentId === 'team' ? null : agentList()
+        .filter((item) => item.role === directChat.agentId && item.status !== 'offline' && item.status !== 'retiring' && item.assignedModelId)
+        .sort((a, b) => Number(a.status !== 'idle' || a.paused) - Number(b.status !== 'idle' || b.paused))[0];
+      if (directChat.agentId !== 'team' && !target) {
+        print('No agent is currently assigned to the ' + directChat.agentId + ' role.', 'error');
+        return;
+      }
+      const result = await bridge.request('/api/terminal/chat', 'POST', {
+        agentId: target?.id ?? 'team', role: directChat.agentId, message: directChat.message,
+      }) as { answers?: { agentId: string; agentName: string; role: string; model: string; answer: string; ok: boolean; error?: string }[] };
+      for (const a of result.answers ?? []) local.push({ at: Date.now(), kind: a.ok ? 'reply' : 'reply failed', agent: a.agentId, name: a.agentName + (a.role ? ' [' + a.role + ']' : ''), model: a.model, text: clean(a.ok ? a.answer : a.error ?? 'No answer.') });
       if (!result.answers?.length) print('No agent replied.', 'error');
       draw();
-    } else if (raw.startsWith('/') || raw.startsWith('@')) {
+    } else if (addressedTask) {
+      const target = addressedTask.target.toLowerCase();
+      const description = addressedTask.task;
+      if (target === 'team') {
+        await bridge.request('/api/objectives', 'POST', { title: description.slice(0, 180), description: description.slice(0, 3000) });
+        print('Objective created. The Coordinator will plan and delegate the work.');
+      } else {
+        const candidates = agentList().filter((item) => item.role === target);
+        const agent = candidates.find((item) => item.status === 'idle' && !item.paused && item.assignedModelId);
+        if (!agent) {
+          print('No idle agent is available for the ' + target + ' role. Check /agents or resume an agent assigned to that role.', 'error');
+        } else if (agent.role === 'coordinator') {
+          await bridge.request('/api/objectives', 'POST', {
+            title: description.slice(0, 180),
+            description: description.slice(0, 3000),
+            coordinatorAgentId: agent.id,
+          });
+          print('Objective assigned to ' + agent.name + '. The Coordinator will delegate implementation to the appropriate specialist roles.');
+        } else {
+          await bridge.request('/api/tasks', 'POST', {
+            title: description.slice(0, 160),
+            description: description.slice(0, 2000),
+            assignedAgentId: agent.id,
+            requiredRole: agent.role,
+            status: 'queued',
+          });
+          print('Task assigned to ' + agent.name + ' [' + agent.role + '].');
+        }
+      }
+    } else if (raw.startsWith('@')) {
+      print('Usage: @team <task> or @<role> <task>. Use /chat <role> <message> for a direct conversation.', 'error');
+    } else if (raw.startsWith('/')) {
       await runSlashCommand(raw, {
         bridge, startShell, getMainShellId: () => shellId,
         printLine: (value = '') => print(value),
@@ -76,15 +123,17 @@ async function submit(raw: string): Promise<void> {
         consumeAgentActivity: update,
       });
     } else {
-      const file = await bridge.request('/api/terminal/do', 'POST', { message: raw, last: lastFile }) as { handled: boolean; ok?: boolean; path?: string; note?: string; content?: string };
+      const file = await bridge.request('/api/terminal/do', 'POST', { message: raw, last: lastFile, cwd }) as { handled: boolean; ok?: boolean; path?: string; note?: string; content?: string; cwd?: string };
       if (file.handled) {
+        cwd = file.cwd ?? cwd;
+        $('where').textContent = cwd;
         print(file.note ?? '', file.ok ? 'note' : 'error');
         if (file.ok) lastFile = file.path ?? lastFile;
         if (file.content) { local.push({ at: Date.now(), kind: 'reply file', name: file.path, text: clean(file.content.slice(0, 20000)) }); draw(); }
         return;
       }
-      await bridge.request('/api/objectives', 'POST', { title: raw.slice(0, 180), description: raw.slice(0, 3000) });
-      print('The whole team takes the quest!');
+      await bridge.request('/api/objectives', 'POST', { title: raw.slice(0, 180), description: (cwd ? `Work inside the folder ${cwd}.\n` : '') + raw.slice(0, 2900) });
+      print('Objective created. The Coordinator will plan and delegate the work.');
     }
   } catch (error) { print(error instanceof Error ? error.message : String(error), 'error'); }
 }
@@ -94,7 +143,8 @@ const COMMANDS = ['/dashboard', '/fox', '/view', '/help', '/agents', '/status', 
 function suggestions(): string[] {
   const v = input.value;
   const names = agentList().map(label);
-  const all = v.startsWith('/view ') ? names.map((n) => '/view ' + n) : /^\/\S*$/.test(v) ? COMMANDS : /^@\S*$/.test(v) ? ['@team', ...agentList().map((a) => '@' + a.name)] : [];
+  const roles = ['team', 'architect', 'researcher', 'developer', 'reviewer', 'tester', 'debugger', 'coordinator'];
+  const all = v.startsWith('/view ') ? names.map((n) => '/view ' + n) : /^\/\S*$/.test(v) ? COMMANDS : /^@\S*$/.test(v) ? roles.map((role) => '@' + role) : [];
   return all.filter((item) => item.startsWith(v) && item !== v);
 }
 let picked = 0;
@@ -111,14 +161,14 @@ function echo(): void {
   $('menu').children[picked]?.scrollIntoView({ block: 'nearest' });
 }
 /* The fox watches the team: it flags what needs you and gives a recap when clicked. */
-const NOT_FOR_TASKS = /whisper|orpheus|guard|tts|speech/i;
+// Fox is a deterministic local status companion, not a model-backed agent.
 let petted = 0;
-const modelOf = (a: Agent) => { const m = ((snap.models ?? []) as { id?: string; name?: string; displayName?: string }[]).find((x) => x.id === a.assignedModelId); return m?.displayName ?? m?.name ?? ''; };
+const modelOf = (a: Agent) => { const m = (snap.models ?? []).find((x) => x.id === a.assignedModelId); return m?.displayName ?? ''; };
 function troubles() {
   const logs = (snap.agentLogs ?? []) as unknown as { agentId: string; summary: string; content: string | null; kind: string; timestamp: string }[];
   const recent = (ms: number) => logs.filter((l) => Date.now() - Date.parse(l.timestamp) < ms);
   return {
-    wrong: agentList().filter((a) => NOT_FOR_TASKS.test(modelOf(a))),
+    wrong: findFoxIncompatibleAssignments(agentList(), snap.models ?? []),
     limited: recent(60_000).some((l) => /rate limit|HTTP 429/i.test(l.summary + l.content)),
     failed: recent(600_000).filter((l) => l.summary.startsWith('Task failed')),
   };
@@ -138,11 +188,11 @@ function recap(): void {
   petted = Date.now() + 2500;
   const busy = agentList().filter(isBusy), waiting = pendingList(), t = troubles();
   print([
-    'FOX REPORT',
+    'FOX REPORT · LOCAL STATUS SUMMARY',
     busy.length ? 'Working: ' + busy.map(label).join(', ') : 'Nobody is working right now.',
     ...waiting.map((w) => `Waiting on you: ${w.agentName ?? 'agent'} wants to ${w.summary}`),
     ...t.failed.slice(0, 3).map((l) => l.summary.slice(0, 90)),
-    ...t.wrong.map((a) => `${label(a)} uses ${modelOf(a)}, which is not made for tasks. Change it in the dashboard.`),
+    ...t.wrong.map((a) => `${label(a)} is assigned ${modelOf(a)}, which is incompatible with its ${a.role ?? 'agent'} role. Reassign it to an eligible model.`),
     t.limited ? 'A model hit its rate limit in the last minute.' : '',
     !busy.length && !waiting.length ? 'Type a task, or @team to ask everyone.' : '',
   ].filter(Boolean).join('\n'), 'user');
@@ -219,25 +269,24 @@ function battle(lines: Line[]): HTMLElement[] {
     p.append(el('b', who?.role ?? '', who ? label(who) : ''), el('span', '', text));
     return p;
   };
-  // Thoughts and tool calls fold into one block directly under the agent doing the work.
+  // Thoughts and tool calls fold into one block under the agent doing the work.
   const fold = (l: Line) => {
     const id = l.agent ?? '';
     let group = open.get(id);
     if (!group) {
-      const box = document.createElement('details'), head = el('summary'), list = el('div');
-      const key = id + l.at;
+      const box = document.createElement('details'), head = el('summary'), list = el('div'), key = id + l.at;
       box.open = expanded || opened.has(key);
       box.ontoggle = () => { if (box.open) opened.add(key); else opened.delete(key); };
       box.append(head, list);
-      const who = agents.get(id), above = latest.get(id);
+      const above = latest.get(id);
       if (above) rows.splice(rows.indexOf(above) + 1, 0, box);
-      else { const intro = row('first', 'working', who); rows.push(intro, box); last = id; }
+      else { rows.push(row('first', 'working', agents.get(id)), box); last = id; }
       group = { list, head, thoughts: 0, tools: 0 };
       open.set(id, group);
     }
-    if (l.kind === 'thought') group.thoughts++; else group.tools++;
-    if (l.kind === 'thought') group.list.append(el('p', 'thought', plain(l.detail ?? l.text)));
+    if (l.kind === 'thought') { group.thoughts++; group.list.append(el('p', 'thought', plain(l.detail ?? l.text))); }
     else {
+      group.tools++;
       const step = describeStep(l.text, l.detail ?? '');
       group.list.append(el('p', 'step', step.title), ...step.lines.map((line) => el('p', 'result', line)));
     }
@@ -280,11 +329,84 @@ function draw(): void {
   const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
   set(log, expanded + lines.map((l) => l.at + l.text).join() + agents.map(label).join(), () => lines.length ? battle(lines) : [el('p', 'note', 'Your party is ready. Type a quest, or /help.')]);
 
+  // Render only observed runtime state: task status, agent logs and actual inter-agent messages.
+  const activeAgents = agents.filter(isThinking);
+  const completedLog = (snap.agentLogs ?? []).find((entry) => entry.summary.startsWith('Completed task:'));
+  const showDone = activeAgents.length === 0 && Date.now() < cheerUntil && Boolean(completedLog);
+  $('thinking').hidden = activeAgents.length === 0 && !showDone;
+  if (activeAgents.length) {
+    thinkingLabel.textContent = activeAgents.length === 1 ? 'Agent activity · ' + label(activeAgents[0]) : 'Agent activity · ' + activeAgents.length + ' agents working';
+    thinkingToggle.classList.add('is-thinking');
+    thinkingToggle.classList.remove('is-done');
+  } else if (showDone) {
+    thinkingLabel.textContent = 'Last activity · ' + (completedLog?.summary.replace(/^Completed task:\s*/, '') ?? 'Task completed');
+    thinkingToggle.classList.remove('is-thinking');
+    thinkingToggle.classList.add('is-done');
+  }
+  if (!activeAgents.length && !showDone) {
+    thinkingExpanded = false;
+    thinkingToggle.setAttribute('aria-expanded', 'false');
+    thinkingPanel.hidden = true;
+  } else {
+    thinkingPanel.hidden = !thinkingExpanded;
+    if (thinkingExpanded) {
+      const rows: HTMLElement[] = [];
+      const messageRecords = (snap.agentMessages ?? []).slice().sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+      for (const current of activeAgents) {
+        const task = (snap.tasks ?? []).find((item) => item.id === current.currentTaskId)
+          ?? current.taskHistory?.find((item) => item.taskId === current.currentTaskId);
+        const section = el('section', 'thinking-agent');
+        const heading = el('header');
+        heading.append(el('b', '', label(current) + (current.role ? ' · ' + current.role : '')));
+        section.append(heading);
+        section.append(el('p', 'thinking-task', current.lastAction || (task ? 'Working on: ' + task.title : 'Working on assigned task')));
+        const logs = (snap.agentLogs ?? []).filter((entry) => entry.agentId === current.id && (!current.currentTaskId || !entry.taskId || entry.taskId === current.currentTaskId))
+          .slice(0, 4).reverse();
+        for (const entry of logs) {
+          const item = el('div', 'thinking-entry');
+          item.append(el('b', '', entry.kind + ' · ' + entry.summary));
+          if (entry.content?.trim()) item.append(el('p', '', clean(entry.content).slice(0, 700)));
+          section.append(item);
+        }
+        const messages = messageRecords.filter((message) => message.fromAgentId === current.id || message.toAgentId === current.id).slice(0, 4).reverse();
+        for (const message of messages) {
+          const from = agents.find((item) => item.id === message.fromAgentId);
+          const to = message.toAgentId ? agents.find((item) => item.id === message.toAgentId) : undefined;
+          const fromName = from ? label(from) : message.fromAgentId === 'terminal:user' ? 'You' : 'Agent';
+          const toName = to ? label(to) : message.toAgentId === null ? 'Team' : message.toAgentId === 'terminal:user' ? 'You' : 'Agent';
+          const item = el('div', 'thinking-message');
+          item.append(el('b', '', fromName + ' → ' + toName + ' · ' + message.kind), el('p', '', clean(message.content).slice(0, 700)));
+          section.append(item);
+        }
+        if (!logs.length && !messages.length) section.append(el('p', 'thinking-muted', 'Waiting for the next recorded action or message…'));
+        rows.push(section);
+      }
+      if (showDone && completedLog) {
+        const section = el('section', 'thinking-agent is-complete');
+        section.append(el('b', '', 'Completed'), el('p', '', completedLog.summary.replace(/^Completed task:\\s*/, '')));
+        if (completedLog.content) section.append(el('p', '', clean(completedLog.content).slice(0, 700)));
+        rows.push(section);
+      }
+      thinkingPanel.replaceChildren(...rows);
+    }
+  }
+
   set($('party'), agents.map((a) => a.id + a.status + modelName(a)).join(), () => agents.map((a) => {
     const item = el('li', a.role ?? '');
     item.innerHTML = sprite(['.XXXX.', 'XXXXXX', 'X.XX.X', 'XXXXXX', '.X..X.'], 18);
     const text = el('div');
-    text.append(el('b', '', label(a)), el('span', isBusy(a) ? 'dot on' : 'dot', isBusy(a) ? ' ●' : ' ○'), el('small', '', modelName(a)));
+    const name = el('b', '', label(a));
+    text.append(name);
+    if (isThinking(a)) {
+      const spinner = el('span', 'agent-thinking-spinner');
+      spinner.title = label(a) + ' is thinking';
+      spinner.setAttribute('role', 'img');
+      spinner.setAttribute('aria-label', 'Thinking');
+      text.append(spinner);
+    } else {
+      text.append(el('span', 'dot', '○'));
+    }
+    text.append(el('small', '', modelName(a)));
     item.append(text);
     return item;
   }));
