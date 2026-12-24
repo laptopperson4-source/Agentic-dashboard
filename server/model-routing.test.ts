@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { classifyModelTaskType, classifyProviderFailure, inferModelCapabilities, isModelEligibleForRole, normalizeModelRoleAssignments, roleCapabilityScore } from './model-routing.ts';
-import { getModelRoleIncompatibility } from '../src/shared/model-role-eligibility.ts';
 import type { ModelRecord } from '../src/shared/types.ts';
 
 const model = (modelId: string, capabilities: ModelRecord['capabilities'] = [], capabilitiesSource: ModelRecord['capabilitiesSource'] = 'unknown'): Pick<ModelRecord, 'modelId' | 'capabilities' | 'capabilitiesSource'> => ({ modelId, capabilities, capabilitiesSource });
@@ -23,26 +22,16 @@ test('capability inference adds task type and preserves provider-reported modali
 });
 
 
-test('role-aware eligibility excludes task-specific non-chat endpoints for every agent role', () => {
-  for (const role of ['architect', 'researcher', 'developer', 'reviewer', 'tester', 'debugger', 'coordinator'] as const) {
-    assert.equal(isModelEligibleForRole(model('whisper-large-v3'), role), false);
-    assert.equal(isModelEligibleForRole(model('canopylabs/orpheus-v1-english'), role), false);
-    assert.equal(isModelEligibleForRole(model('text-embedding-3-large'), role), false);
-  }
+test('role-aware eligibility excludes non-chat endpoints but retains unknown chat models', () => {
+  assert.equal(isModelEligibleForRole(model('whisper-large-v3'), 'developer'), false);
   assert.equal(isModelEligibleForRole(model('meta-llama/prompt-guard-2-86m'), 'coordinator'), false);
-  assert.equal(isModelEligibleForRole(model('audio-input-only', ['audio-input']), 'developer'), false);
   assert.equal(isModelEligibleForRole(model('openai/gpt-oss-20b'), 'developer'), true);
   assert.equal(isModelEligibleForRole(model('custom-chat', ['general-text'], 'provider-reported'), 'researcher'), true);
-  assert.equal(getModelRoleIncompatibility(model('whisper-large-v3'), 'developer'), 'This is a speech-transcription model, not a conversational agent model.');
-  assert.equal(getModelRoleIncompatibility(model('audio-task-model', ['audio-output']), 'developer'), 'This model does not declare general-text chat capability.');
-  assert.equal(isModelEligibleForRole(model('gpt-audio'), 'developer'), false);
-  assert.ok(getModelRoleIncompatibility(model('voice-tts'), 'helper'));
 });
 
-test('role capability scoring prefers coding and tool-aware models and honors explicit role preferences', () => {
+test('role capability scoring prefers coding models for developers and tool-aware models for coordinators', () => {
   assert.ok(roleCapabilityScore({ capabilities: ['coding'] }, 'developer') < roleCapabilityScore({ capabilities: ['general-text'] }, 'developer'));
   assert.ok(roleCapabilityScore({ capabilities: ['tool-calling'] }, 'coordinator') < roleCapabilityScore({ capabilities: ['general-text'] }, 'coordinator'));
-  assert.ok(roleCapabilityScore({ capabilities: ['general-text'], preferredRoles: ['developer'] }, 'developer') < roleCapabilityScore({ capabilities: ['coding'] }, 'researcher'));
 });
 
 test('provider failures are classified into credential, model, rate-limit and transient scopes', () => {
@@ -135,4 +124,13 @@ test('legacy eligible role assignments and priorities survive capability migrati
   assert.equal(first.priority, 2);
   assert.equal(second.priority, 4);
   assert.equal(whisper.assignedRole, null);
+});
+
+test('a limited or oversized model is set aside without benching the whole key', () => {
+  const limited = classifyProviderFailure(429, 'Rate limit reached for model `a` on tokens per minute', true);
+  assert.equal(limited.kind, 'rate-limited');
+  assert.equal(limited.modelScoped, true);
+  const tooBig = classifyProviderFailure(429, 'Request too large for model `a`: reduce max_tokens', true);
+  assert.equal(tooBig.retryable, false);
+  assert.equal(tooBig.modelScoped, true);
 });

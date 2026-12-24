@@ -1,3 +1,4 @@
+import { runFileRequest } from './server/file-requests.ts';
 import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -51,10 +52,8 @@ import {
 } from './server/skills.ts';
 import { listProjectFiles, readProjectFile, runProjectCommand, writeProjectFile } from './server/project-executor.ts';
 import { searchWeb, openWeb, downloadWeb } from './server/web.ts';
-import { isSuperseded } from './server/completion-evidence.ts';
-import { getObjectiveStatus, getRetryBudget, validatePlanDependencyIndexes, validateTaskDependencies } from './server/collaboration.ts';
-import { isModelEligibleForRole, detachIneligibleAgents, ineligibleModelMessage, normalizeModelRoleAssignments } from './server/model-routing.ts';
-import { isModelEligibleForRole as isModelEligibleForAssignedRole } from './src/shared/model-role-eligibility.ts';
+import { getRetryBudget, validatePlanDependencyIndexes, validateTaskDependencies } from './server/collaboration.ts';
+import { isModelEligibleForRole, normalizeModelRoleAssignments } from './server/model-routing.ts';
 
 const providerKindSchema = z.enum([
   'openai-compatible',
@@ -173,7 +172,6 @@ const updateTaskSchema = z.object({
 const createObjectiveSchema = z.object({
   title: z.string().trim().min(1, 'Objective title is required.').max(180),
   description: z.string().trim().max(3000).optional().default(''),
-  coordinatorAgentId: z.string().trim().nullable().optional().default(null),
   decomposeWithModelId: z.string().trim().nullable().optional().default(null),
   manualTasks: z
     .array(
@@ -528,40 +526,16 @@ async function startServer(): Promise<void> {
     res.json({ running: true, dispatchPaused: agentRuntime.isDispatchPaused(), queuedTasks: state.tasks.filter(t => t.status === 'queued').length, activeTasks: state.tasks.filter(t => t.status === 'in-progress').length, activeAgents: state.agents.filter(a => a.status !== 'idle' && a.status !== 'offline' && a.status !== 'retiring').length, settings: state.settings.runtime });
   });
 
-  app.post('/api/runtime/reset', (req, res) => {
-    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Runtime reset is restricted to local requests.' }); return; }
-    res.json({ ...agentRuntime.resetRuntimeActivity(), snapshot: store.getSnapshot() });
-  });
-  app.post('/api/tasks/pause-all', async (req, res) => {
-    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Task controls are restricted to local requests.' }); return; }
-    res.json({ ok: true, ...await agentRuntime.pauseAllTasks(), snapshot: store.getSnapshot() });
-  });
-  app.post('/api/tasks/resume-all', async (req, res) => {
-    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Task controls are restricted to local requests.' }); return; }
-    res.json({ ok: true, ...await agentRuntime.resumeAllTasks(), snapshot: store.getSnapshot() });
-  });
-  app.delete('/api/tasks', async (req, res) => {
-    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Task deletion is restricted to local requests.' }); return; }
-    res.json({ ok: true, ...await agentRuntime.deleteAllTasks(), snapshot: store.getSnapshot() });
-  });
-  app.post('/api/tasks/:id/pause', async (req, res) => {
-    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Task controls are restricted to local requests.' }); return; }
-    const result = await agentRuntime.pauseTask(getParamId(req)); res.status(result.updated ? 200 : 409).json({ ok: result.updated, ...result, snapshot: store.getSnapshot() });
-  });
-  app.post('/api/tasks/:id/resume', (req, res) => {
-    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Task controls are restricted to local requests.' }); return; }
-    const result = agentRuntime.resumeTask(getParamId(req)); res.status(result.updated ? 200 : 409).json({ ok: result.updated, ...result, snapshot: store.getSnapshot() });
-  });
-  app.post('/api/runtime/pause', async (req, res) => {
+  app.post('/api/runtime/pause', (req, res) => {
     if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Runtime controls are restricted to local requests.' }); return; }
-    const result = await agentRuntime.pauseAllTasks();
-    res.json({ dispatchPaused: true, ...result, snapshot: store.getSnapshot() });
+    agentRuntime.pauseDispatch();
+    res.json({ dispatchPaused: true, note: 'Already-running provider calls are not interrupted.' });
   });
 
-  app.post('/api/runtime/resume', async (req, res) => {
+  app.post('/api/runtime/resume', (req, res) => {
     if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'Runtime controls are restricted to local requests.' }); return; }
-    const result = await agentRuntime.resumeAllTasks();
-    res.json({ dispatchPaused: false, ...result, snapshot: store.getSnapshot() });
+    agentRuntime.resumeDispatch();
+    res.json({ dispatchPaused: false });
   });
 
   app.post('/api/runtime/restart', (req, res) => {
@@ -943,10 +917,8 @@ async function startServer(): Promise<void> {
       res.status(404).json({ error: 'Model not found.' });
       return;
     }
-    const nextCapabilities = parsed.data.capabilities ?? model.capabilities;
-    const requestedRole = parsed.data.assignedRole;
-    if (requestedRole && !isModelEligibleForAssignedRole({ modelId: model.modelId, capabilities: nextCapabilities }, requestedRole)) {
-      res.status(400).json({ error: 'This model is not compatible with agent roles. Keep it unassigned or choose an enabled chat model for the role.' });
+    if (parsed.data.assignedRole !== undefined && parsed.data.assignedRole !== null && !isModelEligibleForRole(model, 'developer')) {
+      res.status(400).json({ error: 'This model family is not eligible for agent roles. Keep it unassigned; it remains available for its supported task type.' });
       return;
     }
     if (parsed.data.displayName !== undefined) model.displayName = parsed.data.displayName;
@@ -965,14 +937,6 @@ async function startServer(): Promise<void> {
     }
     if (parsed.data.enabled !== undefined) model.enabled = parsed.data.enabled;
     if (parsed.data.preferredRoles !== undefined) model.preferredRoles = parsed.data.preferredRoles;
-    if (!isModelEligibleForRole(model, 'developer')) {
-      // A model that becomes a specialist endpoint is removed from the agent pool.
-      model.assignedRole = null;
-      model.preferredRoles = [];
-      model.roleAssignmentSource = 'automatic';
-      detachIneligibleAgents(state.agents, [model]);
-    }
-    normalizeModelRoleAssignments(state.models);
     if (parsed.data.priority !== undefined) model.priority = parsed.data.priority;
     if (parsed.data.fallbackModelId !== undefined) model.fallbackModelId = parsed.data.fallbackModelId;
     if (parsed.data.contextWindow !== undefined) model.contextWindow = parsed.data.contextWindow;
@@ -1033,10 +997,6 @@ async function startServer(): Promise<void> {
       model = state.models.find((m) => m.id === parsed.data.assignedModelId);
       if (!model) {
         res.status(400).json({ error: 'Assigned model does not exist.' });
-        return;
-      }
-      if (!isModelEligibleForRole(model, parsed.data.role)) {
-        res.status(400).json({ error: ineligibleModelMessage(model, parsed.data.role) });
         return;
       }
       const perModelCount = state.agents.filter(
@@ -1103,16 +1063,6 @@ async function startServer(): Promise<void> {
     if (!agent) {
       res.status(404).json({ error: 'Agent not found.' });
       return;
-    }
-    // Validate before changing anything, so a rejected update leaves the agent untouched.
-    if (parsed.data.role !== undefined || parsed.data.assignedModelId !== undefined) {
-      const nextRole = parsed.data.role ?? agent.role;
-      const nextModelId = parsed.data.assignedModelId !== undefined ? parsed.data.assignedModelId : agent.assignedModelId;
-      const nextModel = state.models.find((m) => m.id === nextModelId);
-      if (nextModel && !isModelEligibleForRole(nextModel, nextRole)) {
-        res.status(400).json({ error: ineligibleModelMessage(nextModel, nextRole) });
-        return;
-      }
     }
     const now = new Date().toISOString();
     if (parsed.data.name !== undefined) agent.name = parsed.data.name;
@@ -1334,17 +1284,6 @@ async function startServer(): Promise<void> {
       return;
     }
     const state = store.getState();
-    const coordinatorAgent = parsed.data.coordinatorAgentId
-      ? state.agents.find((agent) => agent.id === parsed.data.coordinatorAgentId && agent.role === 'coordinator')
-      : null;
-    if (parsed.data.coordinatorAgentId && !coordinatorAgent) {
-      res.status(400).json({ error: 'The selected coordinator agent does not exist or does not have the coordinator role.' });
-      return;
-    }
-    if (coordinatorAgent && (coordinatorAgent.status !== 'idle' || coordinatorAgent.paused)) {
-      res.status(409).json({ error: 'The selected coordinator is not available. Choose an idle, unpaused coordinator.' });
-      return;
-    }
     const now = new Date().toISOString();
     const objectiveId = `obj_${crypto.randomUUID().slice(0, 10)}`;
 
@@ -1408,7 +1347,7 @@ async function startServer(): Promise<void> {
         'Proposed work plan (JSON): ' + planDescription,
         'Delegate each planned work item using delegate_task. Create tasks in dependency order and use the task IDs returned by delegation to set downstream dependencies. Delegate independent research, review and test work to Helpers by setting useHelperPool=true when appropriate. Share relevant context with send_message. Once every required work item has been delegated, call finalize_objective exactly once.',
       ].join('\n\n'),
-      status: 'queued', assignedAgentId: coordinatorAgent?.id ?? null, dependsOnTaskIds: [], requiredRole: 'coordinator',
+      status: 'queued', assignedAgentId: null, dependsOnTaskIds: [], requiredRole: 'coordinator',
       inputTokens: 0, outputTokens: 0, lastError: null, createdAt: now, updatedAt: now, completedAt: null,
       result: null, attemptCount: 0, maxAttempts: Math.max(1, state.settings.runtime.retryMaxAttempts + 1),
     };
@@ -1447,31 +1386,6 @@ async function startServer(): Promise<void> {
       return;
     }
     const state = store.getState();
-    const assignedAgent = parsed.data.assignedAgentId
-      ? state.agents.find((agent) => agent.id === parsed.data.assignedAgentId)
-      : null;
-    if (parsed.data.assignedAgentId && !assignedAgent) {
-      res.status(404).json({ error: 'The selected agent does not exist.' });
-      return;
-    }
-    if (assignedAgent && parsed.data.requiredRole && assignedAgent.role !== parsed.data.requiredRole) {
-      res.status(400).json({ error: 'Task role "' + parsed.data.requiredRole + '" does not match the assigned agent role "' + assignedAgent.role + '".' });
-      return;
-    }
-    const existingAssignedTask = assignedAgent
-      ? state.tasks.find((task) =>
-          task.assignedAgentId === assignedAgent.id &&
-          (task.status === 'queued' || task.status === 'in-progress'),
-        )
-      : undefined;
-    if (assignedAgent && (assignedAgent.status !== 'idle' || assignedAgent.paused || existingAssignedTask)) {
-      res.status(409).json({
-        error: existingAssignedTask
-          ? 'The selected agent already has a queued or running task. Wait for it to finish before assigning another task.'
-          : 'The selected agent is not available. Choose an idle, unpaused agent.',
-      });
-      return;
-    }
     const dependencyValidation = validateTaskDependencies(state.tasks, parsed.data.objectiveId, null, parsed.data.dependsOnTaskIds);
     if (!dependencyValidation.valid) {
       res.status(400).json({ error: dependencyValidation.error });
@@ -1486,7 +1400,7 @@ async function startServer(): Promise<void> {
       status: parsed.data.status,
       assignedAgentId: parsed.data.assignedAgentId,
       dependsOnTaskIds: parsed.data.dependsOnTaskIds,
-      requiredRole: assignedAgent?.role ?? parsed.data.requiredRole,
+      requiredRole: parsed.data.requiredRole,
       inputTokens: 0,
       outputTokens: 0,
       lastError: null,
@@ -1495,26 +1409,28 @@ async function startServer(): Promise<void> {
       completedAt: parsed.data.status === 'completed' ? now : null,
     };
     state.tasks.unshift(task);
-    if (task.assignedAgentId && assignedAgent) {
-      const agent = assignedAgent;
-      agent.currentTaskId = task.id;
-      agent.lastAction = `Assigned task: ${task.title}`;
-      agent.lastActivityAt = now;
-      agent.taskHistory.unshift({
-        taskId: task.id,
-        title: task.title,
-        status: task.status,
-        startedAt: now,
-        endedAt: null,
-        tokensUsed: 0,
-      });
-      store.recordAgentLog({
-        agentId: agent.id,
-        taskId: task.id,
-        kind: 'system',
-        summary: `Assigned task: ${task.title}`,
-        content: task.description || null,
-      });
+    if (task.assignedAgentId) {
+      const agent = state.agents.find((a) => a.id === task.assignedAgentId);
+      if (agent) {
+        agent.currentTaskId = task.id;
+        agent.lastAction = `Assigned task: ${task.title}`;
+        agent.lastActivityAt = now;
+        agent.taskHistory.unshift({
+          taskId: task.id,
+          title: task.title,
+          status: task.status,
+          startedAt: now,
+          endedAt: null,
+          tokensUsed: 0,
+        });
+        store.recordAgentLog({
+          agentId: agent.id,
+          taskId: task.id,
+          kind: 'system',
+          summary: `Assigned task: ${task.title}`,
+          content: task.description || null,
+        });
+      }
     }
     store.recordActivity({
       type: 'task.created',
@@ -1592,8 +1508,14 @@ async function startServer(): Promise<void> {
     if (task.objectiveId) {
       const objective = state.objectives.find((o) => o.id === task.objectiveId);
       if (objective) {
-        const scoped = state.tasks.filter((t) => t.objectiveId === objective.id && !isSuperseded(t, state.tasks));
-        objective.status = getObjectiveStatus(scoped);
+        const scoped = state.tasks.filter((t) => t.objectiveId === objective.id);
+        if (scoped.length > 0 && scoped.every((t) => t.status === 'completed')) {
+          objective.status = 'completed';
+        } else if (scoped.some((t) => t.status === 'failed')) {
+          objective.status = 'failed';
+        } else {
+          objective.status = 'active';
+        }
         objective.updatedAt = now;
       }
     }
@@ -1762,40 +1684,57 @@ async function startServer(): Promise<void> {
   // Persistent, agent-addressed terminal conversations. Direct messages are bound to
   // the agent's explicitly assigned model; team messages fan out to one available
   // instance per core role without changing model assignments or priorities.
+  app.post('/api/terminal/do', async (req, res) => {
+    if (!isLocalProjectRequest(req)) { res.status(403).json({ error: 'File requests are restricted to local requests.' }); return; }
+    const parsed = z.object({ message: z.string().trim().min(1).max(8000), last: z.string().max(500).default('') }).safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: 'A message is required.' }); return; }
+    res.json(await runFileRequest(parsed.data.message, parsed.data.last, async (instruction, current) => {
+      const state = store.getState();
+      // Developer first, then anyone else with a model that can write text.
+      const agents = [...state.agents].sort((a, b) => Number(b.role === 'developer') - Number(a.role === 'developer'));
+      let failure = 'No agent has a usable text model.';
+      let tries = 0;
+      for (const agent of agents) {
+        const model = state.models.find((item) => item.id === agent.assignedModelId && item.enabled && item.available);
+        const credential = model && state.credentials.find((item) => item.id === model.credentialId && item.enabled);
+        const apiKey = credential ? getSecret(credential.id) : null;
+        if (!model || !credential || !apiKey || /whisper|orpheus|guard|tts|speech/i.test(model.modelId) || tries++ >= 4) continue;
+        const result = await runAgentCompletionCall({
+          provider: credential.provider, apiKey, baseUrl: credential.baseUrl, modelId: model.modelId,
+          messages: [
+            { role: 'system', content: 'You write one file. Reply with the complete new file text only: no explanation and no code fences.' },
+            { role: 'user', content: 'Instruction: ' + instruction + '\n\nCurrent file text:\n' + current },
+          ],
+          allowLoopback: state.settings.security.allowCustomLoopbackEndpoints,
+          timeoutMs: state.settings.runtime.requestTimeoutSeconds * 1000,
+        });
+        if (result.ok && result.text) return { text: result.text.replace(/^```\w*\n([\s\S]*?)\n?```\s*$/, '$1'), agent: agent.name };
+        failure = result.error ?? 'The model returned nothing.';
+      }
+      throw new Error(failure.slice(0, 200));
+    }));
+  });
+
   app.post('/api/terminal/chat', async (req, res) => {
     if (!isLocalProjectRequest(req)) { res.status(403).json({ ok: false, error: 'Terminal chat is restricted to local requests.' }); return; }
     const parsed = z.object({
       agentId: z.string().trim().min(1).max(160),
-      role: z.string().trim().min(1).max(40).optional(),
       message: z.string().trim().min(1).max(12000),
     }).safeParse(req.body);
     if (!parsed.success) { res.status(400).json({ ok: false, error: parsed.error.issues[0]?.message || 'Invalid terminal message.' }); return; }
 
     const state = store.getState();
-    const requested = (parsed.data.role ?? parsed.data.agentId).toLowerCase();
-    const explicitAgent = state.agents.find((agent) => agent.id === parsed.data.agentId);
-    let targets = requested === 'team' && !explicitAgent
+    const requested = parsed.data.agentId.toLowerCase();
+    let targets = requested === 'team'
       ? state.agents.filter((agent) => agent.status !== 'offline' && agent.status !== 'retiring' && agent.assignedModelId)
           .filter((agent, index, all) => all.findIndex((candidate) => candidate.role === agent.role) === index)
-      : explicitAgent
-        ? explicitAgent.role === requested && explicitAgent.status !== 'offline' && explicitAgent.status !== 'retiring' && explicitAgent.assignedModelId
-          ? [explicitAgent] : []
-        : state.agents.filter((agent) => agent.role === requested && agent.status !== 'offline' && agent.status !== 'retiring' && agent.assignedModelId)
-            .sort((a, b) => Number(a.status !== 'idle' || a.paused) - Number(b.status !== 'idle' || b.paused))
-            .slice(0, 1);
-    if (!targets.length) {
-      res.status(explicitAgent ? 409 : 404).json({
-        ok: false,
-        error: explicitAgent
-          ? 'The selected agent is not assigned to the requested ' + requested + ' role. No other role will answer on its behalf.'
-          : requested === 'team' ? 'No available agents have assigned models.' : 'No matching agent was found.',
-      });
-      return;
-    }
+      : state.agents.filter((agent) => agent.id === parsed.data.agentId || agent.name.toLowerCase() === requested || agent.role === requested);
+    if (requested !== 'team') targets = targets.slice(0, 1);
+    if (!targets.length) { res.status(404).json({ ok: false, error: requested === 'team' ? 'No available agents have assigned models.' : 'No matching agent was found.' }); return; }
 
     const answers: Array<{ agentId: string; agentName: string; role: string; model: string; answer: string; ok: boolean; error?: string }> = [];
     await Promise.all(targets.map(async (agent) => {
-      const model = state.models.find((item) => item.id === agent.assignedModelId && item.enabled && item.available && isModelEligibleForRole(item, agent.role));
+      const model = state.models.find((item) => item.id === agent.assignedModelId && item.enabled && item.available);
       const credential = model ? state.credentials.find((item) => item.id === model.credentialId && item.enabled) : undefined;
       const apiKey = credential ? getSecret(credential.id) : null;
       if (!model || !credential || !apiKey) {
@@ -1838,8 +1777,6 @@ async function startServer(): Promise<void> {
         task ? 'Current task: ' + task.title + '\nTask description: ' + task.description : 'Current task: none.',
         'Other agents: ' + state.agents.map((item) => item.name + ' [' + item.role + '] ' + item.status).join('; '),
         'Recent tasks: ' + state.tasks.slice(0, 20).map((item) => item.title + ' [' + item.status + ']').join('; '),
-        'Recent task results and verified file evidence: ' + state.tasks.slice(0, 12).map((item) => JSON.stringify({ title: item.title, status: item.status, result: item.result ?? null, lastError: item.lastError, createdFiles: item.evidence?.createdFiles ?? [] })).join('\n'),
-        'When asked where a file was created, report only an exact path present in the verified createdFiles evidence or task result. Never infer a project root, filename location, or successful creation from a completed status alone. If no exact path is recorded, say the location is not verified.',
       ].join('\n\n');
       const result = await runAgentCompletionCall({
         provider: credential.provider, apiKey, baseUrl: credential.baseUrl, modelId: model.modelId,
@@ -2155,8 +2092,6 @@ async function startServer(): Promise<void> {
       status: agent.status === 'offline' || agent.status === 'retiring' ? agent.status : 'idle',
       currentTaskId: null,
     }));
-    normalizeModelRoleAssignments(state.models);
-    detachIneligibleAgents(state.agents, state.models);
     state.objectives = backup.objectives as ObjectiveRecord[];
     state.tasks = (backup.tasks as TaskRecord[]).map((task) =>
       task.status === 'in-progress'
@@ -2411,7 +2346,7 @@ This file contains project-specific instructions for Agentic Systems.
 
 Add architecture decisions, coding standards, test commands, and important constraints below.
 `;
-      const written = await writeProjectFile('.agentic/AGENTIC.md', content);
+      const written = await writeProjectFile('.agentic/AGENTIC.md', content, { overwrite: true });
       store.recordActivity({
         type: 'config.updated',
         summary: 'Initialized Agentic project guidance',
@@ -2456,7 +2391,7 @@ Add architecture decisions, coding standards, test commands, and important const
       return;
     }
     try {
-      const result = await writeProjectFile(parsed.data.path, parsed.data.content);
+      const result = await writeProjectFile(parsed.data.path, parsed.data.content, { overwrite: true });
       store.recordActivity({ type: 'config.updated', summary: 'Project file written: ' + result.path, detail: result.bytes + ' bytes written by an authorized local project tool.' });
       store.commit();
       res.json(result);
@@ -2689,19 +2624,9 @@ Add architecture decisions, coding standards, test commands, and important const
     res.status(404).json({ error: 'API endpoint not found.' });
   });
 
-  // Vite middleware in dev, static dist in production.
-  // Integration tests spawn the server with cwd = a temp project workspace and set
-  // AGENTIC_NO_AUTOSTART=1. In that mode we must not load Vite from the empty cwd
-  // (which caused the health check to fail with "fetch failed").
-  const apiOnly =
-    process.env.AGENTIC_NO_AUTOSTART === '1' ||
-    process.env.AGENTIC_API_ONLY === '1';
-  const isProd =
-    process.env.NODE_ENV === 'production' &&
-    fs.existsSync(path.resolve(process.cwd(), 'dist/index.html'));
-  if (apiOnly) {
-    console.log('[agentic] API-only mode (AGENTIC_NO_AUTOSTART/AGENTIC_API_ONLY); skipping Vite UI middleware.');
-  } else if (!isProd) {
+  // Vite middleware in dev, static dist in production
+  const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.resolve(process.cwd(), 'dist/index.html'));
+  if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },

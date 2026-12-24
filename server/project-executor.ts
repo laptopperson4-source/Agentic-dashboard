@@ -1,4 +1,5 @@
-import crypto from 'node:crypto';
+import { createHash } from 'node:crypto';
+import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -20,6 +21,8 @@ function assertRelativePath(input: string): string {
   if (segments.some((part) => !part || part === '.' || part === '..' || BLOCKED_SEGMENTS.has(part.toLowerCase()) || BLOCKED_NAMES.test(part))) {
     throw new Error('That path is outside the permitted project file scope.');
   }
+  // Names Windows cannot store safely, including "file.txt:stream".
+  if (segments.some((part) => /[<>:"|?*\x00-\x1f]|[. ]$|^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(part))) throw new Error('That file name is not allowed.');
   return segments.join(path.sep);
 }
 
@@ -151,61 +154,26 @@ export async function readProjectMedia(relativePath: string, maxBytes = 24 * 102
   return { path: relativePath, data, size: stat.size };
 }
 
-export async function writeProjectFile(relativePath: string, content: string): Promise<{ path: string; bytes: number; beforeHash: string | null; afterHash: string }> {
+export async function writeProjectFile(relativePath: string, content: string, options: { overwrite?: boolean } = {}): Promise<{ path: string; absolutePath: string; bytes: number; sha256: string }> {
   if (!store.getState().settings.projectPermissions.allowFileWrites) throw new Error('Project file writes are disabled in Settings.');
   const bytes = Buffer.byteLength(content, 'utf8');
   if (bytes > MAX_WRITE_BYTES) throw new Error('File writes are limited to 1 MB per operation.');
   const target = await resolveTarget(relativePath, true);
   if (activeWrites.has(target)) throw new Error('Another agent is already writing this file. Retry after that operation finishes.');
   activeWrites.add(target);
-  const hash = (data: string | Buffer) => crypto.createHash('sha256').update(data).digest('hex');
-  let beforeHash: string | null = null;
   const temp = target + '.agentic-tmp-' + process.pid;
   try {
-    try { beforeHash = hash(await fs.readFile(target)); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     await fs.writeFile(temp, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-    await fs.rename(temp, target);
+    if (options.overwrite) await fs.rename(temp, target);
+    else await fs.copyFile(temp, target, constants.COPYFILE_EXCL).catch((error: NodeJS.ErrnoException) => {
+      throw error.code === 'EEXIST' ? new Error('File already exists. Read it first, then send overwrite: true to replace it.') : error;
+    });
+    if ((await fs.readFile(target, 'utf8')) !== content) throw new Error('Verification failed: the file on disk does not match the requested content.');
   } finally {
     activeWrites.delete(target);
     await fs.rm(temp, { force: true }).catch(() => undefined);
   }
-  return { path: relativePath, bytes, beforeHash, afterHash: hash(content) };
-}
-
-/** Creates a new project file atomically. Existing files are never overwritten. */
-export async function createProjectFile(relativePath: string, content: string): Promise<{ path: string; absolutePath: string; bytes: number; beforeHash: null; afterHash: string }> {
-  if (!store.getState().settings.projectPermissions.allowFileWrites) throw new Error('Project file writes are disabled in Settings.');
-  const bytes = Buffer.byteLength(content, 'utf8');
-  if (bytes > MAX_WRITE_BYTES) throw new Error('File creation is limited to 1 MB per operation.');
-  const target = await resolveTarget(relativePath, true);
-  if (activeWrites.has(target)) throw new Error('Another agent is already writing this file. Retry after that operation finishes.');
-  activeWrites.add(target);
-  const hash = (data: string | Buffer) => crypto.createHash('sha256').update(data).digest('hex');
-  try {
-    let handle: Awaited<ReturnType<typeof fs.open>>;
-    try { handle = await fs.open(target, 'wx', 0o600); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error('A file already exists at this location. Use the file-editing operation instead of replacing it.');
-      throw error;
-    }
-    let writeCompleted = false;
-    try {
-      await handle.writeFile(content, { encoding: 'utf8' });
-      await handle.sync();
-      writeCompleted = true;
-    } finally {
-      await handle.close().catch(() => undefined);
-      if (!writeCompleted) await fs.rm(target, { force: true }).catch(() => undefined);
-    }
-    const saved = await fs.readFile(target);
-    const afterHash = hash(saved);
-    if (saved.byteLength !== bytes || afterHash !== hash(content)) {
-      await fs.rm(target, { force: true }).catch(() => undefined);
-      throw new Error('File creation verification failed: saved content does not match the requested content.');
-    }
-    return { path: relativePath, absolutePath: target, bytes, beforeHash: null, afterHash };
-  } finally { activeWrites.delete(target); }
+  return { path: relativePath, absolutePath: target, bytes, sha256: createHash('sha256').update(content, 'utf8').digest('hex') };
 }
 
 
@@ -312,4 +280,13 @@ export async function runProjectCommand(commandId: string): Promise<{ command: s
       resolve({ command: commandId, exitCode: code ?? 1, stdout, stderr, durationMs: Date.now() - started });
     });
   });
+}
+
+export async function createProjectFolder(relativePath: string): Promise<string> {
+  if (!store.getState().settings.projectPermissions.allowFileWrites) throw new Error('Project file writes are disabled in Settings.');
+  const target = await resolveTarget(relativePath, true);
+  await fs.mkdir(target).catch((error: NodeJS.ErrnoException) => {
+    throw error.code === 'EEXIST' ? new Error(relativePath + ' already exists.') : error;
+  });
+  return target;
 }

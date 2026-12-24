@@ -1,5 +1,5 @@
 import { ALL_AGENT_ROLES } from '../src/shared/types.ts';
-import type { AgentInstance, AgentRole, ModelAssignedRole, ModelCapability, ModelRecord } from '../src/shared/types.ts';
+import type { AgentRole, ModelAssignedRole, ModelCapability, ModelRecord } from '../src/shared/types.ts';
 
 export type ModelTaskType = 'chat' | 'transcription' | 'audio-generation' | 'classification' | 'embedding';
 export type ProviderFailureKind = 'rate-limited' | 'authentication' | 'model-incompatible' | 'request-invalid' | 'transient' | 'unknown';
@@ -7,8 +7,7 @@ export type ProviderFailureKind = 'rate-limited' | 'authentication' | 'model-inc
 export function classifyModelTaskType(modelId: string): ModelTaskType {
   const id = modelId.toLowerCase();
   if (/whisper|transcrib|speech-to-text|\basr\b/.test(id)) return 'transcription';
-  // Speech and audio families. Chat models that merely accept audio input are not listed.
-  if (/orpheus|text-to-speech|audio-generation|speech|(?<![a-z])(tts|voice)(?![a-z])|gpt-audio|native-audio|realtime|kokoro|eleven|playai|xtts|parler|(?<![a-z])(bark|sonic|lyria|musicgen|aura)(?![a-z])/.test(id)) return 'audio-generation';
+  if (/orpheus|\btts\b|text-to-speech|audio-generation/.test(id)) return 'audio-generation';
   if (/prompt-guard|classifier|classification/.test(id)) return 'classification';
   if (/embed|embedding|rerank/.test(id)) return 'embedding';
   return 'chat';
@@ -29,14 +28,8 @@ export function inferModelCapabilities(modelId: string, reported: ModelCapabilit
 }
 
 
-const SPECIALIST_CAPABILITIES: ModelCapability[] = ['audio-input', 'audio-output', 'transcription', 'classification', 'embeddings'];
-const AGENT_CAPABILITIES: ModelCapability[] = ['coding', 'reasoning', 'tool-calling'];
-
 export function isModelEligibleForRole(model: Pick<ModelRecord, 'modelId' | 'capabilities' | 'capabilitiesSource'>, _role: AgentRole): boolean {
   if (classifyModelTaskType(model.modelId) !== 'chat') return false;
-  // A declared speech/classification/embedding model is excluded whatever it is called.
-  if (model.capabilities.some((item) => SPECIALIST_CAPABILITIES.includes(item)) &&
-      !model.capabilities.some((item) => AGENT_CAPABILITIES.includes(item))) return false;
   // Model-family classification is authoritative for known non-chat endpoints. Metadata gaps
   // must not exclude valid chat models from older/custom provider catalogs.
   return true;
@@ -44,7 +37,7 @@ export function isModelEligibleForRole(model: Pick<ModelRecord, 'modelId' | 'cap
 
 export function allocateNextModelRole(
   models: Pick<ModelRecord, 'modelId' | 'capabilities' | 'capabilitiesSource' | 'assignedRole'>[],
-  candidate: Pick<ModelRecord, 'modelId' | 'capabilities' | 'capabilitiesSource'> & { preferredRoles?: AgentRole[] },
+  candidate: Pick<ModelRecord, 'modelId' | 'capabilities' | 'capabilitiesSource'>,
 ): ModelAssignedRole | null {
   if (!isModelEligibleForRole(candidate, 'developer')) return null;
   const occupied = new Set(models
@@ -64,7 +57,6 @@ export function normalizeModelRoleAssignments(models: ModelRecord[]): void {
     if (!isModelEligibleForRole(model, 'developer')) {
       model.assignedRole = null;
       model.roleAssignmentSource = 'automatic';
-      model.preferredRoles = [];
       continue;
     }
     // Before roleAssignmentSource existed, persisted assignments could be either
@@ -108,7 +100,7 @@ export function normalizeModelRoleAssignments(models: ModelRecord[]): void {
   for (const model of remaining) model.assignedRole = 'helper';
 }
 
-export function roleCapabilityScore(model: Pick<ModelRecord, 'capabilities'> & { preferredRoles?: AgentRole[] }, role: AgentRole): number {
+export function roleCapabilityScore(model: Pick<ModelRecord, 'capabilities'>, role: AgentRole): number {
   const caps = new Set(model.capabilities);
   const preference: Record<AgentRole, ModelCapability[]> = {
     architect: ['reasoning', 'coding', 'general-text'],
@@ -120,8 +112,7 @@ export function roleCapabilityScore(model: Pick<ModelRecord, 'capabilities'> & {
     coordinator: ['tool-calling', 'reasoning', 'general-text'],
   };
   const index = preference[role].findIndex((capability) => caps.has(capability));
-  const capabilityScore = index < 0 ? preference[role].length : index;
-  return capabilityScore - (model.preferredRoles?.includes(role) ? 10 : 0);
+  return index < 0 ? preference[role].length : index;
 }
 
 function getRateLimitCooldownMs(error: string | null): number {
@@ -145,7 +136,10 @@ export function classifyProviderFailure(statusCode: number | null, error: string
   kind: ProviderFailureKind; retryable: boolean; modelScoped: boolean; cooldownMs: number;
 } {
   const message = (error ?? '').toLowerCase();
-  if (rateLimited || statusCode === 429) return { kind: 'rate-limited', retryable: true, modelScoped: false, cooldownMs: getRateLimitCooldownMs(error) };
+  // Too big for this model: waiting will not help, so move to a different one.
+  if (statusCode === 413 || /request too large|context.{0,3}length|reduce max_tokens|reduce the length/.test(message)) return { kind: 'request-invalid', retryable: false, modelScoped: true, cooldownMs: 0 };
+  // Providers such as Groq limit each model separately, so only that model should rest.
+  if (rateLimited || statusCode === 429) return { kind: 'rate-limited', retryable: true, modelScoped: /for model /.test(message), cooldownMs: getRateLimitCooldownMs(error) };
   if (statusCode === 401 || statusCode === 403 || /invalid api key|unauthorized|authentication failed/.test(message)) {
     return { kind: 'authentication', retryable: false, modelScoped: false, cooldownMs: 60_000 };
   }
@@ -157,19 +151,4 @@ export function classifyProviderFailure(statusCode: number | null, error: string
     return { kind: 'transient', retryable: true, modelScoped: true, cooldownMs: 3_000 };
   }
   return { kind: 'unknown', retryable: true, modelScoped: true, cooldownMs: 5_000 };
-}
-
-export function ineligibleModelMessage(model: Pick<ModelRecord, 'displayName'>, role: AgentRole): string {
-  return model.displayName + ' is a speech, classification or embedding model and cannot be given the ' + role + ' role.';
-}
-
-/** Remove models that cannot hold a role from any agent still pointing at them. */
-export function detachIneligibleAgents(agents: AgentInstance[], models: ModelRecord[]): void {
-  for (const agent of agents) {
-    const model = models.find((item) => item.id === agent.assignedModelId);
-    if (model && !isModelEligibleForRole(model, agent.role)) {
-      agent.assignedModelId = null;
-      agent.assignedCredentialId = null;
-    }
-  }
 }

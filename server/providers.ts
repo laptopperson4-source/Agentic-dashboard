@@ -20,6 +20,7 @@ export interface ProviderVerifyResult {
 }
 
 export interface ProviderCompletionResult {
+  reasoning?: string;
   ok: boolean;
   text: string | null;
   inputTokens: number;
@@ -105,7 +106,7 @@ function parseOpenAiStyleModels(payload: unknown): DiscoveredModel[] {
       id?: string;
       name?: string;
       context_length?: number;
-      architecture?: { modality?: string; input_modalities?: string[]; output_modalities?: string[] };
+      architecture?: { modality?: string; input_modalities?: string[] };
       supported_parameters?: string[];
     };
     if (!rec.id) continue;
@@ -124,11 +125,6 @@ function parseOpenAiStyleModels(payload: unknown): DiscoveredModel[] {
       reported = true;
       if (rec.architecture.input_modalities.includes('image')) caps.push('vision');
       if (rec.architecture.input_modalities.includes('text')) caps.push('general-text');
-    }
-    const outputs = rec.architecture?.output_modalities;
-    if (Array.isArray(outputs) && outputs.includes('audio')) {
-      reported = true;
-      caps.push('audio-output');
     }
     if (typeof rec.context_length === 'number' && rec.context_length >= 100_000) {
       reported = true;
@@ -503,8 +499,8 @@ export async function runAgentCompletionCall(params: { provider: ProviderKind; a
   const latencyMs=Date.now()-started;
   if(!res.ok){const body=await res.text().catch(()=>'');return {ok:false,text:null,inputTokens:0,outputTokens:0,cachedTokens:0,usageSource:'locally-estimated',latencyMs,statusCode:res.status,rateLimited:res.status===429,error:'Provider returned HTTP '+res.status+': '+body.slice(0,300)};}
   const d=await res.json() as {choices?:Array<{message?:{content?:string|Array<{text?:string}>}}> ;usage?:{prompt_tokens?:number;completion_tokens?:number;prompt_tokens_details?:{cached_tokens?:number}}};
-  const raw=d.choices?.[0]?.message?.content??'';const text=typeof raw==='string'?raw:raw.map(p=>p.text??'').join('');
+  const message=d.choices?.[0]?.message as {reasoning?:unknown;reasoning_content?:unknown}|undefined;const raw=d.choices?.[0]?.message?.content??'';const text=typeof raw==='string'?raw:raw.map(p=>p.text??'').join('');
   const u=d.usage;const reported=typeof u?.prompt_tokens==='number'||typeof u?.completion_tokens==='number';
-  return {ok:true,text,inputTokens:reported?(u?.prompt_tokens??0):estimateInput(),outputTokens:reported?(u?.completion_tokens??0):estimateTokens(text),cachedTokens:u?.prompt_tokens_details?.cached_tokens??0,usageSource:reported?'provider-reported':'locally-estimated',latencyMs,statusCode:res.status,rateLimited:false,error:null};
+  return {reasoning:[message?.reasoning,message?.reasoning_content].find((v):v is string=>typeof v==='string'&&v.length>0),ok:true,text,inputTokens:reported?(u?.prompt_tokens??0):estimateInput(),outputTokens:reported?(u?.completion_tokens??0):estimateTokens(text),cachedTokens:u?.prompt_tokens_details?.cached_tokens??0,usageSource:reported?'provider-reported':'locally-estimated',latencyMs,statusCode:res.status,rateLimited:false,error:null};
  }catch(err){return {ok:false,text:null,inputTokens:0,outputTokens:0,cachedTokens:0,usageSource:'locally-estimated',latencyMs:Date.now()-started,statusCode:null,rateLimited:false,error:err instanceof Error?err.message:'Provider request failed.'};}
 }
