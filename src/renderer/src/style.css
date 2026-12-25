@@ -84,3 +84,12 @@ details div { border-left: 2px solid var(--line); padding-left: 2ch; }
 details p.thought { margin: 6px 0; color: var(--fg); }
 details p.step { margin: 8px 0 0; color: var(--hi); }
 details p.result { margin: 0; padding-left: 3ch; }
+#tasks { width: 24ch; flex: none; display: flex; flex-direction: column; border-right: 2px solid var(--line); padding: 12px 1ch; }
+#tasks ul { flex: 1; min-height: 0; overflow: auto; list-style: none; margin: 8px 0; }
+#tasks li { display: flex; gap: .5ch; align-items: baseline; color: var(--dim); }
+#tasks button { margin: 0; text-align: left; }
+#tasks .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); }
+#tasks .name.on { background: var(--fg); color: var(--bg); }
+#tasks li button:not(.name) { opacity: 0; }
+#tasks li:hover button, #tasks li:focus-within button { opacity: 1; }
+#tasks .new { border: 2px solid var(--line); padding: 2px 1ch; }

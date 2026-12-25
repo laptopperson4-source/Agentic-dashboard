@@ -1,3 +1,4 @@
+import { EARLIER, belongs, memory, newTask, renderSidebar, save, saved, type Task } from './tasks.ts';
 import './style.css';
 import { describeStep, isNoise } from './steps.ts';
 import '@xterm/xterm/css/xterm.css';
@@ -14,11 +15,10 @@ type Agent = NonNullable<AgentActivitySnapshot['agents']>[number] & { assignedMo
 
 const bridge = window.agenticTerminal;
 const root = document.querySelector<HTMLDivElement>('#app')!;
-const local: Line[] = [];
 let snap: AgentActivitySnapshot & { onboardingCompleted?: boolean } = {};
-let cwd = '', lastFile = '', shellId = '', expanded = false, viewing = '', choice = 1, seen = '', done = -1, cheerUntil = 0;
+let shellId = '', expanded = false, viewing = '', choice = 1, seen = '', done = -1, cheerUntil = 0;
 
-root.innerHTML = `<div id="bar"></div><div id="screen"><div id="stage"><div id="log" role="log"></div><div id="card" hidden></div></div>
+root.innerHTML = `<div id="bar"></div><div id="screen"><nav id="tasks" aria-label="Tasks"></nav><div id="stage"><div id="log" role="log"></div><div id="card" hidden></div></div>
 <aside><ul id="party" aria-label="Agents"></ul><div id="fox"></div></aside></div>
 <div id="dock"><div id="ask" role="alertdialog" aria-label="Approval request" hidden></div>
 <div id="thinking" hidden><button id="thinking-toggle" type="button" aria-expanded="false" aria-controls="thinking-panel"><span id="thinking-label">Agent activity</span><span class="thinking-chevron" aria-hidden="true">▾</span></button><div id="thinking-panel" hidden></div></div>
@@ -40,10 +40,32 @@ const isBusy = (a: Agent) => !['idle', 'offline'].includes(a.status);
 const isThinking = (a: Agent) => ['working', 'thinking', 'researching', 'testing'].includes(a.status);
 const pendingList = () => (snap.pendingApprovals ?? []).filter((a) => a.status === 'pending');
 
-function print(text: string, kind = 'note'): void {
-  local.push({ at: Date.now(), kind, text: clean(text) });
-  local.splice(0, local.length - 300);
+let current: Task = saved.tasks.find((t) => !t.archived) ?? saved.tasks[0] ?? newTask('');
+let showArchived = false;
+function print(text: string, kind = 'note', task: Task = current): void {
+  task.lines.push({ at: Date.now(), kind, text: clean(text) });
+  task.lines.splice(0, task.lines.length - 300);
+  save();
   draw();
+}
+function sidebar(): void {
+  if (!saved.tasks.includes(current)) current = saved.tasks.find((t) => !t.archived) ?? saved.tasks[0] ?? newTask('');
+  renderSidebar(root.querySelector<HTMLElement>('#tasks')!, current, showArchived, {
+    open: openTask, create: () => void createTask(), refresh: sidebar,
+    toggle: () => { showArchived = !showArchived; sidebar(); },
+  });
+}
+function openTask(task: Task): void {
+  current = task;
+  root.querySelector('#where')!.textContent = [task.folder.split(/[\\/]/).pop(), task.cwd].filter(Boolean).join('/');
+  root.querySelector<HTMLElement>('#log')!.dataset.key = '';
+  sidebar();
+  draw();
+  root.querySelector<HTMLTextAreaElement>('#input')!.focus();
+}
+async function createTask(): Promise<void> {
+  const folder = await bridge?.pickFolder(current.folder);
+  if (folder) openTask(newTask(folder));
 }
 
 function view(name: string): void {
@@ -63,79 +85,92 @@ async function submit(raw: string): Promise<void> {
   }
   if (/^\/view\b/.test(raw)) return view(raw.slice(5).trim());
   if (!bridge) return;
+  const task = current;
+  if (task.id === EARLIER) return print('This is your old history. Press Ctrl+N for a new task.', 'error');
+  const say = (text: string, kind = 'note') => print(text, kind, task);
+  const results = ((snap as { tasks?: { objectiveId: string; result: string | null }[] }).tasks ?? []).filter((t) => t.result && task.objectives.includes(t.objectiveId)).map((t) => t.result!);
+  const earlier = memory(task, results);
+  if (!task.lines.some((l) => l.kind === 'user')) { task.title = raw.slice(0, 48); sidebar(); }
+  const scoped = { ...bridge, request: async (path: string, method?: string, data?: unknown) => {
+    const inFolder = method === 'POST' && /^\/api\/(objectives|terminal\/do)$/.test(path);
+    const result = await bridge!.request(path, method as 'POST', inFolder ? { projectRoot: task.folder || undefined, ...(data as object) } : data);
+    const id = (result as { objective?: { id?: string } } | null)?.objective?.id;
+    if (id) { task.objectives.push(id); save(); }
+    return result;
+  } };
   viewing = '';
-  if (!/^\/(approve|deny)/.test(raw)) print('> ' + raw, 'user');
+  if (!/^\/(approve|deny)/.test(raw)) say('> ' + raw, 'user');
   const directChat = parseDirectChatInput(raw);
   const addressedTask = parseAddressedTaskInput(raw);
   try {
     if (directChat) {
-      print('waiting for replies...');
+      say('waiting for replies...');
       const target = directChat.agentId === 'team' ? null : agentList()
         .filter((item) => item.role === directChat.agentId && item.status !== 'offline' && item.status !== 'retiring' && item.assignedModelId)
         .sort((a, b) => Number(a.status !== 'idle' || a.paused) - Number(b.status !== 'idle' || b.paused))[0];
       if (directChat.agentId !== 'team' && !target) {
-        print('No agent is currently assigned to the ' + directChat.agentId + ' role.', 'error');
+        say('No agent is currently assigned to the ' + directChat.agentId + ' role.', 'error');
         return;
       }
-      const result = await bridge.request('/api/terminal/chat', 'POST', {
+      const result = await scoped.request('/api/terminal/chat', 'POST', {
         agentId: target?.id ?? 'team', role: directChat.agentId, message: directChat.message,
       }) as { answers?: { agentId: string; agentName: string; role: string; model: string; answer: string; ok: boolean; error?: string }[] };
-      for (const a of result.answers ?? []) local.push({ at: Date.now(), kind: a.ok ? 'reply' : 'reply failed', agent: a.agentId, name: a.agentName + (a.role ? ' [' + a.role + ']' : ''), model: a.model, text: clean(a.ok ? a.answer : a.error ?? 'No answer.') });
-      if (!result.answers?.length) print('No agent replied.', 'error');
+      for (const a of result.answers ?? []) task.lines.push({ at: Date.now(), kind: a.ok ? 'reply' : 'reply failed', agent: a.agentId, name: a.agentName + (a.role ? ' [' + a.role + ']' : ''), model: a.model, text: clean(a.ok ? a.answer : a.error ?? 'No answer.') });
+      if (!result.answers?.length) say('No agent replied.', 'error');
       draw();
     } else if (addressedTask) {
       const target = addressedTask.target.toLowerCase();
       const description = addressedTask.task;
       if (target === 'team') {
-        await bridge.request('/api/objectives', 'POST', { title: description.slice(0, 180), description: description.slice(0, 3000) });
-        print('Objective created. The Coordinator will plan and delegate the work.');
+        await scoped.request('/api/objectives', 'POST', { title: description.slice(0, 180), description: description.slice(0, 3000) });
+        say('Objective created. The Coordinator will plan and delegate the work.');
       } else {
         const candidates = agentList().filter((item) => item.role === target);
         const agent = candidates.find((item) => item.status === 'idle' && !item.paused && item.assignedModelId);
         if (!agent) {
-          print('No idle agent is available for the ' + target + ' role. Check /agents or resume an agent assigned to that role.', 'error');
+          say('No idle agent is available for the ' + target + ' role. Check /agents or resume an agent assigned to that role.', 'error');
         } else if (agent.role === 'coordinator') {
-          await bridge.request('/api/objectives', 'POST', {
+          await scoped.request('/api/objectives', 'POST', {
             title: description.slice(0, 180),
             description: description.slice(0, 3000),
             coordinatorAgentId: agent.id,
           });
-          print('Objective assigned to ' + agent.name + '. The Coordinator will delegate implementation to the appropriate specialist roles.');
+          say('Objective assigned to ' + agent.name + '. The Coordinator will delegate implementation to the appropriate specialist roles.');
         } else {
-          await bridge.request('/api/tasks', 'POST', {
+          await scoped.request('/api/tasks', 'POST', {
             title: description.slice(0, 160),
             description: description.slice(0, 2000),
             assignedAgentId: agent.id,
             requiredRole: agent.role,
             status: 'queued',
           });
-          print('Task assigned to ' + agent.name + ' [' + agent.role + '].');
+          say('Task assigned to ' + agent.name + ' [' + agent.role + '].');
         }
       }
     } else if (raw.startsWith('@')) {
-      print('Usage: @team <task> or @<role> <task>. Use /chat <role> <message> for a direct conversation.', 'error');
+      say('Usage: @team <task> or @<role> <task>. Use /chat <role> <message> for a direct conversation.', 'error');
     } else if (raw.startsWith('/')) {
       await runSlashCommand(raw, {
-        bridge, startShell, getMainShellId: () => shellId,
-        printLine: (value = '') => print(value),
-        printCommandError: (error) => print(String(error), 'error'),
+        bridge: scoped, startShell, getMainShellId: () => shellId,
+        printLine: (value = '') => say(value),
+        printCommandError: (error) => say(String(error), 'error'),
         currentSnapshot: () => snap,
         consumeAgentActivity: update,
       });
     } else {
-      const file = await bridge.request('/api/terminal/do', 'POST', { message: raw, last: lastFile, cwd }) as { handled: boolean; ok?: boolean; path?: string; note?: string; content?: string; cwd?: string };
+      const file = await scoped.request('/api/terminal/do', 'POST', { message: raw, last: task.lastFile, cwd: task.cwd }) as { handled: boolean; ok?: boolean; path?: string; note?: string; content?: string; cwd?: string };
       if (file.handled) {
-        cwd = file.cwd ?? cwd;
-        $('where').textContent = cwd;
-        print(file.note ?? '', file.ok ? 'note' : 'error');
-        if (file.ok) lastFile = file.path ?? lastFile;
-        if (file.content) { local.push({ at: Date.now(), kind: 'reply file', name: file.path, text: clean(file.content.slice(0, 20000)) }); draw(); }
+        task.cwd = file.cwd ?? task.cwd;
+        save(); if (task === current) openTask(task);
+        say(file.note ?? '', file.ok ? 'note' : 'error');
+        if (file.ok) task.lastFile = file.path ?? task.lastFile;
+        if (file.content) { task.lines.push({ at: Date.now(), kind: 'reply file', name: file.path, text: clean(file.content.slice(0, 20000)) }); draw(); }
         return;
       }
-      await bridge.request('/api/objectives', 'POST', { title: raw.slice(0, 180), description: (cwd ? `Work inside the folder ${cwd}.\n` : '') + raw.slice(0, 2900) });
-      print('Objective created. The Coordinator will plan and delegate the work.');
+      await scoped.request('/api/objectives', 'POST', { title: raw.slice(0, 180), description: earlier + (task.cwd ? `Work inside the folder ${task.cwd}.\n` : '') + raw.slice(0, 1400) });
+      say('Objective created. The Coordinator will plan and delegate the work.');
     }
-  } catch (error) { print(error instanceof Error ? error.message : String(error), 'error'); }
+  } catch (error) { say(error instanceof Error ? error.message : String(error), 'error'); }
 }
 
 /* Prompt with a block cursor, completion and history */
@@ -324,8 +359,9 @@ const set = (node: HTMLElement, key: string, make: () => (Node | string)[]) => {
 function draw(): void {
   const agents = agentList(), models = (snap.models ?? []) as { id?: string; name?: string; displayName?: string }[];
   const modelName = (a: Agent) => { const m = models.find((x) => x.id === a.assignedModelId); return m?.displayName ?? m?.name ?? 'no model'; };
-  const events: Line[] = (snap.agentLogs ?? []).map((l) => ({ at: Date.parse((l as { timestamp?: string }).timestamp ?? '') || 0, kind: l.kind, agent: l.agentId, detail: l.kind === 'thought' || l.kind === 'tool' ? clean(l.content ?? '') : undefined, text: clean(l.kind === 'error' && l.content && !l.summary.startsWith('Task failed') ? l.summary + ' ' + l.content : l.summary) })).reverse();
-  const lines = [...events, ...local].sort((a, b) => a.at - b.at).slice(-300);
+  const owner = new Map(((snap as { tasks?: { id: string; objectiveId: string }[] }).tasks ?? []).map((t) => [t.id, t.objectiveId]));
+  const events: Line[] = (snap.agentLogs ?? []).filter((l) => belongs(current, owner.get((l as { taskId?: string }).taskId ?? ''))).map((l) => ({ at: Date.parse((l as { timestamp?: string }).timestamp ?? '') || 0, kind: l.kind, agent: l.agentId, detail: l.kind === 'thought' || l.kind === 'tool' ? clean(l.content ?? '') : undefined, text: clean(l.kind === 'error' && l.content && !l.summary.startsWith('Task failed') ? l.summary + ' ' + l.content : l.summary) })).reverse();
+  const lines = [...events, ...current.lines].sort((a, b) => a.at - b.at).slice(-300);
   const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
   set(log, expanded + lines.map((l) => l.at + l.text).join() + agents.map(label).join(), () => lines.length ? battle(lines) : [el('p', 'note', 'Your party is ready. Type a quest, or /help.')]);
 
@@ -468,6 +504,13 @@ term.attachCustomKeyEventHandler((e) => {
 async function startShell(id: string): Promise<void> { await bridge!.start('main', id, term.cols, term.rows); }
 
 window.addEventListener('keydown', (e) => {
+  const inShell = !root.querySelector<HTMLElement>('#shell')!.hidden;
+  if (e.ctrlKey && !inShell && (e.code === 'KeyB' || e.code === 'KeyN')) {
+    e.preventDefault();
+    if (e.code === 'KeyN') void createTask();
+    else { const nav = root.querySelector<HTMLElement>('#tasks')!; nav.hidden = !nav.hidden; }
+    return;
+  }
   if (!title.hidden) { if (e.key === 'Enter') { title.hidden = true; input.focus(); } }
   else if (e.ctrlKey && e.code === 'Backquote') {
     host.hidden = !host.hidden;
@@ -483,7 +526,11 @@ $('screen').addEventListener('mouseup', () => { if (!window.getSelection()?.toSt
 const today = new Date().toDateString();
 try { title.hidden = localStorage.getItem('title-day') === today; localStorage.setItem('title-day', today); } catch { title.hidden = false; }
 
+sidebar();
 if (bridge) {
+  // Running `agentic` in a project starts a task there.
+  bridge.onOpenFolder((folder) => openTask(newTask(folder)));
+  void bridge.launchFolder().then((folder) => { if (folder) openTask(newTask(folder)); });
   bridge.onAgentActivity(update);
   let warned = false;
   const load = (): void => void bridge.request('/api/state').then((value) => {

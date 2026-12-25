@@ -1,6 +1,9 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
 contextBridge.exposeInMainWorld('agenticTerminal', {
+  launchFolder: () => ipcRenderer.invoke('app:launch-folder') as Promise<string>,
+  pickFolder: (start?: string) => ipcRenderer.invoke('app:pick-folder', start) as Promise<string>,
+  onOpenFolder: (callback: (folder: string) => void) => { ipcRenderer.on('app:open-folder', (_event, folder: string) => callback(folder)); },
   getDashboardUrl: () => ipcRenderer.invoke('app:dashboard-url') as Promise<string>,
   openExternal: (url: string) => ipcRenderer.invoke('app:open-external', url) as Promise<void>,
   getShells: () => ipcRenderer.invoke('terminal:shells'),
@@ -31,6 +34,9 @@ contextBridge.exposeInMainWorld('agenticTerminal', {
 
 export type AgenticTerminalApi = {
   getDashboardUrl(): Promise<string>;
+  launchFolder(): Promise<string>;
+  pickFolder(start?: string): Promise<string>;
+  onOpenFolder(callback: (folder: string) => void): void;
   openExternal(url: string): Promise<void>;
   getAgentActivity(): Promise<unknown>;
   request(path: string, method?: string, body?: unknown): Promise<unknown>;

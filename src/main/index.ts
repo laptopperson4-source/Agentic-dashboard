@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, clipboard, nativeImage, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, clipboard, nativeImage, shell } from 'electron';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -267,11 +267,22 @@ ipcMain.on('terminal:kill', (_event, terminalId: string) => stopTerminal(termina
 
 // Prevent duplicate Agentic Terminal windows and duplicate PTY ownership when the
 // CLI is launched repeatedly. A second launch focuses the existing terminal.
-const hasSingleInstanceLock = app.requestSingleInstanceLock();
+ipcMain.handle('app:launch-folder', () => process.env.AGENTIC_WORKDIR ?? '');
+ipcMain.handle('app:pick-folder', async (_event, start?: string) => {
+  const result = await dialog.showOpenDialog(windowRef!, { title: 'Folder for this task', defaultPath: start || process.env.AGENTIC_WORKDIR, properties: ['openDirectory', 'createDirectory'] });
+  return result.canceled ? '' : result.filePaths[0];
+});
+
+const hasSingleInstanceLock = app.requestSingleInstanceLock({ folder: process.env.AGENTIC_WORKDIR ?? '' });
 if (!hasSingleInstanceLock) {
   app.quit();
 } else {
-  app.on('second-instance', () => focusTerminalWindow());
+  app.on('second-instance', (_event, _argv, _cwd, data) => {
+    focusTerminalWindow();
+    // `agentic` run in another project: open a task for that folder here.
+    const folder = (data as { folder?: string } | undefined)?.folder;
+    if (folder) windowRef?.webContents.send('app:open-folder', folder);
+  });
   app.whenReady().then(() => {
     createWindow();
     void runAgentEventStream();
