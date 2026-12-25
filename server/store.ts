@@ -119,6 +119,20 @@ export function createDefaultSettings(): AppSettings {
 const TEAM = ['coordinator', 'architect', 'researcher', 'developer', 'reviewer', 'tester', 'debugger'] as const;
 
 /** Every core role always has an agent, so a task never stalls because a role is empty. */
+/** No agent sits without a model: the role chosen in the dashboard wins, then the least used one. */
+export function assignMissingModels(state: Pick<PersistedState, 'agents' | 'models' | 'credentials'>): void {
+  const usable = state.models.filter((model) => model.enabled && model.available && state.credentials.some((c) => c.id === model.credentialId && c.enabled));
+  const load = (id: string) => state.agents.filter((agent) => agent.assignedModelId === id).length;
+  for (const agent of state.agents) {
+    if (agent.assignedModelId || agent.status === 'retiring') continue;
+    const fits = usable.filter((model) => isModelEligibleForRole(model, agent.role));
+    const [best] = fits.sort((a, b) => Number(b.assignedRole === agent.role) - Number(a.assignedRole === agent.role) || load(a.id) - load(b.id) || a.priority - b.priority);
+    if (!best) continue;
+    agent.assignedModelId = best.id;
+    agent.assignedCredentialId = best.credentialId;
+  }
+}
+
 export function seedTeam(state: PersistedState): boolean {
   const missing = TEAM.filter((role) => !state.agents.some((agent) => agent.role === role && agent.status !== 'retiring'));
   if (!missing.length) return false;
@@ -174,7 +188,9 @@ export class AgenticStore {
 
   constructor() {
     this.state = this.load();
-    if (seedTeam(this.state)) this.commit();
+    seedTeam(this.state);
+    assignMissingModels(this.state);
+    this.commit();
   }
 
   setServerBinding(host: string, port: number): void {

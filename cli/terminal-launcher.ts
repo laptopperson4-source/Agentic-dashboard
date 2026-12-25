@@ -1,3 +1,4 @@
+import { buildId } from '../server/build-id.ts';
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -45,7 +46,14 @@ async function isDashboardHealthy(url: string): Promise<boolean> {
 
 async function ensureDashboardServer(env: NodeJS.ProcessEnv): Promise<string> {
   const url = env.AGENTIC_DASHBOARD_URL || ('http://127.0.0.1:' + (env.PORT || '7331'));
-  if (await isDashboardHealthy(url)) return url;
+  if (await isDashboardHealthy(url)) {
+    // A server started before an update would keep running the old code.
+    const running = await fetch(new URL('/api/health', url)).then((r) => r.json() as Promise<{ build?: string }>);
+    if (env.AGENTIC_DASHBOARD_URL || running.build === buildId(appRoot)) return url;
+    const stopped = await fetch(new URL('/api/shutdown', url), { method: 'POST', headers: { 'x-agentic-launcher': '1' } }).then((r) => r.ok, () => false);
+    if (!stopped) throw new Error('An older Agentic server is still running at ' + url + '. Stop it once, then run agentic again.');
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  }
 
   const tsxCli = path.join(appRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs');
   if (!fs.existsSync(tsxCli)) throw new Error('Agentic server dependencies are missing. Complete npm install before launching the terminal.');

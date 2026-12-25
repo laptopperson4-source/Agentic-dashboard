@@ -151,3 +151,12 @@ test('a missing core role is filled without touching existing agents', async () 
   assert.equal(state.agents.filter((agent) => agent.role === 'tester').length, 1);
   assert.equal(seedTeam(state), false);
 });
+
+test('every agent gets a model, following the role set in the dashboard', async () => {
+  const { assignMissingModels } = await import('./store.ts');
+  const model = (id: string, assignedRole: string | null) => ({ id, assignedRole, credentialId: 'c', enabled: true, available: true, priority: 1, modelId: id, displayName: id, capabilities: [] });
+  const state = { credentials: [{ id: 'c', enabled: true }], models: [model('plain', null), model('dev', 'developer')], agents: [{ role: 'developer', assignedModelId: null }, { role: 'tester', assignedModelId: null }] } as unknown as Parameters<typeof assignMissingModels>[0];
+  assignMissingModels(state);
+  assert.equal(state.agents[0].assignedModelId, 'dev');
+  assert.equal(state.agents[1].assignedModelId, 'plain');
+});

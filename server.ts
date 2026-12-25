@@ -1,3 +1,4 @@
+import { buildId } from './server/build-id.ts';
 import { checkFolder, inFolder, projectRoot } from './server/workspace.ts';
 import { runFileRequest } from './server/file-requests.ts';
 import 'dotenv/config';
@@ -523,8 +524,16 @@ async function startServer(): Promise<void> {
     next();
   });
 
+  const startedBuild = buildId(process.cwd());
+  // Lets a newer launcher replace this server. The custom header blocks cross-site browser requests.
+  app.post('/api/shutdown', (req, res) => {
+    if (!isLocalProjectRequest(req) || req.get('x-agentic-launcher') !== '1') { res.status(403).json({ ok: false }); return; }
+    res.json({ ok: true });
+    setTimeout(() => process.exit(0), 200);
+  });
+
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, serverTime: new Date().toISOString(), runtime: 'agent-runtime-enabled' });
+    res.json({ build: startedBuild, ok: true, serverTime: new Date().toISOString(), runtime: 'agent-runtime-enabled' });
   });
 
   app.get('/api/runtime', (_req, res) => {
