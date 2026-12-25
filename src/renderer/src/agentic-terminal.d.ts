@@ -4,6 +4,9 @@ declare global {
   interface Window {
     agenticTerminal: {
       getDashboardUrl(): Promise<string>;
+      launchFolder(): Promise<string>;
+      pickFolder(start?: string): Promise<string>;
+      onOpenFolder(callback: (folder: string) => void): void;
       openExternal(url: string): Promise<void>;
       clipboardRead(): Promise<string>;
       clipboardWrite(value: string): Promise<void>;

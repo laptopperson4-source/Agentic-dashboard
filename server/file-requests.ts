@@ -1,3 +1,4 @@
+import { projectRoot } from './workspace.ts';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { store } from './store.ts';
@@ -51,14 +52,14 @@ export function parseFileRequest(message: string, last = ''): Request | null {
 async function existing(name: string): Promise<string> {
   if (/\.\w{1,8}$/.test(name)) return name;
   const { dir, base } = path.posix.parse(name);
-  const found = (await fs.readdir(path.join(store.getState().settings.projectRootPath, dir))).filter((f) => path.parse(f).name.toLowerCase() === base.toLowerCase());
+  const found = (await fs.readdir(path.join(projectRoot(), dir))).filter((f) => path.parse(f).name.toLowerCase() === base.toLowerCase());
   if (found.length > 1) throw new Error(`Which one: ${found.join(' or ')}?`);
   return found[0] ? path.posix.join(dir, found[0]) : name;
 }
 
 /** True only for a real folder that stays inside the project, symlinks included. */
 async function isFolder(relative: string): Promise<boolean> {
-  const root = await fs.realpath(store.getState().settings.projectRootPath);
+  const root = await fs.realpath(projectRoot());
   const actual = await fs.realpath(path.join(root, relative)).catch(() => '');
   if (actual !== root && !actual.startsWith(root + path.sep)) return false;
   return (await fs.stat(actual)).isDirectory();
@@ -68,7 +69,7 @@ async function isFolder(relative: string): Promise<boolean> {
 async function navigate(text: string, cwd: string): Promise<{ cwd: string; note: string; ok: boolean } | null> {
   const where = (dir: string) => (dir ? dir : 'the main folder');
   if (/^(?:ls|list(?: the)? (?:files|folders)|what(?:'s| is) (?:in )?(?:here|this folder)|show (?:me )?(?:the )?files)[?.!]?$/i.test(text)) {
-    const entries = await fs.readdir(path.join(store.getState().settings.projectRootPath, cwd), { withFileTypes: true });
+    const entries = await fs.readdir(path.join(projectRoot(), cwd), { withFileTypes: true });
     const names = entries.filter((e) => !e.name.startsWith('.') && e.name !== 'node_modules').slice(0, 100).map((e) => e.name + (e.isDirectory() ? '/' : ''));
     return { cwd, ok: true, note: `In ${where(cwd)}: ${names.join(', ') || 'nothing yet'}` };
   }
@@ -124,7 +125,7 @@ export async function runFileRequest(message: string, last: string, write: Write
     }
     if ((await readProjectFile(name)).content !== file.content) throw new Error(`${name} changed while it was being edited. Nothing was saved.`);
     const result = await writeProjectFile(name, next);
-    return { handled: true as const, ok: true, path: name, note: `${agent} updated ${path.join(store.getState().settings.projectRootPath, name)}`, content: next };
+    return { handled: true as const, ok: true, path: name, note: `${agent} updated ${path.join(projectRoot(), name)}`, content: next };
   } catch (error) {
     const missing = (error as NodeJS.ErrnoException).code === 'ENOENT';
     return { handled: true as const, ok: false, path: request.name, note: missing ? `I can't find ${request.name} in the project folder.` : (error as Error).message };

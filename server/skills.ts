@@ -1,3 +1,4 @@
+import { projectRoot } from './workspace.ts';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -14,9 +15,9 @@ const SKILL_DIRS = [
   { path: () => path.join(os.homedir(), '.agents', 'skills'), source: 'agent-user' as const },
 ];
 
-async function projectRoot(): Promise<string> {
+async function skillsRoot(): Promise<string> {
   if (!store.getState().settings.projectPermissions.allowFileReads) throw new Error('Project file reads are disabled in Settings.');
-  return fs.realpath(path.resolve(store.getState().settings.projectRootPath));
+  return fs.realpath(path.resolve(projectRoot()));
 }
 
 function parseSkillFrontmatter(raw: string): { name: string; description: string } {
@@ -54,7 +55,7 @@ async function safeSkillDirectories(base: string): Promise<string[]> {
 }
 
 export async function listAgentSkills(): Promise<AgentSkill[]> {
-  const root = await projectRoot();
+  const root = await skillsRoot();
   const results: AgentSkill[] = [];
   for (const entry of SKILL_DIRS) {
     const base = entry.path(root);
@@ -103,7 +104,7 @@ export async function installSkillFromGitHub(repositoryUrl: string, skillPath = 
   if (!trustedRepositories.includes(repository) && process.env.AGENTIC_ALLOW_UNTRUSTED_SKILLS !== 'true') {
     throw new Error(`Skill repository "${repository}" is not allowlisted. Add it to AGENTIC_TRUSTED_SKILL_REPOS or explicitly set AGENTIC_ALLOW_UNTRUSTED_SKILLS=true.`);
   }
-  const root = await projectRoot();
+  const root = await skillsRoot();
   const destination = path.join(root, '.agentic', 'skills');
   await fs.mkdir(destination, { recursive: true });
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'agentic-skill-'));

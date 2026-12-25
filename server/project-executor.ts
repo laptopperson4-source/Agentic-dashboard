@@ -1,3 +1,4 @@
+import { projectRoot } from './workspace.ts';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -75,7 +76,7 @@ export async function ensureAgenticWorkspace(rootPath: string): Promise<void> {
 }
 
 async function getRoot(): Promise<string> {
-  const configured = store.getState().settings.projectRootPath;
+  const configured = projectRoot();
   const root = await fs.realpath(path.resolve(configured));
   const stat = await fs.stat(root);
   if (!stat.isDirectory()) throw new Error('Configured project root is not a directory.');

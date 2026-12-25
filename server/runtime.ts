@@ -1,3 +1,4 @@
+import { inFolder, projectRoot } from './workspace.ts';
 import crypto from 'node:crypto';
 import { canAcquireWorkspaceMutationLease, canWriteWithWorkspaceLease, dependencyResultContext, evaluateTaskDependencies, getDispatchWaitReason, getRetryBudget, getObjectiveStatus, normalizeWorkspaceLockPath, isHelperCrossCheckTitle, isCoordinatorSynthesisTitle, normalizeCoordinatorPlan, recoverInterruptedWork, validateCoordinatorDelegation, validateTaskDependencies, visibleAgentMessages } from './collaboration.ts';
 import { store } from './store.ts';
@@ -487,7 +488,7 @@ class AgentRuntime {
   }
 
   private acquireWorkspaceMutationLease(task: TaskRecord, agent: AgentInstance): void {
-    const locks = store.getState().workspaceLocks;
+    const locks = store.getState().workspaceLocks.filter((lock) => lock.folder === projectRoot());
     if (!canAcquireWorkspaceMutationLease(locks, task.id)) {
       const conflictingFileLease = locks.find((lock) => lock.taskId !== task.id && lock.path !== '__workspace_mutation__');
       throw new Error('Workspace mutation is blocked while task ' + (conflictingFileLease?.taskId ?? 'another task') + ' holds a file lease for ' + (conflictingFileLease?.path ?? 'the workspace') + '.');
@@ -1173,8 +1174,8 @@ class AgentRuntime {
           const rawPath = request.path ?? '';
           const lockPath = normalizeWorkspaceLockPath(rawPath);
           if (!lockPath) throw new Error('File lock rejected an unsafe or non-relative path.');
-          if (!canWriteWithWorkspaceLease(store.getState().workspaceLocks, params.task.id)) {
-            const globalLease = store.getState().workspaceLocks.find((lock) => lock.path === '__workspace_mutation__' && lock.taskId !== params.task.id);
+          if (!canWriteWithWorkspaceLease(store.getState().workspaceLocks.filter((lock) => lock.folder === projectRoot()), params.task.id)) {
+            const globalLease = store.getState().workspaceLocks.find((lock) => lock.folder === projectRoot() && lock.path === '__workspace_mutation__' && lock.taskId !== params.task.id);
             throw new Error('File write blocked while task ' + (globalLease?.taskId ?? 'another task') + ' holds the workspace mutation lease.');
           }
           const lease = store.acquireWorkspaceLock({ path: lockPath, taskId: params.task.id, agentId: params.agent.id });
@@ -1209,8 +1210,8 @@ class AgentRuntime {
             if (params.signal?.aborted) throw new Error('Cancelled by user.');
             this.acquireWorkspaceMutationLease(params.task, params.agent);
           } else {
-            if (!canWriteWithWorkspaceLease(store.getState().workspaceLocks, params.task.id)) {
-              const globalLease = store.getState().workspaceLocks.find((lock) => lock.path === '__workspace_mutation__' && lock.taskId !== params.task.id);
+            if (!canWriteWithWorkspaceLease(store.getState().workspaceLocks.filter((lock) => lock.folder === projectRoot()), params.task.id)) {
+              const globalLease = store.getState().workspaceLocks.find((lock) => lock.folder === projectRoot() && lock.path === '__workspace_mutation__' && lock.taskId !== params.task.id);
               throw new Error('Command blocked while task ' + (globalLease?.taskId ?? 'another task') + ' holds the workspace mutation lease.');
             }
           }
@@ -1724,7 +1725,7 @@ class AgentRuntime {
       this.activeModelByTask.set(t.id, model.id);
       this.activeByCredential.set(model.credentialId, (this.activeByCredential.get(model.credentialId) ?? 0) + 1);
       this.activeCredentialByTask.set(t.id, model.credentialId);
-      void this.execute(t, agent, model).finally(() => {
+      void inFolder(t.projectRoot ?? s.objectives.find((o) => o.id === t.objectiveId)?.projectRoot, () => this.execute(t, agent, model)).finally(() => {
         this.active.delete(t.id);
         const activeModelId = this.activeModelByTask.get(t.id) ?? model.id;
         this.activeModelByTask.delete(t.id);

@@ -92,9 +92,10 @@ async function submit(raw: string): Promise<void> {
   const earlier = memory(task, results);
   if (!task.lines.some((l) => l.kind === 'user')) { task.title = raw.slice(0, 48); sidebar(); }
   const scoped = { ...bridge, request: async (path: string, method?: string, data?: unknown) => {
-    const inFolder = method === 'POST' && /^\/api\/(objectives|terminal\/do)$/.test(path);
+    const inFolder = method === 'POST' && /^\/api\/(objectives|tasks|terminal\/do)$/.test(path);
     const result = await bridge!.request(path, method as 'POST', inFolder ? { projectRoot: task.folder || undefined, ...(data as object) } : data);
-    const id = (result as { objective?: { id?: string } } | null)?.objective?.id;
+    const made = result as { objective?: { id?: string }; task?: { id?: string } } | null;
+    const id = made?.objective?.id ?? (inFolder ? made?.task?.id : undefined);
     if (id) { task.objectives.push(id); save(); }
     return result;
   } };
@@ -359,7 +360,7 @@ const set = (node: HTMLElement, key: string, make: () => (Node | string)[]) => {
 function draw(): void {
   const agents = agentList(), models = (snap.models ?? []) as { id?: string; name?: string; displayName?: string }[];
   const modelName = (a: Agent) => { const m = models.find((x) => x.id === a.assignedModelId); return m?.displayName ?? m?.name ?? 'no model'; };
-  const owner = new Map(((snap as { tasks?: { id: string; objectiveId: string }[] }).tasks ?? []).map((t) => [t.id, t.objectiveId]));
+  const owner = new Map(((snap as { tasks?: { id: string; objectiveId: string | null }[] }).tasks ?? []).map((t) => [t.id, t.objectiveId ?? t.id]));
   const events: Line[] = (snap.agentLogs ?? []).filter((l) => belongs(current, owner.get((l as { taskId?: string }).taskId ?? ''))).map((l) => ({ at: Date.parse((l as { timestamp?: string }).timestamp ?? '') || 0, kind: l.kind, agent: l.agentId, detail: l.kind === 'thought' || l.kind === 'tool' ? clean(l.content ?? '') : undefined, text: clean(l.kind === 'error' && l.content && !l.summary.startsWith('Task failed') ? l.summary + ' ' + l.content : l.summary) })).reverse();
   const lines = [...events, ...current.lines].sort((a, b) => a.at - b.at).slice(-300);
   const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 40;

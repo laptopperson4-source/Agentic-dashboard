@@ -229,6 +229,9 @@ ipcMain.handle('agentic:request', async (_event, requestPath: string, method = '
   const token = process.env.AGENTIC_API_TOKEN?.trim();
   if (token) headers.Authorization = 'Bearer ' + token;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (method === 'POST' && process.env.AGENTIC_WORKDIR && /^\/api\/(objectives|tasks|terminal\/do)$/.test(requestPath)) {
+    body = { projectRoot: process.env.AGENTIC_WORKDIR, ...(body as object) };
+  }
   const response = await fetch(new URL(requestPath, getAgentEventsUrl()), { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(/^\/api\/(terminal\/(chat|do)|objectives)/.test(requestPath) ? 660000 : 60000) });
   const payload = await response.json().catch(() => null) as unknown;
   if (!response.ok) {

@@ -16,7 +16,7 @@ export function save(): void {
 export function newTask(folder: string): Task {
   const empty = saved.tasks.find((t) => t.id !== EARLIER && !t.archived && !t.lines.length && t.folder === folder);
   if (empty) return empty;
-  const task: Task = { id: crypto.randomUUID(), title: 'New task', folder, cwd: '', lastFile: '', objectives: [], lines: [], archived: false, created: Date.now() };
+  const task: Task = { id: Date.now().toString(36) + Math.random().toString(36).slice(2), title: 'New task', folder, cwd: '', lastFile: '', objectives: [], lines: [], archived: false, created: Date.now() };
   saved.tasks.push(task);
   save();
   return task;
