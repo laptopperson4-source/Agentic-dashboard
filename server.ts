@@ -5,6 +5,7 @@ import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import { z } from 'zod';
@@ -524,7 +525,7 @@ async function startServer(): Promise<void> {
     next();
   });
 
-  const startedBuild = buildId(process.cwd());
+  const startedBuild = buildId(path.dirname(fileURLToPath(import.meta.url)));
   // Lets a newer launcher replace this server. The custom header blocks cross-site browser requests.
   app.post('/api/shutdown', (req, res) => {
     if (!isLocalProjectRequest(req) || req.get('x-agentic-launcher') !== '1') { res.status(403).json({ ok: false }); return; }
